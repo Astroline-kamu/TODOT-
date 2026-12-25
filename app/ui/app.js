@@ -1,0 +1,2176 @@
+/**
+ * 清序 Rust 桌面端 — 前端交互控制器
+ * 原生窗口拖拽、置顶、折叠缩窗、托盘隐藏、时间管理、明细翻页与本地图片落盘预览。
+ */
+
+(function () {
+  'use strict';
+
+  const store = window.TodoStore;
+  const { pad2, offsetDate, defaultDueValue, shiftLocalDateTime } = window.TodoTimeUtils;
+
+  let state = null;
+  let storageInfo = null;
+  let hotkeyInfo = null;
+  let hotkeyRecording = false;
+  let quickAddSessionActive = false;
+  let settingsOpen = false;
+  let historyOpen = false;
+  let selectedHistoryDate = '';
+  let detailReturnTarget = 'list'; // 'list' | 'history'
+  let activeDetailId = null;
+  let lastRenderedDetailId = null;
+  let activeLightboxImageId = null;
+  let qaDueValue = defaultDueValue();
+  let qaDueTouched = false;
+  let qaStagedAttachments = [];
+  let qaExpanded = false;
+  let qaCompactInputWidth = 188;
+  let qaMeasureCtx = null;
+  let mainDraftSaveTimer = null;
+  let draggedId = null;
+  let undoTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+  const el = {
+    widget: $('todoWidget'),
+    header: $('widgetHeader'),
+    dateText: $('dateText'),
+    clockText: $('clockText'),
+    dayLightRail: $('dayLightRail'),
+    dayLightFill: $('dayLightFill'),
+    dayLightTip: $('dayLightTip'),
+    btnPin: $('btnPin'),
+    btnShade: $('btnShade'),
+    btnTheme: $('btnTheme'),
+    btnHideTray: $('btnHideTray'),
+    shadeBar: $('shadeBar'),
+
+    listView: $('listView'),
+    addForm: $('addForm'),
+    addInput: $('addInput'),
+    qaAttachBar: $('qaAttachBar'),
+    qaAttachList: $('qaAttachList'),
+    btnToggleQaTime: $('btnToggleQaTime'),
+    qaTimeBadge: $('qaTimeBadge'),
+    qaExpandBar: $('qaExpandBar'),
+    btnToggleQaTimeExpanded: $('btnToggleQaTimeExpanded'),
+    qaTimeBadgeExpanded: $('qaTimeBadgeExpanded'),
+    qaCharCount: $('qaCharCount'),
+    qaTimeBar: $('qaTimeBar'),
+    qaTimeStepper: $('qaTimeStepper'),
+    qaTimeCenter: $('qaTimeCenter'),
+    qaTimeDate: $('qaTimeDate'),
+    qaTimeHm: $('qaTimeHm'),
+    qaTimePresets: $('qaTimePresets'),
+    qaTimeInput: $('qaTimeInput'),
+    carryoverSection: $('carryoverSection'),
+    carryoverLabel: $('carryoverLabel'),
+    carryoverList: $('carryoverList'),
+    todayHead: $('todayHead'),
+    todayLabel: $('todayLabel'),
+    activeList: $('activeList'),
+    doneSection: $('doneSection'),
+    btnToggleDone: $('btnToggleDone'),
+    doneArrow: $('doneArrow'),
+    doneLabel: $('doneLabel'),
+    doneList: $('doneList'),
+    emptyTip: $('emptyTip'),
+    footerCount: $('footerCount'),
+    btnExportToday: $('btnExportToday'),
+    btnOpenHistory: $('btnOpenHistory'),
+    btnOpenSettings: $('btnOpenSettings'),
+
+    historyView: $('historyView'),
+    btnHistoryBack: $('btnHistoryBack'),
+    historyDaysBadge: $('historyDaysBadge'),
+    historyDayList: $('historyDayList'),
+    historyDaySummary: $('historyDaySummary'),
+    btnHistoryCopyText: $('btnHistoryCopyText'),
+    btnHistoryExportText: $('btnHistoryExportText'),
+    historyItemList: $('historyItemList'),
+
+    settingsView: $('settingsView'),
+    btnSettingsBack: $('btnSettingsBack'),
+    setPlatformBadge: $('setPlatformBadge'),
+    setDbSize: $('setDbSize'),
+    setDbDirInput: $('setDbDirInput'),
+    btnApplyDbDir: $('btnApplyDbDir'),
+    setDbFileHint: $('setDbFileHint'),
+    btnPickDbDir: $('btnPickDbDir'),
+    btnOpenDbDir: $('btnOpenDbDir'),
+    btnResetDbDir: $('btnResetDbDir'),
+    setDbDefaultNote: $('setDbDefaultNote'),
+    setHotkeyStatus: $('setHotkeyStatus'),
+    setHotkeyToggle: $('setHotkeyToggle'),
+    btnRecordHotkey: $('btnRecordHotkey'),
+    setHotkeyDisplay: $('setHotkeyDisplay'),
+    setHotkeyHint: $('setHotkeyHint'),
+    btnResetHotkey: $('btnResetHotkey'),
+    setHotkeyNote: $('setHotkeyNote'),
+    setAlertStatus: $('setAlertStatus'),
+    setAlertToggle: $('setAlertToggle'),
+    setAlertSoundToggle: $('setAlertSoundToggle'),
+    btnPreviewAlert: $('btnPreviewAlert'),
+    setWinSizeMeta: $('setWinSizeMeta'),
+    setThemeSeg: $('setThemeSeg'),
+    setPinToggle: $('setPinToggle'),
+    setTransToggle: $('setTransToggle'),
+    setDockToggle: $('setDockToggle'),
+    btnResetWinSize: $('btnResetWinSize'),
+    statDays: $('statDays'),
+    statActive: $('statActive'),
+    statDone: $('statDone'),
+    statImages: $('statImages'),
+
+    detailView: $('detailView'),
+    detailScroll: $('detailScroll'),
+    btnDetailBack: $('btnDetailBack'),
+    btnDetailPrev: $('btnDetailPrev'),
+    btnDetailNext: $('btnDetailNext'),
+    detailIndexTag: $('detailIndexTag'),
+    btnDetailDone: $('btnDetailDone'),
+    btnDetailStar: $('btnDetailStar'),
+    btnDetailDel: $('btnDetailDel'),
+    detailTitle: $('detailTitle'),
+    detailCarryTag: $('detailCarryTag'),
+    detailTimeStepper: $('detailTimeStepper'),
+    detailTimeCenter: $('detailTimeCenter'),
+    detailTimeDate: $('detailTimeDate'),
+    detailTimeHm: $('detailTimeHm'),
+    detailTimePresets: $('detailTimePresets'),
+    detailDueInput: $('detailDueInput'),
+    detailCreatedText: $('detailCreatedText'),
+    detailDueFullText: $('detailDueFullText'),
+    detailCompletedText: $('detailCompletedText'),
+    detailNotes: $('detailNotes'),
+    detailNotesLen: $('detailNotesLen'),
+    detailImageDropzone: $('detailImageDropzone'),
+    detailImageCount: $('detailImageCount'),
+    btnPasteAttach: $('btnPasteAttach'),
+    detailImageGrid: $('detailImageGrid'),
+    detailFileList: $('detailFileList'),
+    btnPickImage: $('btnPickImage'),
+    imageFileInput: $('imageFileInput'),
+    detailFooter: $('detailFooter'),
+    btnDetailNextBar: $('btnDetailNextBar'),
+    detailNextTitle: $('detailNextTitle'),
+
+    imageLightbox: $('imageLightbox'),
+    lightboxImg: $('lightboxImg'),
+    lightboxCaption: $('lightboxCaption'),
+    btnLightboxOpen: $('btnLightboxOpen'),
+    btnLightboxClose: $('btnLightboxClose'),
+    btnLightboxDel: $('btnLightboxDel'),
+
+    undoBar: $('undoBar'),
+    undoText: $('undoText'),
+    btnUndo: $('btnUndo')
+  };
+
+  function escapeHtml(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  // 统一全天时间光谱（克制仪器色）：00:00 蓝绿 → 12:00 黄色 → 17:30 橙红 → 24:00 红色
+  const DAY_COLOR_STOPS = [
+    { t: 0.0, rgb: [44, 184, 168] },
+    { t: 0.5, rgb: [223, 186, 69] },
+    { t: 17.5 / 24, rgb: [230, 99, 55] },
+    { t: 1.0, rgb: [209, 56, 56] }
+  ];
+
+  function colorAtDayFraction(frac) {
+    const t = Math.max(0, Math.min(1, frac));
+    for (let i = 0; i < DAY_COLOR_STOPS.length - 1; i++) {
+      const a = DAY_COLOR_STOPS[i];
+      const b = DAY_COLOR_STOPS[i + 1];
+      if (t <= b.t) {
+        const local = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t);
+        const r = Math.round(a.rgb[0] + (b.rgb[0] - a.rgb[0]) * local);
+        const g = Math.round(a.rgb[1] + (b.rgb[1] - a.rgb[1]) * local);
+        const bl = Math.round(a.rgb[2] + (b.rgb[2] - a.rgb[2]) * local);
+        return `rgb(${r}, ${g}, ${bl})`;
+      }
+    }
+    return 'rgb(220, 38, 38)';
+  }
+
+  function dayFractionOfDate(dt) {
+    if (!dt) return 0.5;
+    return (dt.getHours() * 60 + dt.getMinutes()) / 1440;
+  }
+
+  function updateDayLightBar() {
+    const now = new Date();
+    const frac = (now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60) / 1440;
+    const pctStr = `${(frac * 100).toFixed(2)}%`;
+    const curColor = colorAtDayFraction(frac);
+    el.dayLightRail.style.setProperty('--day-pct', pctStr);
+    el.dayLightRail.style.setProperty('--day-color', curColor);
+    el.dayLightRail.title = `今日已过 ${pad2(now.getHours())}:${pad2(now.getMinutes())} (${(frac * 100).toFixed(1)}%)`;
+  }
+
+  function updateClock() {
+    const d = new Date();
+    el.dateText.textContent = `${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
+    el.clockText.textContent = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    if (!qaDueTouched) {
+      qaDueValue = defaultDueValue();
+    }
+    updateDayLightBar();
+  }
+
+  function parseLocalDateTime(str) {
+    if (!str || !str.includes('T')) return null;
+    const [datePart, timePart] = str.split('T');
+    const [y, m, d] = datePart.split('-').map(Number);
+    const [hh, mm] = timePart.split(':').map(Number);
+    if (!y || !m || !d) return null;
+    return new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+  }
+
+  function sameDay(a, b) {
+    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  }
+
+  function formatCompactDateTime(str) {
+    const dt = parseLocalDateTime(str);
+    if (!dt) return '';
+    const now = new Date();
+    const tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const yes = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const hm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+    if (sameDay(dt, now)) return `今天 ${hm}`;
+    if (sameDay(dt, tom)) return `明天 ${hm}`;
+    if (sameDay(dt, yes)) return `昨天 ${hm}`;
+    return `${pad2(dt.getMonth() + 1)}.${pad2(dt.getDate())} ${hm}`;
+  }
+
+  function todayDateStr() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function extractDate(dtStr) {
+    return dtStr && dtStr.length >= 10 ? dtStr.slice(0, 10) : '';
+  }
+
+  function daysBetweenDates(olderDateStr, newerDateStr) {
+    if (!olderDateStr || !newerDateStr) return 0;
+    const [y1, m1, d1] = olderDateStr.split('-').map(Number);
+    const [y2, m2, d2] = newerDateStr.split('-').map(Number);
+    if (!y1 || !y2) return 0;
+    const a = new Date(y1, m1 - 1, d1);
+    const b = new Date(y2, m2 - 1, d2);
+    return Math.round((b.getTime() - a.getTime()) / 86400000);
+  }
+
+  function isCarryoverItem(item, today) {
+    if (item.done) return false;
+    const cDate = item.createdDate || extractDate(item.createdAt);
+    const dDate = extractDate(item.dueAt);
+    return Boolean((cDate && cDate < today) || (dDate && dDate < today));
+  }
+
+  function formatShortStamp(str) {
+    const dt = parseLocalDateTime(str);
+    if (!dt) return '';
+    const now = new Date();
+    const hm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+    if (sameDay(dt, now)) return hm;
+    return `${pad2(dt.getMonth() + 1)}.${pad2(dt.getDate())} ${hm}`;
+  }
+
+  function formatFullStamp(str) {
+    if (!str || !str.includes('T')) return '--';
+    return str.replace('T', ' ');
+  }
+
+  function getItemTimeInfo(item) {
+    const now = new Date();
+    const dueDt = parseLocalDateTime(item.dueAt);
+    const overdue = Boolean(dueDt && !item.done && dueDt.getTime() < now.getTime());
+    return {
+      createdShort: formatShortStamp(item.createdAt) || '--:--',
+      dueShort: item.dueAt ? formatShortStamp(item.dueAt) : '--:--',
+      completedShort: item.done && item.completedAt ? formatShortStamp(item.completedAt) : '',
+      overdue,
+      text: item.dueAt ? formatCompactDateTime(item.dueAt) : formatCompactDateTime(item.createdAt)
+    };
+  }
+
+  function splitTimeParts(str) {
+    const dt = parseLocalDateTime(str);
+    if (!dt) return { dateLabel: '未设定', hm: '--:--', overdue: false };
+    const now = new Date();
+    const tom = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const yes = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const hm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+    let dateLabel = `${pad2(dt.getMonth() + 1)}.${pad2(dt.getDate())}`;
+    if (sameDay(dt, now)) dateLabel = `今天 ${dateLabel}`;
+    else if (sameDay(dt, tom)) dateLabel = `明天 ${dateLabel}`;
+    else if (sameDay(dt, yes)) dateLabel = `昨天 ${dateLabel}`;
+    return { dateLabel, hm, overdue: dt.getTime() < now.getTime() };
+  }
+
+  function isPast1730(now = new Date()) {
+    return now.getHours() > 17 || (now.getHours() === 17 && now.getMinutes() >= 30);
+  }
+
+  function resolvePresetTime(key) {
+    if (key === '1200') return offsetDate(0, 12, 0, 0);
+    if (key === '1730') return defaultDueValue();
+    return defaultDueValue();
+  }
+
+  function showUndo(msg, showUndoBtn = true) {
+    if (undoTimer) clearTimeout(undoTimer);
+    el.undoText.textContent = msg;
+    el.btnUndo.classList.toggle('hidden', !showUndoBtn);
+    el.undoBar.classList.remove('hidden');
+    undoTimer = setTimeout(() => {
+      el.undoBar.classList.add('hidden');
+    }, 3200);
+  }
+
+  function sortItems(items) {
+    return [...items].sort((a, b) => {
+      if (a.important !== b.important) return a.important ? -1 : 1;
+      return (a.order ?? 0) - (b.order ?? 0);
+    });
+  }
+
+  function getOrderedAll() {
+    const today = todayDateStr();
+    const carryover = sortItems(state.items.filter((x) => isCarryoverItem(x, today)));
+    const todayActive = sortItems(state.items.filter((x) => !x.done && !isCarryoverItem(x, today)));
+    const done = [...state.items.filter((x) => x.done)].sort((a, b) =>
+      (b.completedAt || '').localeCompare(a.completedAt || '')
+    );
+    return [...carryover, ...todayActive, ...done];
+  }
+
+  function autoResizeTitle() {
+    el.detailTitle.style.height = 'auto';
+    el.detailTitle.style.height = `${Math.max(32, el.detailTitle.scrollHeight)}px`;
+  }
+
+  function getExtLabel(name) {
+    const parts = String(name || '').split('.');
+    return parts.length > 1 ? parts.pop().slice(0, 5).toUpperCase() : 'FILE';
+  }
+
+  function isImageFileObj(file) {
+    if (file.type && file.type.startsWith('image/')) return true;
+    return /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(file.name || '');
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('读取文件失败'));
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // 读取任意浏览器 File 对象（图片保留高达 1920px，非图片文件原样读取）
+  async function prepareBrowserAttachment(file) {
+    const isImg = isImageFileObj(file);
+    if (!isImg) {
+      const dataUrl = await readFileAsDataUrl(file);
+      return {
+        kind: 'file',
+        name: file.name || `file-${Date.now()}`,
+        mime: file.type || 'application/octet-stream',
+        sizeBytes: file.size || 0,
+        sourcePath: null,
+        dataUrl
+      };
+    }
+
+    const rawUrl = await readFileAsDataUrl(file);
+    if (file.type === 'image/svg+xml' || file.type === 'image/gif' || file.type === 'image/bmp') {
+      return {
+        kind: 'image',
+        name: file.name || `截图-${Date.now()}.png`,
+        mime: file.type || 'image/png',
+        sizeBytes: file.size || 0,
+        sourcePath: null,
+        dataUrl: rawUrl
+      };
+    }
+
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onerror = () =>
+        resolve({
+          kind: 'image',
+          name: file.name || `截图-${Date.now()}.png`,
+          mime: file.type || 'image/png',
+          sizeBytes: file.size || 0,
+          sourcePath: null,
+          dataUrl: rawUrl
+        });
+      img.onload = () => {
+        const maxDim = 1920;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = maxDim / Math.max(width, height);
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+        const mime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        const dataUrl = canvas.toDataURL(mime, 0.88);
+        resolve({
+          kind: 'image',
+          name: file.name || `截图-${pad2(new Date().getHours())}${pad2(new Date().getMinutes())}.${mime === 'image/png' ? 'png' : 'jpg'}`,
+          mime,
+          sizeBytes: file.size || 0,
+          sourcePath: null,
+          dataUrl
+        });
+      };
+      img.src = rawUrl;
+    });
+  }
+
+  function toBackendPayload(att) {
+    return {
+      kind: att.kind,
+      name: att.name,
+      mime: att.mime || '',
+      sourcePath: att.sourcePath || null,
+      dataUrl: att.sourcePath ? null : (att.dataUrl || null)
+    };
+  }
+
+  function renderQaStagedAttachments() {
+    const has = qaStagedAttachments.length > 0;
+    el.qaAttachBar.classList.toggle('hidden', !has);
+    if (!has) {
+      el.qaAttachList.innerHTML = '';
+      return;
+    }
+    el.qaAttachList.innerHTML = qaStagedAttachments
+      .map((att, idx) => `
+        <span class="qa-attach-chip" title="${escapeHtml(att.name)}">
+          ${att.kind === 'image' && att.dataUrl
+            ? `<img class="qa-attach-thumb" src="${att.dataUrl}" alt="" />`
+            : `<span class="qa-attach-ext">${escapeHtml(getExtLabel(att.name))}</span>`}
+          <span class="qa-attach-name">${escapeHtml(att.name)}</span>
+          <button type="button" class="qa-attach-rm" data-qa-rm="${idx}" title="移除">×</button>
+        </span>
+      `)
+      .join('');
+  }
+
+  async function ingestPreparedAttachments(list, targetMode = 'auto') {
+    if (!list || !list.length) return;
+    const isDetailTarget = targetMode === 'detail' || (targetMode === 'auto' && Boolean(activeDetailId));
+
+    if (isDetailTarget && activeDetailId) {
+      try {
+        state = await store.addAttachments(activeDetailId, list.map(toBackendPayload));
+        render();
+        showUndo(`已添加 ${list.length} 个附件`, false);
+      } catch (err) {
+        showUndo(String(err.message || err || '添加附件失败'), false);
+      }
+      return;
+    }
+
+    // 主页面：暂存到顶部输入框，可直接回车创建或先输入标题
+    if (state.settings.shaded) {
+      state = await store.updateSettings({ shaded: false });
+    }
+    settingsOpen = false;
+    historyOpen = false;
+    qaStagedAttachments.push(...list);
+    render();
+    el.addInput.focus();
+    showUndo(`已暂存 ${list.length} 个附件，按回车即可创建待办`, false);
+  }
+
+  async function handleBrowserFiles(fileList, targetMode = 'auto') {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    const prepared = [];
+    for (const f of files) {
+      try {
+        prepared.push(await prepareBrowserAttachment(f));
+      } catch (err) {
+        showUndo(String(err.message || err || '读取附件失败'), false);
+      }
+    }
+    await ingestPreparedAttachments(prepared, targetMode);
+  }
+
+  async function pasteFromNativeClipboard(targetMode = 'auto') {
+    try {
+      const items = await store.readClipboardAttachments();
+      if (items && items.length > 0) {
+        await ingestPreparedAttachments(items, targetMode);
+        return true;
+      }
+    } catch (err) {
+      showUndo(String(err.message || err || '读取剪贴板失败'), false);
+    }
+    return false;
+  }
+
+  /* ========================================================================
+     渲染逻辑
+     ======================================================================== */
+  function buildCardTimeBar(item) {
+    if (!item.dueAt) return '';
+    if (item.done) {
+      return `<div class="card-time-rail"><div class="card-time-fill" style="width:100%;background:var(--done);opacity:0.35"></div></div>`;
+    }
+    const startDt = parseLocalDateTime(item.createdAt) || new Date();
+    const endDt = parseLocalDateTime(item.dueAt);
+    if (!endDt) return '';
+
+    const nowMs = Date.now();
+    const startMs = startDt.getTime();
+    const endMs = endDt.getTime();
+    let ratio = 1;
+    if (endMs > startMs) {
+      ratio = Math.max(0.03, Math.min(1, (nowMs - startMs) / (endMs - startMs)));
+    } else {
+      ratio = nowMs >= endMs ? 1 : 0.03;
+    }
+
+    const startColor = colorAtDayFraction(dayFractionOfDate(startDt));
+    const endColor = colorAtDayFraction(dayFractionOfDate(endDt));
+    const pct = (ratio * 100).toFixed(1);
+    return `<div class="card-time-rail"><div class="card-time-fill" style="width:${pct}%;background:linear-gradient(90deg, ${startColor} 0%, ${endColor} 100%)"></div></div>`;
+  }
+
+  function itemHtml(item, idx, options = {}) {
+    const today = todayDateStr();
+    const carry = !item.done && isCarryoverItem(item, today);
+    const cDate = item.createdDate || extractDate(item.createdAt);
+    const carryDays = carry && cDate ? Math.max(1, daysBetweenDates(cDate, today)) : 0;
+    const numStr = !item.done && options.showIndex !== false ? `<span class="item-index">${pad2(idx + 1)}</span>` : '';
+    const ti = getItemTimeInfo(item);
+    const hasNotes = Boolean(item.notes && item.notes.trim());
+    const imgCount = Array.isArray(item.images) ? item.images.length : 0;
+    const fileCount = Array.isArray(item.files) ? item.files.length : 0;
+
+    return `
+      <li class="todo-item ${item.done ? 'is-done' : ''} ${item.important && !item.done ? 'is-important' : ''} ${carry ? 'is-carryover' : ''}" data-id="${item.id}" draggable="${!item.done && options.draggable !== false}">
+        ${numStr}
+        <button type="button" class="check-btn ${item.done ? 'checked' : ''}" data-act="toggle" aria-label="完成">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </button>
+
+        <div class="todo-main">
+          <span class="todo-text">${escapeHtml(item.text)}</span>
+          <div class="todo-subline">
+            ${carry ? `<span class="sub-carry-tag">遗留${carryDays}天</span>` : ''}
+            <span class="sub-time" title="创建时间">${escapeHtml(ti.createdShort)}</span>
+            ${item.dueAt ? `<span class="sub-sep">→</span><span class="sub-time ${ti.overdue ? 'is-overdue' : 'is-scheduled'}" title="预计截止">${escapeHtml(ti.dueShort)}</span>` : ''}
+            ${ti.completedShort ? `<span class="sub-time is-completed" title="完成时间">✓ ${escapeHtml(ti.completedShort)}</span>` : ''}
+            ${hasNotes ? `<span class="sub-badge" title="包含明细">≡</span>` : ''}
+            ${imgCount > 0 ? `<span class="sub-badge" title="包含 ${imgCount} 张图片">◫ ${imgCount}</span>` : ''}
+            ${fileCount > 0 ? `<span class="sub-badge" title="包含 ${fileCount} 个文件">▤ ${fileCount}</span>` : ''}
+          </div>
+        </div>
+
+        <div class="item-actions">
+          ${!item.done ? `<button type="button" class="act-btn ${item.important ? 'star-on' : ''}" data-act="star" title="标为重点">${item.important ? '●' : '○'}</button>` : ''}
+          <button type="button" class="act-btn del-btn" data-act="del" title="删除">×</button>
+        </div>
+        ${buildCardTimeBar(item)}
+      </li>
+    `;
+  }
+
+  function renderQaTimeIndicator() {
+    if (!qaDueValue || !qaDueTouched) qaDueValue = defaultDueValue();
+    const parts = splitTimeParts(qaDueValue);
+    el.btnToggleQaTime.classList.add('has-time');
+    el.btnToggleQaTimeExpanded.classList.add('has-time');
+    const shortBadge = parts.dateLabel.startsWith('今天') ? parts.hm : `${parts.dateLabel.replace('明天 ', '明')} ${parts.hm}`;
+    el.qaTimeBadge.textContent = shortBadge;
+    el.qaTimeBadge.classList.remove('hidden');
+    el.qaTimeBadgeExpanded.textContent = shortBadge;
+    el.qaTimeBadgeExpanded.classList.remove('hidden');
+    el.qaTimeDate.textContent = parts.dateLabel;
+    el.qaTimeHm.textContent = parts.hm;
+    el.qaTimeCenter.classList.toggle('is-overdue', parts.overdue);
+    el.qaTimeInput.value = qaDueValue;
+    const preset1730Btn = el.qaTimePresets.querySelector('[data-qpreset="1730"]');
+    if (preset1730Btn) preset1730Btn.textContent = isPast1730() ? '明晚 17:30' : '今晚 17:30';
+  }
+
+  function measureQaTextWidth(text) {
+    if (!text) return 0;
+    if (!qaMeasureCtx) {
+      const c = document.createElement('canvas');
+      qaMeasureCtx = c.getContext('2d');
+    }
+    const cs = getComputedStyle(el.addInput);
+    qaMeasureCtx.font = `${cs.fontWeight || '400'} ${cs.fontSize || '13.2px'} ${cs.fontFamily || 'sans-serif'}`;
+    return qaMeasureCtx.measureText(text).width;
+  }
+
+  function syncAddInputMode() {
+    const val = el.addInput.value || '';
+    const hasNewline = val.includes('\n');
+    if (!qaExpanded && el.addInput.clientWidth > 80) {
+      qaCompactInputWidth = el.addInput.clientWidth;
+    }
+    const compactInnerW = Math.max(140, qaCompactInputWidth);
+
+    let nextExpanded = qaExpanded;
+    if (!val) {
+      nextExpanded = false;
+    } else if (hasNewline) {
+      nextExpanded = true;
+    } else {
+      const textW = measureQaTextWidth(val);
+      // 刚接近单行右边界即展开，避免任何字符左移截断；收合保留滞回缓冲防止抖动
+      if (!qaExpanded && textW >= compactInnerW - 10) {
+        nextExpanded = true;
+      } else if (qaExpanded && textW <= compactInnerW - 28) {
+        nextExpanded = false;
+      }
+    }
+
+    if (nextExpanded !== qaExpanded) {
+      qaExpanded = nextExpanded;
+      el.addForm.classList.toggle('is-expanded', qaExpanded);
+      el.qaExpandBar.classList.toggle('hidden', !qaExpanded);
+      el.addInput.scrollLeft = 0;
+    }
+
+    if (qaExpanded) {
+      el.qaCharCount.textContent = `${val.length} 字`;
+      el.addInput.style.height = 'auto';
+      const targetH = Math.min(152, Math.max(62, el.addInput.scrollHeight));
+      el.addInput.style.height = `${targetH}px`;
+    } else {
+      el.addInput.style.height = '';
+    }
+  }
+
+  function stepDetail(delta) {
+    if (!activeDetailId || !state) return;
+    const ordered = getOrderedAll();
+    if (ordered.length <= 1) return;
+    const idx = ordered.findIndex((x) => x.id === activeDetailId);
+    if (idx === -1) return;
+    const nextIdx = (idx + delta + ordered.length) % ordered.length;
+    activeDetailId = ordered[nextIdx].id;
+    closeLightbox();
+    render();
+    if (el.detailScroll) el.detailScroll.scrollTop = 0;
+  }
+
+  function hydrateDetailThumbnails(itemId, imgs) {
+    imgs.forEach(async (img) => {
+      try {
+        const src = await store.readImage(img);
+        if (activeDetailId !== itemId) return;
+        const target = el.detailImageGrid.querySelector(`[data-img-el="${img.id}"]`);
+        if (target) target.src = src;
+      } catch (_e) {}
+    });
+  }
+
+  function renderDetailView() {
+    const ordered = getOrderedAll();
+    const idx = ordered.findIndex((x) => x.id === activeDetailId);
+    const item = idx >= 0 ? ordered[idx] : null;
+    if (!item) {
+      activeDetailId = null;
+      lastRenderedDetailId = null;
+      el.detailView.classList.add('hidden');
+      el.listView.classList.remove('hidden');
+      return;
+    }
+
+    const total = ordered.length;
+    const canSwitch = total > 1;
+    el.detailIndexTag.textContent = `${pad2(idx + 1)} / ${pad2(total)}`;
+    el.btnDetailPrev.disabled = !canSwitch;
+    el.btnDetailNext.disabled = !canSwitch;
+    el.btnDetailNextBar.disabled = !canSwitch;
+    el.detailNextTitle.textContent = canSwitch ? ordered[(idx + 1) % total].text : '暂无更多条目';
+
+    el.btnDetailDone.classList.toggle('done-on', item.done);
+    el.btnDetailStar.classList.toggle('signal-on', item.important);
+
+    const switchedItem = lastRenderedDetailId !== item.id;
+    lastRenderedDetailId = item.id;
+
+    if (switchedItem || document.activeElement !== el.detailTitle) {
+      el.detailTitle.value = item.text;
+    }
+    autoResizeTitle();
+    if (switchedItem || document.activeElement !== el.detailNotes) {
+      el.detailNotes.value = item.notes || '';
+    }
+    el.detailNotesLen.textContent = `${(item.notes || '').length} 字`;
+
+    const today = todayDateStr();
+    const carry = isCarryoverItem(item, today);
+    const cDate = item.createdDate || extractDate(item.createdAt);
+    const carryDays = carry && cDate ? Math.max(1, daysBetweenDates(cDate, today)) : 0;
+    el.detailCarryTag.textContent = carry ? `历史遗留 ${carryDays} 天` : item.done ? '已完成' : '';
+    el.detailCarryTag.className = `block-meta ${carry ? 'is-overdue' : ''}`;
+
+    const effectiveDue = item.dueAt || defaultDueValue();
+    const parts = splitTimeParts(effectiveDue);
+    const isOverdue = !item.done && Boolean(item.dueAt) && parts.overdue;
+    el.detailTimeDate.textContent = isOverdue ? `超时 · ${parts.dateLabel}` : parts.dateLabel;
+    el.detailTimeHm.textContent = parts.hm;
+    el.detailTimeCenter.classList.toggle('is-overdue', isOverdue);
+
+    const today1200 = resolvePresetTime('1200');
+    const today1730 = resolvePresetTime('1730');
+    el.detailTimePresets.querySelectorAll('[data-dpreset]').forEach((btn) => {
+      const k = btn.dataset.dpreset;
+      if (k === '1730') btn.textContent = isPast1730() ? '明晚 17:30' : '今晚 17:30';
+      const isAct = (k === '1200' && item.dueAt === today1200) || (k === '1730' && item.dueAt === today1730);
+      btn.classList.toggle('active', isAct);
+    });
+
+    if (switchedItem) {
+      el.detailDueInput.classList.add('hidden');
+    }
+    if (switchedItem || document.activeElement !== el.detailDueInput) {
+      el.detailDueInput.value = item.dueAt || effectiveDue;
+    }
+
+    el.detailCreatedText.textContent = formatFullStamp(item.createdAt);
+    el.detailDueFullText.textContent = item.dueAt ? formatFullStamp(item.dueAt) : '未设定';
+    el.detailDueFullText.className = `life-val ${isOverdue ? 'is-overdue' : ''}`;
+    el.detailCompletedText.textContent = item.done && item.completedAt ? formatFullStamp(item.completedAt) : '未完成';
+    el.detailCompletedText.className = `life-val ${item.done ? 'is-done' : ''}`;
+
+    const imgs = item.images || [];
+    const files = item.files || [];
+    const totalAtt = imgs.length + files.length;
+    el.detailImageCount.textContent = `${totalAtt} 项`;
+    el.detailImageGrid.innerHTML = imgs
+      .map(
+        (img) => `
+      <div class="img-thumb-card" data-open-img="${img.id}" title="点击查看大图">
+        <img data-img-el="${img.id}" alt="${escapeHtml(img.name)}" />
+        <button type="button" class="img-rm-btn" data-rm-img="${img.id}" title="移除图片">×</button>
+      </div>
+    `
+      )
+      .join('');
+    hydrateDetailThumbnails(item.id, imgs);
+
+    el.detailFileList.innerHTML = files
+      .map(
+        (f) => `
+      <li class="file-row" data-open-file="${f.id}" title="点击用系统默认程序打开 ${escapeHtml(f.name)}">
+        <span class="file-ext-tag">${escapeHtml(getExtLabel(f.name))}</span>
+        <span class="file-name">${escapeHtml(f.name)}</span>
+        <span class="file-size">${formatBytes(f.sizeBytes)}</span>
+        <button type="button" class="file-rm-btn" data-rm-file="${f.id}" title="移除文件">×</button>
+      </li>
+    `
+      )
+      .join('');
+  }
+
+  function render() {
+    if (!state) return;
+    const s = state.settings;
+
+    document.documentElement.setAttribute('data-theme', s.theme === 'ceramic' ? 'ceramic' : 'graphite');
+    el.btnPin.classList.toggle('active', Boolean(s.alwaysOnTop));
+    el.widget.classList.toggle('is-translucent', Boolean(s.translucent));
+    el.widget.classList.toggle('is-shaded', Boolean(s.shaded));
+    el.shadeBar.classList.toggle('hidden', !s.shaded);
+
+    const today = todayDateStr();
+    const carryover = sortItems(state.items.filter((x) => isCarryoverItem(x, today)));
+    const todayActive = sortItems(state.items.filter((x) => !x.done && !isCarryoverItem(x, today)));
+    const allActive = [...carryover, ...todayActive];
+    const todayDone = [...state.items.filter((x) => x.done && (x.completedDate || extractDate(x.completedAt)) === today)].sort(
+      (a, b) => (b.completedAt || '').localeCompare(a.completedAt || '')
+    );
+
+    const todayTotal = allActive.length + todayDone.length;
+    const pct = todayTotal ? Math.round((todayDone.length / todayTotal) * 100) : 100;
+    updateDayLightBar();
+
+    if (s.shaded) {
+      el.listView.classList.add('hidden');
+      el.detailView.classList.add('hidden');
+      el.settingsView.classList.add('hidden');
+      el.historyView.classList.add('hidden');
+      const top = allActive[0];
+      if (!top) {
+        el.shadeBar.innerHTML = `<span class="shade-text" data-expand="1">今日全部完成</span><span class="shade-count" data-expand="1">展开</span>`;
+      } else {
+        const ti = getItemTimeInfo(top);
+        el.shadeBar.innerHTML = `
+          <button type="button" class="check-btn" data-shade-done="${top.id}" title="完成">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2"><polyline points="20 6 9 17 4 12"/></svg>
+          </button>
+          <span class="shade-text" data-expand="1" title="${escapeHtml(top.text)}">${escapeHtml(top.text)}</span>
+          <span class="shade-time">${escapeHtml(ti.dueShort)}</span>
+          <span class="shade-count" data-expand="1">${pad2(allActive.length)}</span>
+        `;
+      }
+      return;
+    }
+
+    if (settingsOpen) {
+      el.listView.classList.add('hidden');
+      el.detailView.classList.add('hidden');
+      el.historyView.classList.add('hidden');
+      el.settingsView.classList.remove('hidden');
+      renderSettingsView();
+      return;
+    }
+
+    el.settingsView.classList.add('hidden');
+    const inDetail = Boolean(activeDetailId && state.items.some((x) => x.id === activeDetailId));
+    if (inDetail) {
+      el.listView.classList.add('hidden');
+      el.historyView.classList.add('hidden');
+      el.detailView.classList.remove('hidden');
+      renderDetailView();
+      return;
+    }
+
+    el.detailView.classList.add('hidden');
+    if (historyOpen) {
+      el.listView.classList.add('hidden');
+      el.historyView.classList.remove('hidden');
+      renderHistoryView();
+      return;
+    }
+
+    el.historyView.classList.add('hidden');
+    el.listView.classList.remove('hidden');
+
+    if (s.hotkeyEnabled && s.quickAddHotkey) {
+      el.addInput.placeholder = `记录待办 (${formatHotkeyShort(s.quickAddHotkey)})...`;
+    } else {
+      el.addInput.placeholder = '记录待办，或直接 Ctrl+V 粘贴图/文件...';
+    }
+
+    renderQaTimeIndicator();
+    renderQaStagedAttachments();
+
+    // 1. 历史遗留未完成区块
+    const hasCarry = carryover.length > 0;
+    el.carryoverSection.classList.toggle('hidden', !hasCarry);
+    if (hasCarry) {
+      el.carryoverLabel.textContent = `遗留未完成 ${pad2(carryover.length)}`;
+      el.carryoverList.innerHTML = carryover.map((it, idx) => itemHtml(it, idx)).join('');
+    }
+
+    // 2. 今日待办区块
+    el.todayHead.classList.toggle('hidden', !hasCarry || todayActive.length === 0);
+    el.todayLabel.textContent = `今日待办 ${pad2(todayActive.length)}`;
+    el.activeList.innerHTML = todayActive.map((it, idx) => itemHtml(it, idx + carryover.length)).join('');
+
+    // 3. 今日已完成区块（保留记录，只折叠不清除）
+    const hasTodayDone = todayDone.length > 0;
+    el.doneSection.classList.toggle('hidden', !hasTodayDone);
+    if (hasTodayDone) {
+      el.doneArrow.textContent = s.doneCollapsed ? '▸' : '▾';
+      el.doneLabel.textContent = `今日已完成 ${pad2(todayDone.length)}`;
+      el.doneList.classList.toggle('hidden', Boolean(s.doneCollapsed));
+      el.doneList.innerHTML = todayDone.map((it, idx) => itemHtml(it, idx)).join('');
+    }
+
+    el.emptyTip.classList.toggle('hidden', allActive.length > 0 || todayDone.length > 0);
+    el.footerCount.textContent =
+      allActive.length > 0
+        ? (hasCarry ? `遗留 ${pad2(carryover.length)} · 待办 ${pad2(allActive.length)}` : `${pad2(allActive.length)} 待办 · ${pct}%`)
+        : '今日完成 · 100%';
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  async function refreshStorageInfo() {
+    try {
+      storageInfo = await store.getStorageInfo();
+    } catch (_e) {}
+  }
+
+  async function refreshHotkeyInfo() {
+    try {
+      hotkeyInfo = await store.getHotkeyStatus();
+    } catch (_e) {}
+  }
+
+  function isMacPlatform() {
+    return (storageInfo && storageInfo.platform === 'macOS') || /Mac/i.test(navigator.platform || '');
+  }
+
+  function formatHotkeyDisplay(shortcut) {
+    if (!shortcut) return 'Ctrl + Space';
+    const mac = isMacPlatform();
+    return shortcut
+      .split('+')
+      .map((part) => {
+        if (mac && part === 'Alt') return 'Option';
+        if (part === 'Super') return mac ? 'Cmd' : 'Win';
+        return part;
+      })
+      .join(' + ');
+  }
+
+  function formatHotkeyShort(shortcut) {
+    if (!shortcut) return 'Ctrl+Space';
+    const mac = isMacPlatform();
+    return shortcut
+      .split('+')
+      .map((part) => {
+        if (mac && part === 'Alt') return 'Opt';
+        if (part === 'Super') return mac ? 'Cmd' : 'Win';
+        return part;
+      })
+      .join('+');
+  }
+
+  function codeToCanonicalKey(code) {
+    if (!code) return null;
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+    const map = {
+      Space: 'Space',
+      Tab: 'Tab',
+      Enter: 'Enter',
+      Backquote: 'Backquote',
+      Minus: 'Minus',
+      Equal: 'Equal',
+      BracketLeft: 'BracketLeft',
+      BracketRight: 'BracketRight',
+      Backslash: 'Backslash',
+      Semicolon: 'Semicolon',
+      Quote: 'Quote',
+      Comma: 'Comma',
+      Period: 'Period',
+      Slash: 'Slash',
+      Insert: 'Insert',
+      Delete: 'Delete',
+      Home: 'Home',
+      End: 'End',
+      PageUp: 'PageUp',
+      PageDown: 'PageDown',
+      ArrowUp: 'Up',
+      ArrowDown: 'Down',
+      ArrowLeft: 'Left',
+      ArrowRight: 'Right'
+    };
+    return map[code] || null;
+  }
+
+  function keyEventToCanonical(e) {
+    const modOnly = new Set([
+      'ControlLeft',
+      'ControlRight',
+      'AltLeft',
+      'AltRight',
+      'ShiftLeft',
+      'ShiftRight',
+      'MetaLeft',
+      'MetaRight'
+    ]);
+    if (modOnly.has(e.code)) return null;
+    const key = codeToCanonicalKey(e.code);
+    if (!key) return null;
+    const isFn = /^F([1-9]|1[0-2])$/.test(key);
+    const mods = [];
+    if (e.ctrlKey) mods.push('Ctrl');
+    if (e.altKey) mods.push('Alt');
+    if (e.shiftKey) mods.push('Shift');
+    if (e.metaKey) mods.push('Super');
+    if (mods.length === 0 && !isFn) return '';
+    return [...mods, key].join('+');
+  }
+
+  function pulseQuickAddInput() {
+    el.addForm.classList.remove('quick-pulse');
+    void el.addForm.offsetWidth;
+    el.addForm.classList.add('quick-pulse');
+  }
+
+  function cancelQuickAddSession() {
+    if (!quickAddSessionActive) return;
+    quickAddSessionActive = false;
+    store.finishQuickAdd(false).catch(() => {});
+  }
+
+  function setHotkeyRecordingMode(active) {
+    hotkeyRecording = Boolean(active);
+    store.setHotkeyRecording(hotkeyRecording).catch(() => {});
+  }
+
+  async function applyGlobalHotkey(enabled, shortcut) {
+    try {
+      const res = await store.setGlobalHotkey(enabled, shortcut);
+      state = res.state;
+      hotkeyInfo = res.hotkey;
+      setHotkeyRecordingMode(false);
+      render();
+      if (!enabled) {
+        showUndo('已停用全局快捷键', false);
+      } else {
+        showUndo(`全局快捷键已设为 ${formatHotkeyDisplay(res.hotkey.shortcut)}`, false);
+      }
+    } catch (err) {
+      setHotkeyRecordingMode(false);
+      await refreshHotkeyInfo();
+      render();
+      showUndo(String(err.message || err || '设置快捷键失败'), false);
+    }
+  }
+
+  function renderSettingsView() {
+    const s = state.settings;
+    if (storageInfo) {
+      const plat = storageInfo.platform || 'Desktop';
+      el.setPlatformBadge.textContent = plat === 'macOS' ? 'macOS' : plat === 'Windows' ? 'WIN' : plat;
+      el.setDbSize.textContent = `SQLite · ${formatBytes(storageInfo.dbSizeBytes)}`;
+      if (document.activeElement !== el.setDbDirInput) {
+        el.setDbDirInput.value = storageInfo.dbDir;
+      }
+      el.setDbFileHint.textContent = storageInfo.dbFile;
+      el.btnResetDbDir.disabled = Boolean(storageInfo.isDefault);
+      el.setDbDefaultNote.textContent = `当前系统默认：${storageInfo.defaultDir}（Windows 默认 D:\\TODOT，macOS 默认 ~/Documents/TODOT）。切换目录时若目标已有数据库直接加载，否则自动迁移数据与图片。`;
+    }
+
+    const hkEnabled = s.hotkeyEnabled !== false;
+    const hkShortcut = (hotkeyInfo && hotkeyInfo.shortcut) || s.quickAddHotkey || 'Ctrl+Space';
+    el.setHotkeyToggle.classList.toggle('active', hkEnabled);
+    el.setHotkeyToggle.textContent = hkEnabled ? '已开启' : '已停用';
+    el.btnRecordHotkey.disabled = !hkEnabled;
+    el.btnRecordHotkey.classList.toggle('is-recording', hotkeyRecording);
+    el.btnResetHotkey.disabled = !hkEnabled || hkShortcut === 'Ctrl+Space';
+
+    if (hotkeyRecording) {
+      el.setHotkeyDisplay.textContent = '请按下新组合键...';
+      el.setHotkeyHint.textContent = 'Esc 取消';
+    } else {
+      el.setHotkeyDisplay.textContent = formatHotkeyDisplay(hkShortcut);
+      el.setHotkeyHint.textContent = hkEnabled ? '点击修改' : '已停用';
+    }
+
+    if (!hkEnabled) {
+      el.setHotkeyStatus.textContent = '未启用';
+      el.setHotkeyStatus.className = 'block-meta';
+      el.setHotkeyNote.textContent = '开启后可在任意软件下用全局快捷键在屏幕中心弹出快速输入框。';
+    } else if (hotkeyInfo && hotkeyInfo.error) {
+      el.setHotkeyStatus.textContent = '未生效';
+      el.setHotkeyStatus.className = 'block-meta is-warn';
+      el.setHotkeyNote.textContent = hotkeyInfo.error;
+    } else {
+      el.setHotkeyStatus.textContent = '已生效';
+      el.setHotkeyStatus.className = 'block-meta is-ok';
+      el.setHotkeyNote.textContent = '任意软件下按下即可在屏幕中心弹出快速输入框；点空白处自动消失，草稿与附件永久保留。';
+    }
+
+    const alertOn = s.overdueAlertEnabled !== false;
+    const alertSound = s.overdueAlertSound !== false;
+    el.setAlertStatus.textContent = alertOn ? '监控中' : '已关闭';
+    el.setAlertStatus.className = `block-meta ${alertOn ? 'is-ok' : ''}`;
+    el.setAlertToggle.classList.toggle('active', alertOn);
+    el.setAlertToggle.textContent = alertOn ? '已开启' : '已关闭';
+    el.setAlertSoundToggle.classList.toggle('active', alertSound);
+    el.setAlertSoundToggle.textContent = alertSound ? '已开启' : '静音';
+    el.setAlertSoundToggle.disabled = !alertOn;
+
+    el.setThemeSeg.querySelectorAll('[data-set-theme]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.setTheme === s.theme);
+    });
+    el.setPinToggle.classList.toggle('active', Boolean(s.alwaysOnTop));
+    el.setPinToggle.textContent = s.alwaysOnTop ? '已置顶' : '未置顶';
+    el.setTransToggle.classList.toggle('active', Boolean(s.translucent));
+    el.setTransToggle.textContent = s.translucent ? '毛玻璃' : '实底';
+
+    const dockOn = s.edgeDockEnabled !== false;
+    el.setDockToggle.classList.toggle('active', dockOn);
+    el.setDockToggle.textContent = dockOn ? '已开启' : '已关闭';
+
+    const ww = Math.round(s.windowWidth || 340);
+    const wh = Math.round(s.windowHeight || 580);
+    el.setWinSizeMeta.textContent = `${ww} × ${wh}`;
+    el.btnResetWinSize.disabled = ww === 340 && wh === 580;
+
+    const activeCnt = state.items.filter((x) => !x.done).length;
+    const doneCnt = state.items.filter((x) => x.done).length;
+    const imgCnt = state.items.reduce(
+      (acc, x) => acc + (x.images ? x.images.length : 0) + (x.files ? x.files.length : 0),
+      0
+    );
+    const daysCnt = (state.dailyLogs && state.dailyLogs.length) || (storageInfo && storageInfo.daysRecorded) || 1;
+    el.statDays.textContent = pad2(daysCnt);
+    el.statActive.textContent = pad2(activeCnt);
+    el.statDone.textContent = pad2(doneCnt);
+    el.statImages.textContent = pad2(imgCnt);
+  }
+
+  function formatDayChipLabel(dateStr) {
+    const today = todayDateStr();
+    const diff = daysBetweenDates(dateStr, today);
+    const short = dateStr.slice(5).replace('-', '.');
+    if (diff === 0) return `${short} 今天`;
+    if (diff === 1) return `${short} 昨天`;
+    if (diff === 2) return `${short} 前天`;
+    return short;
+  }
+
+  function renderHistoryView() {
+    const logs = Array.isArray(state.dailyLogs) && state.dailyLogs.length
+      ? state.dailyLogs
+      : [{ date: todayDateStr(), createdCount: 0, completedCount: 0, carryoverCount: 0, pendingCount: 0 }];
+
+    if (!selectedHistoryDate || !logs.some((l) => l.date === selectedHistoryDate)) {
+      selectedHistoryDate = logs[0].date;
+    }
+
+    el.historyDaysBadge.textContent = `${logs.length} 天`;
+    el.historyDayList.innerHTML = logs
+      .map(
+        (log) => `
+      <button type="button" class="day-pill ${log.date === selectedHistoryDate ? 'active' : ''}" data-hdate="${log.date}">
+        <span class="day-pill-date">${escapeHtml(formatDayChipLabel(log.date))}</span>
+        <span class="day-pill-sub">完 ${log.completedCount} / 建 ${log.createdCount}</span>
+      </button>
+    `
+      )
+      .join('');
+
+    const curLog = logs.find((l) => l.date === selectedHistoryDate) || logs[0];
+    el.historyDaySummary.innerHTML = `
+      <div class="h-stat"><span class="h-stat-num">${pad2(curLog.createdCount)}</span><span class="h-stat-lbl">当日新建</span></div>
+      <div class="h-stat"><span class="h-stat-num is-done">${pad2(curLog.completedCount)}</span><span class="h-stat-lbl">当日完成</span></div>
+      <div class="h-stat"><span class="h-stat-num is-signal">${pad2(curLog.carryoverCount)}</span><span class="h-stat-lbl">历史遗留</span></div>
+      <div class="h-stat"><span class="h-stat-num">${pad2(curLog.pendingCount)}</span><span class="h-stat-lbl">日末待办</span></div>
+    `;
+
+    // 筛选当日相关任务（当日创建 / 当日完成 / 当日存在的遗留未完成）
+    const d = selectedHistoryDate;
+    const dayItems = state.items
+      .filter((it) => {
+        const cDate = it.createdDate || extractDate(it.createdAt);
+        const doneDate = it.completedDate || extractDate(it.completedAt);
+        if (cDate === d || doneDate === d) return true;
+        // 在 d 之前创建，且截至 d 当天仍未完成（或 d 之后才完成）
+        return Boolean(cDate && cDate < d && (!it.done || (doneDate && doneDate >= d)));
+      })
+      .sort((a, b) => {
+        if (a.done !== b.done) return a.done ? 1 : -1;
+        return (a.createdAt || '').localeCompare(b.createdAt || '');
+      });
+
+    el.historyItemList.innerHTML = dayItems.length
+      ? dayItems.map((it, idx) => itemHtml(it, idx, { showIndex: false, draggable: false })).join('')
+      : `<div class="empty-tip" style="padding:36px 12px"><p class="empty-title">当日暂无任务记录</p></div>`;
+  }
+
+  function openHistory() {
+    cancelQuickAddSession();
+    hotkeyRecording = false;
+    historyOpen = true;
+    settingsOpen = false;
+    activeDetailId = null;
+    lastRenderedDetailId = null;
+    closeLightbox();
+    render();
+  }
+
+  function closeHistory() {
+    historyOpen = false;
+    render();
+  }
+
+  async function openSettings() {
+    cancelQuickAddSession();
+    hotkeyRecording = false;
+    settingsOpen = true;
+    historyOpen = false;
+    activeDetailId = null;
+    lastRenderedDetailId = null;
+    closeLightbox();
+    await Promise.all([refreshStorageInfo(), refreshHotkeyInfo()]);
+    render();
+  }
+
+  function closeSettings() {
+    setHotkeyRecordingMode(false);
+    settingsOpen = false;
+    render();
+  }
+
+  async function applyNewDbDir(rawDir) {
+    try {
+      const res = await store.setDataDir(rawDir);
+      state = res.state;
+      storageInfo = res.storage;
+      await refreshHotkeyInfo();
+      render();
+      if (res.mode === 'loaded') showUndo('已加载目标目录的本地数据库', false);
+      else if (res.mode === 'migrated') showUndo('已将数据与图片迁移至新目录', false);
+      else showUndo('当前已在该目录', false);
+    } catch (err) {
+      showUndo(String(err.message || err || '切换目录失败'), false);
+    }
+  }
+  function openDetail(id, fromView = 'list') {
+    cancelQuickAddSession();
+    detailReturnTarget = fromView;
+    settingsOpen = false;
+    activeDetailId = id;
+    render();
+  }
+
+  function closeDetail() {
+    activeDetailId = null;
+    lastRenderedDetailId = null;
+    historyOpen = detailReturnTarget === 'history';
+    closeLightbox();
+    render();
+  }
+
+  async function openLightbox(imageId) {
+    const item = state.items.find((x) => x.id === activeDetailId);
+    const img = item?.images?.find((i) => i.id === imageId);
+    if (!img) return;
+    activeLightboxImageId = imageId;
+    el.lightboxCaption.textContent = `${img.name} · ${formatCompactDateTime(img.addedAt)}`;
+    el.imageLightbox.classList.remove('hidden');
+    try {
+      el.lightboxImg.src = await store.readImage(img);
+    } catch (_e) {
+      showUndo('读取图片失败', false);
+    }
+  }
+
+  function closeLightbox() {
+    activeLightboxImageId = null;
+    el.imageLightbox.classList.add('hidden');
+    el.lightboxImg.src = '';
+  }
+
+  /* ========================================================================
+     事件绑定
+     ======================================================================== */
+  function bindEvents() {
+    // 顶部栏原生拖拽窗口
+    el.header.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      store.startDrag().catch(() => {});
+    });
+
+    // 四角原生拖动放大/缩小窗口
+    document.querySelectorAll('[data-resize]').forEach((corner) => {
+      corner.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        store.startResize(corner.dataset.resize).catch(() => {});
+      });
+    });
+
+    // 同步编辑焦点与悬停态给边缘吸附引擎（输入期间不自动收起）
+    document.addEventListener('focusin', (e) => {
+      const tag = (e.target && e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') {
+        store.setDockEditing(true).catch(() => {});
+      }
+    });
+    document.addEventListener('focusout', () => {
+      setTimeout(() => {
+        const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+        store.setDockEditing(tag === 'input' || tag === 'textarea').catch(() => {});
+      }, 30);
+    });
+    document.documentElement.addEventListener('mouseenter', () => {
+      store.setDockHover(true).catch(() => {});
+    });
+    document.documentElement.addEventListener('mouseleave', () => {
+      store.setDockHover(false).catch(() => {});
+    });
+
+    el.btnPin.addEventListener('click', async () => {
+      state = await store.updateSettings({ alwaysOnTop: !state.settings.alwaysOnTop });
+      render();
+    });
+
+    el.btnShade.addEventListener('click', async () => {
+      closeLightbox();
+      state = await store.updateSettings({ shaded: !state.settings.shaded });
+      render();
+    });
+
+    el.btnTheme.addEventListener('click', async () => {
+      const next = state.settings.theme === 'ceramic' ? 'graphite' : 'ceramic';
+      state = await store.updateSettings({ theme: next });
+      render();
+    });
+
+    el.btnHideTray.addEventListener('click', () => {
+      store.hideToTray().catch(() => {});
+    });
+
+    async function triggerExportDay(dateStr) {
+      const target = dateStr || todayDateStr();
+      try {
+        const savedPath = await store.exportDailyText(target);
+        if (savedPath) {
+          const shortName = savedPath.split(/[/\\]/).pop() || savedPath;
+          showUndo(`已导出至 ${shortName}`, false);
+        }
+      } catch (err) {
+        showUndo(String(err.message || err || '导出失败'), false);
+      }
+    }
+
+    async function triggerCopyDay(dateStr) {
+      const target = dateStr || todayDateStr();
+      try {
+        const text = await store.getDailyExportText(target);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        showUndo(`已复制 ${target} 文本清单`, false);
+      } catch (err) {
+        showUndo(String(err.message || err || '复制失败'), false);
+      }
+    }
+
+    el.btnExportToday.addEventListener('click', () => triggerExportDay(todayDateStr()));
+    el.btnHistoryExportText.addEventListener('click', () => triggerExportDay(selectedHistoryDate || todayDateStr()));
+    el.btnHistoryCopyText.addEventListener('click', () => triggerCopyDay(selectedHistoryDate || todayDateStr()));
+
+    el.btnOpenHistory.addEventListener('click', openHistory);
+    el.btnHistoryBack.addEventListener('click', closeHistory);
+    el.historyDayList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-hdate]');
+      if (!btn) return;
+      selectedHistoryDate = btn.dataset.hdate;
+      renderHistoryView();
+    });
+
+    el.btnOpenSettings.addEventListener('click', openSettings);
+    el.btnSettingsBack.addEventListener('click', closeSettings);
+
+    el.btnApplyDbDir.addEventListener('click', () => {
+      const val = el.setDbDirInput.value.trim();
+      if (val) applyNewDbDir(val);
+    });
+
+    el.setDbDirInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const val = el.setDbDirInput.value.trim();
+        if (val) applyNewDbDir(val);
+      }
+    });
+
+    el.btnPickDbDir.addEventListener('click', async () => {
+      try {
+        const picked = await store.pickDataDir();
+        if (picked) {
+          el.setDbDirInput.value = picked;
+          await applyNewDbDir(picked);
+        }
+      } catch (err) {
+        showUndo(String(err.message || err || '打开目录选择框失败'), false);
+      }
+    });
+
+    el.btnOpenDbDir.addEventListener('click', async () => {
+      try {
+        await store.openDataDir();
+      } catch (err) {
+        showUndo(String(err.message || err || '打开目录失败'), false);
+      }
+    });
+
+    el.btnResetDbDir.addEventListener('click', async () => {
+      try {
+        const res = await store.resetDataDir();
+        state = res.state;
+        storageInfo = res.storage;
+        await refreshHotkeyInfo();
+        render();
+        showUndo('已恢复默认数据库目录', false);
+      } catch (err) {
+        showUndo(String(err.message || err || '恢复默认目录失败'), false);
+      }
+    });
+
+    el.setThemeSeg.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-set-theme]');
+      if (!btn) return;
+      state = await store.updateSettings({ theme: btn.dataset.setTheme });
+      render();
+    });
+
+    el.setPinToggle.addEventListener('click', async () => {
+      state = await store.updateSettings({ alwaysOnTop: !state.settings.alwaysOnTop });
+      render();
+    });
+
+    el.setTransToggle.addEventListener('click', async () => {
+      state = await store.updateSettings({ translucent: !state.settings.translucent });
+      render();
+    });
+
+    el.setDockToggle.addEventListener('click', async () => {
+      const next = state.settings.edgeDockEnabled === false;
+      state = await store.updateSettings({ edgeDockEnabled: next });
+      render();
+    });
+
+    el.btnResetWinSize.addEventListener('click', async () => {
+      state = await store.resetWindowSize();
+      render();
+      showUndo('已恢复默认窗口尺寸 340 × 580', false);
+    });
+
+    el.setHotkeyToggle.addEventListener('click', async () => {
+      const nextEnabled = state.settings.hotkeyEnabled === false;
+      const curShortcut = state.settings.quickAddHotkey || 'Ctrl+Space';
+      await applyGlobalHotkey(nextEnabled, curShortcut);
+    });
+
+    el.btnRecordHotkey.addEventListener('click', () => {
+      if (state.settings.hotkeyEnabled === false) return;
+      setHotkeyRecordingMode(!hotkeyRecording);
+      renderSettingsView();
+    });
+
+    el.btnResetHotkey.addEventListener('click', async () => {
+      await applyGlobalHotkey(true, 'Ctrl+Space');
+    });
+
+    el.setAlertToggle.addEventListener('click', async () => {
+      const next = state.settings.overdueAlertEnabled === false;
+      state = await store.updateSettings({ overdueAlertEnabled: next });
+      render();
+    });
+
+    el.setAlertSoundToggle.addEventListener('click', async () => {
+      const next = state.settings.overdueAlertSound === false;
+      state = await store.updateSettings({ overdueAlertSound: next });
+      render();
+    });
+
+    el.btnPreviewAlert.addEventListener('click', async () => {
+      try {
+        await store.previewOverdueAlert();
+      } catch (err) {
+        showUndo(String(err.message || err || '预览全屏警告失败'), false);
+      }
+    });
+
+    el.shadeBar.addEventListener('click', async (e) => {
+      const doneBtn = e.target.closest('[data-shade-done]');
+      if (doneBtn) {
+        state = await store.toggleDone(doneBtn.dataset.shadeDone);
+        render();
+        showUndo('已完成');
+        return;
+      }
+      if (e.target.closest('[data-expand]')) {
+        state = await store.updateSettings({ shaded: false });
+        render();
+      }
+    });
+
+    // 快速录入 + 对称时间步进与预设（默认 17:30）
+    const toggleQaTimeBar = () => {
+      el.qaTimeBar.classList.toggle('hidden');
+      renderQaTimeIndicator();
+      renderQaStagedAttachments();
+    };
+    el.btnToggleQaTime.addEventListener('click', toggleQaTimeBar);
+    el.btnToggleQaTimeExpanded.addEventListener('click', toggleQaTimeBar);
+
+    const scheduleSaveMainDraft = () => {
+      if (mainDraftSaveTimer) clearTimeout(mainDraftSaveTimer);
+      mainDraftSaveTimer = setTimeout(() => {
+        mainDraftSaveTimer = null;
+        store.saveMainDraft(el.addInput.value || '').catch(() => {});
+      }, 220);
+    };
+
+    el.addInput.addEventListener('input', () => {
+      syncAddInputMode();
+      scheduleSaveMainDraft();
+    });
+    el.addInput.addEventListener('compositionupdate', syncAddInputMode);
+    el.addInput.addEventListener('compositionend', () => {
+      syncAddInputMode();
+      scheduleSaveMainDraft();
+    });
+
+    el.addInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        el.addForm.requestSubmit();
+      }
+    });
+
+    el.qaTimeStepper.addEventListener('click', (e) => {
+      const stepBtn = e.target.closest('[data-qstep]');
+      if (!stepBtn) return;
+      qaDueTouched = true;
+      qaDueValue = shiftLocalDateTime(qaDueValue, Number(stepBtn.dataset.qstep));
+      renderQaTimeIndicator();
+      renderQaStagedAttachments();
+    });
+
+    el.qaTimeCenter.addEventListener('click', () => {
+      el.qaTimeInput.classList.toggle('hidden');
+      if (!el.qaTimeInput.classList.contains('hidden')) el.qaTimeInput.focus();
+    });
+
+    el.qaTimePresets.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-qpreset]');
+      if (!btn) return;
+      if (btn.dataset.qpreset === 'custom') {
+        el.qaTimeInput.classList.toggle('hidden');
+        if (!el.qaTimeInput.classList.contains('hidden')) el.qaTimeInput.focus();
+        return;
+      }
+      qaDueTouched = true;
+      qaDueValue = resolvePresetTime(btn.dataset.qpreset);
+      renderQaTimeIndicator();
+      renderQaStagedAttachments();
+      el.addInput.focus();
+    });
+
+    el.qaTimeInput.addEventListener('change', () => {
+      if (el.qaTimeInput.value) {
+        qaDueTouched = true;
+        qaDueValue = el.qaTimeInput.value;
+      }
+      renderQaTimeIndicator();
+      renderQaStagedAttachments();
+    });
+
+    el.addForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const rawVal = el.addInput.value.replace(/\r\n/g, '\n');
+      const trimmed = rawVal.trim();
+      if (!trimmed && qaStagedAttachments.length === 0) return;
+
+      let title = trimmed;
+      let notes = '';
+      if (trimmed.includes('\n')) {
+        const lines = trimmed.split('\n');
+        title = (lines[0] || '').trim();
+        notes = lines.slice(1).join('\n').trim();
+        if (!title && notes) {
+          const rest = notes.split('\n');
+          title = rest[0].trim();
+          notes = rest.slice(1).join('\n').trim();
+        }
+      }
+
+      try {
+        state = await store.add({
+          text: title,
+          notes,
+          dueAt: (qaDueTouched && qaDueValue) ? qaDueValue : defaultDueValue(),
+          attachments: qaStagedAttachments.map(toBackendPayload)
+        });
+        el.addInput.value = '';
+        syncAddInputMode();
+        store.saveMainDraft('').catch(() => {});
+        qaStagedAttachments = [];
+        qaDueTouched = false;
+        qaDueValue = defaultDueValue();
+        el.qaTimeBar.classList.add('hidden');
+        el.qaTimeInput.classList.add('hidden');
+        render();
+      } catch (err) {
+        showUndo(String(err.message || err || '添加失败'), false);
+      }
+    });
+
+    el.qaAttachList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-qa-rm]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.qaRm);
+      qaStagedAttachments.splice(idx, 1);
+      renderQaStagedAttachments();
+    });
+
+    // 主输入框支持直接拖入图片和文件
+    el.addForm.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      el.addForm.classList.add('drag-hover');
+    });
+    el.addForm.addEventListener('dragleave', () => {
+      el.addForm.classList.remove('drag-hover');
+    });
+    el.addForm.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      el.addForm.classList.remove('drag-hover');
+      await handleBrowserFiles(e.dataTransfer?.files, 'main');
+    });
+
+    const makeListClickHandler = (fromView) => async (e) => {
+      const li = e.target.closest('.todo-item');
+      if (!li) return;
+      const id = li.dataset.id;
+      const act = e.target.closest('[data-act]')?.dataset.act;
+
+      if (act === 'toggle') {
+        state = await store.toggleDone(id);
+        render();
+      } else if (act === 'star') {
+        state = await store.toggleImportant(id);
+        render();
+      } else if (act === 'del') {
+        state = await store.remove(id);
+        render();
+        showUndo('已移除待办（历史统计仍留存）');
+      } else {
+        openDetail(id, fromView);
+      }
+    };
+
+    const listClick = makeListClickHandler('list');
+    el.carryoverList.addEventListener('click', listClick);
+    el.activeList.addEventListener('click', listClick);
+    el.doneList.addEventListener('click', listClick);
+    el.historyItemList.addEventListener('click', makeListClickHandler('history'));
+
+    const bindReorder = (listEl) => {
+      listEl.addEventListener('dragstart', (e) => {
+        const li = e.target.closest('.todo-item');
+        if (!li) return;
+        draggedId = li.dataset.id;
+        li.classList.add('dragging');
+      });
+
+      listEl.addEventListener('dragend', () => {
+        draggedId = null;
+        document.querySelectorAll('.todo-item.dragging, .todo-item.drag-over').forEach((n) => n.classList.remove('dragging', 'drag-over'));
+      });
+
+      listEl.addEventListener('dragover', (e) => {
+        const li = e.target.closest('.todo-item');
+        if (!li || !draggedId || li.dataset.id === draggedId) return;
+        e.preventDefault();
+        document.querySelectorAll('.todo-item.drag-over').forEach((n) => n.classList.remove('drag-over'));
+        li.classList.add('drag-over');
+      });
+
+      listEl.addEventListener('drop', async (e) => {
+        const li = e.target.closest('.todo-item');
+        if (!li || !draggedId) return;
+        e.preventDefault();
+        li.classList.remove('drag-over');
+        state = await store.reorder(draggedId, li.dataset.id);
+        draggedId = null;
+        render();
+      });
+    };
+
+    bindReorder(el.carryoverList);
+    bindReorder(el.activeList);
+
+    el.btnToggleDone.addEventListener('click', async () => {
+      state = await store.updateSettings({ doneCollapsed: !state.settings.doneCollapsed });
+      render();
+    });
+
+    // 明细视图事件
+    el.btnDetailBack.addEventListener('click', closeDetail);
+    el.btnDetailPrev.addEventListener('click', () => stepDetail(-1));
+    el.btnDetailNext.addEventListener('click', () => stepDetail(1));
+    el.btnDetailNextBar.addEventListener('click', () => stepDetail(1));
+
+    el.btnDetailDone.addEventListener('click', async () => {
+      if (!activeDetailId) return;
+      state = await store.toggleDone(activeDetailId);
+      render();
+    });
+
+    el.btnDetailStar.addEventListener('click', async () => {
+      if (!activeDetailId) return;
+      state = await store.toggleImportant(activeDetailId);
+      render();
+    });
+
+    el.btnDetailDel.addEventListener('click', async () => {
+      if (!activeDetailId) return;
+      const targetId = activeDetailId;
+      activeDetailId = null;
+      lastRenderedDetailId = null;
+      state = await store.remove(targetId);
+      render();
+      showUndo('已删除一条待办');
+    });
+
+    el.detailTitle.addEventListener('input', async () => {
+      autoResizeTitle();
+      if (!activeDetailId) return;
+      const val = el.detailTitle.value.trim();
+      if (!val) return;
+      state = await store.update(activeDetailId, { text: val });
+    });
+
+    el.detailNotes.addEventListener('input', async () => {
+      if (!activeDetailId) return;
+      const val = el.detailNotes.value;
+      el.detailNotesLen.textContent = `${val.length} 字`;
+      state = await store.update(activeDetailId, { notes: val });
+    });
+
+    el.detailTimeStepper.addEventListener('click', async (e) => {
+      const stepBtn = e.target.closest('[data-dstep]');
+      if (!stepBtn || !activeDetailId) return;
+      const cur = state.items.find((x) => x.id === activeDetailId);
+      const base = cur && cur.dueAt ? cur.dueAt : defaultDueValue();
+      const nextDue = shiftLocalDateTime(base, Number(stepBtn.dataset.dstep));
+      state = await store.update(activeDetailId, { dueAt: nextDue }, true);
+      el.detailDueInput.value = nextDue;
+      render();
+    });
+
+    el.detailTimeCenter.addEventListener('click', () => {
+      el.detailDueInput.classList.toggle('hidden');
+      if (!el.detailDueInput.classList.contains('hidden')) el.detailDueInput.focus();
+    });
+
+    el.detailTimePresets.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-dpreset]');
+      if (!btn || !activeDetailId) return;
+      if (btn.dataset.dpreset === 'custom') {
+        el.detailDueInput.classList.toggle('hidden');
+        if (!el.detailDueInput.classList.contains('hidden')) el.detailDueInput.focus();
+        return;
+      }
+      const nextDue = resolvePresetTime(btn.dataset.dpreset);
+      state = await store.update(activeDetailId, { dueAt: nextDue }, true);
+      el.detailDueInput.value = nextDue;
+      render();
+    });
+
+    el.detailDueInput.addEventListener('change', async () => {
+      if (!activeDetailId) return;
+      state = await store.update(activeDetailId, { dueAt: el.detailDueInput.value || defaultDueValue() }, true);
+      render();
+    });
+
+    // 附件上传 / 拖拽 / 剪贴板粘贴（支持图片 + 任意文件，主列表与明细页均可直接 Ctrl+V）
+    el.btnPickImage.addEventListener('click', () => el.imageFileInput.click());
+    el.imageFileInput.addEventListener('change', async (e) => {
+      await handleBrowserFiles(e.target.files, 'detail');
+      el.imageFileInput.value = '';
+    });
+
+    el.btnPasteAttach.addEventListener('click', async () => {
+      const ok = await pasteFromNativeClipboard('detail');
+      if (!ok) showUndo('剪贴板中没有图片或文件', false);
+    });
+
+    el.detailImageDropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      el.detailImageDropzone.classList.add('drag-hover');
+    });
+
+    el.detailImageDropzone.addEventListener('dragleave', () => {
+      el.detailImageDropzone.classList.remove('drag-hover');
+    });
+
+    el.detailImageDropzone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      el.detailImageDropzone.classList.remove('drag-hover');
+      await handleBrowserFiles(e.dataTransfer?.files, 'detail');
+    });
+
+    document.addEventListener('paste', async (e) => {
+      if (settingsOpen) return;
+      if (document.activeElement === el.setDbDirInput) return;
+
+      const cd = e.clipboardData;
+      const dtFiles = [];
+      if (cd?.files && cd.files.length) {
+        for (const f of cd.files) dtFiles.push(f);
+      } else if (cd?.items) {
+        for (const it of cd.items) {
+          if (it.kind === 'file') {
+            const f = it.getAsFile();
+            if (f) dtFiles.push(f);
+          }
+        }
+      }
+
+      const plainText = cd?.getData('text/plain') || '';
+      const hasFilesType = Array.from(cd?.types || []).includes('Files');
+      const targetMode = activeDetailId ? 'detail' : 'main';
+
+      // 纯文本粘贴直接交由输入框原生处理，零延迟
+      if (dtFiles.length === 0 && !hasFilesType && plainText) {
+        return;
+      }
+
+      if (store.isNative()) {
+        e.preventDefault();
+        let nativeItems = [];
+        try {
+          nativeItems = (await store.readClipboardAttachments()) || [];
+        } catch (_err) {
+          nativeItems = [];
+        }
+
+        // 优先走原生文件零拷贝（支持多选文件 / 大文件）或原生 PNG 截图
+        const preferNative =
+          nativeItems.length > 0 &&
+          (nativeItems.some((it) => Boolean(it.sourcePath)) ||
+            nativeItems.some((it) => it.mime === 'image/png') ||
+            dtFiles.length === 0);
+
+        if (preferNative) {
+          await ingestPreparedAttachments(nativeItems, targetMode);
+          return;
+        }
+        if (dtFiles.length > 0) {
+          await handleBrowserFiles(dtFiles, targetMode);
+          return;
+        }
+        if (nativeItems.length > 0) {
+          await ingestPreparedAttachments(nativeItems, targetMode);
+          return;
+        }
+        if (
+          plainText &&
+          (document.activeElement === el.addInput ||
+            document.activeElement === el.detailTitle ||
+            document.activeElement === el.detailNotes)
+        ) {
+          document.execCommand('insertText', false, plainText);
+        }
+        return;
+      }
+
+      if (dtFiles.length > 0) {
+        e.preventDefault();
+        await handleBrowserFiles(dtFiles, targetMode);
+      }
+    });
+
+    el.detailImageGrid.addEventListener('click', async (e) => {
+      const rmBtn = e.target.closest('[data-rm-img]');
+      if (rmBtn && activeDetailId) {
+        e.stopPropagation();
+        state = await store.removeImage(activeDetailId, rmBtn.dataset.rmImg);
+        render();
+        showUndo('已移除图片');
+        return;
+      }
+      const card = e.target.closest('[data-open-img]');
+      if (card) openLightbox(card.dataset.openImg);
+    });
+
+    el.detailFileList.addEventListener('click', async (e) => {
+      const rmBtn = e.target.closest('[data-rm-file]');
+      if (rmBtn && activeDetailId) {
+        e.stopPropagation();
+        state = await store.removeFile(activeDetailId, rmBtn.dataset.rmFile);
+        render();
+        showUndo('已移除文件');
+        return;
+      }
+      const row = e.target.closest('[data-open-file]');
+      if (row && activeDetailId) {
+        const item = state.items.find((x) => x.id === activeDetailId);
+        const f = item?.files?.find((x) => x.id === row.dataset.openFile);
+        if (f) {
+          store.openAttachment('file', f.fileName).catch((err) => {
+            showUndo(String(err.message || err || '打开文件失败'), false);
+          });
+        }
+      }
+    });
+
+    el.btnLightboxOpen.addEventListener('click', () => {
+      const item = state.items.find((x) => x.id === activeDetailId);
+      const img = item?.images?.find((i) => i.id === activeLightboxImageId);
+      if (img) {
+        store.openAttachment('image', img.fileName).catch((err) => {
+          showUndo(String(err.message || err || '打开图片失败'), false);
+        });
+      }
+    });
+
+    el.btnLightboxClose.addEventListener('click', closeLightbox);
+    el.imageLightbox.addEventListener('click', (e) => {
+      if (e.target === el.imageLightbox || e.target.classList.contains('lightbox-stage')) closeLightbox();
+    });
+    el.btnLightboxDel.addEventListener('click', async () => {
+      if (!activeDetailId || !activeLightboxImageId) return;
+      const imgId = activeLightboxImageId;
+      closeLightbox();
+      state = await store.removeImage(activeDetailId, imgId);
+      render();
+      showUndo('已删除图片');
+    });
+
+    el.btnUndo.addEventListener('click', async () => {
+      const prev = await store.undo();
+      if (prev) {
+        state = prev;
+        el.undoBar.classList.add('hidden');
+        render();
+      }
+    });
+
+    document.addEventListener('keydown', async (e) => {
+      // 快捷键录制模式优先捕获任意组合键
+      if (hotkeyRecording) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === 'Escape') {
+          setHotkeyRecordingMode(false);
+          renderSettingsView();
+          return;
+        }
+        const canonical = keyEventToCanonical(e);
+        if (canonical === null) return; // 仅按下修饰键，继续等待主键
+        if (canonical === '') {
+          showUndo('普通按键请搭配 Ctrl / Alt / Shift 使用', false);
+          return;
+        }
+        await applyGlobalHotkey(true, canonical);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (!el.imageLightbox.classList.contains('hidden')) {
+          closeLightbox();
+        } else if (activeDetailId) {
+          closeDetail();
+        } else if (settingsOpen) {
+          closeSettings();
+        } else if (historyOpen) {
+          closeHistory();
+        } else if (!el.qaTimeBar.classList.contains('hidden')) {
+          el.qaTimeBar.classList.add('hidden');
+        } else if (quickAddSessionActive && !el.addInput.value.trim() && qaStagedAttachments.length === 0) {
+          quickAddSessionActive = false;
+          el.addInput.blur();
+          try {
+            const next = await store.finishQuickAdd(true);
+            if (next) {
+              state = next;
+              render();
+            }
+          } catch (_err) {}
+        } else if (document.activeElement === el.addInput) {
+          el.addInput.blur();
+        }
+        return;
+      }
+
+      const tag = (e.target.tagName || '').toLowerCase();
+      const editing = tag === 'input' || tag === 'textarea';
+
+      // 非输入框焦点下直接 Ctrl+V / Cmd+V 也能秒粘剪贴板里的图片和文件
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === 'v' &&
+        !editing &&
+        !settingsOpen &&
+        store.isNative()
+      ) {
+        e.preventDefault();
+        const ok = await pasteFromNativeClipboard(activeDetailId ? 'detail' : 'main');
+        if (!ok) showUndo('剪贴板中没有可粘贴的图片或文件', false);
+        return;
+      }
+
+      if (activeDetailId && el.imageLightbox.classList.contains('hidden')) {
+        if ((e.altKey && e.key === 'ArrowRight') || (!editing && e.key === 'ArrowRight')) {
+          e.preventDefault();
+          stepDetail(1);
+          return;
+        }
+        if ((e.altKey && e.key === 'ArrowLeft') || (!editing && e.key === 'ArrowLeft')) {
+          e.preventDefault();
+          stepDetail(-1);
+          return;
+        }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !editing) {
+        e.preventDefault();
+        const prev = await store.undo();
+        if (prev) {
+          state = prev;
+          el.undoBar.classList.add('hidden');
+          render();
+        }
+      }
+    });
+  }
+
+  // 供边缘停靠引擎同步当前吸附边与收起态
+  window.__todotDockState = function (info = {}) {
+    const edge = info.edge || 'none';
+    const retracted = Boolean(info.retracted && edge !== 'none');
+    el.widget.classList.toggle('is-dock-retracted', retracted);
+    el.widget.classList.toggle('dock-left', edge === 'left');
+    el.widget.classList.toggle('dock-right', edge === 'right');
+    el.widget.classList.toggle('dock-top', edge === 'top');
+  };
+
+  // 供原生缩放事件同步设置页尺寸读数
+  window.__todotWinSize = function (w, h) {
+    if (state && state.settings) {
+      state.settings.windowWidth = w;
+      state.settings.windowHeight = h;
+    }
+    if (el.setWinSizeMeta) {
+      el.setWinSizeMeta.textContent = `${Math.round(w)} × ${Math.round(h)}`;
+    }
+    if (el.btnResetWinSize) {
+      el.btnResetWinSize.disabled = Math.round(w) === 340 && Math.round(h) === 580;
+    }
+    syncAddInputMode();
+  };
+
+  // 录制快捷键时恰好按到当前全局快捷键
+  window.__todotHotkeySame = function () {
+    setHotkeyRecordingMode(false);
+    renderSettingsView();
+    showUndo('当前已是该快捷键', false);
+  };
+
+  // 供全屏警告浮窗完成/延后任务后即时刷新主清单
+  window.__todotSyncState = function (nextState) {
+    if (!nextState) return;
+    state = nextState;
+    render();
+  };
+
+  // 供全屏警告浮窗点击"打开清单"后直达对应任务明细
+  window.__todotOpenItem = function (itemId) {
+    if (!state) return;
+    cancelQuickAddSession();
+    hotkeyRecording = false;
+    settingsOpen = false;
+    historyOpen = false;
+    closeLightbox();
+    if (itemId && state.items.some((x) => x.id === itemId)) {
+      activeDetailId = itemId;
+      detailReturnTarget = 'list';
+    } else {
+      activeDetailId = null;
+    }
+    render();
+  };
+
+  // 供 Rust 原生全局快捷键与系统托盘菜单直接唤起快速输入
+  window.__todotQuickAdd = async function (payload = {}) {
+    if (!state) return;
+
+    // 录制新快捷键时若刚好按到当前生效快捷键，直接结束录制
+    if (hotkeyRecording) {
+      hotkeyRecording = false;
+      renderSettingsView();
+      showUndo('当前已是该快捷键', false);
+      return;
+    }
+
+    if (payload.state) {
+      state = payload.state;
+    }
+
+    // 已经聚焦在空输入框时再按一次全局快捷键，无缝切回原窗口
+    if (
+      payload.alreadyFocused &&
+      quickAddSessionActive &&
+      !settingsOpen &&
+      !historyOpen &&
+      !activeDetailId &&
+      document.activeElement === el.addInput &&
+      !el.addInput.value.trim() &&
+      qaStagedAttachments.length === 0
+    ) {
+      quickAddSessionActive = false;
+      el.addInput.blur();
+      try {
+        const next = await store.finishQuickAdd(true);
+        if (next) {
+          state = next;
+          render();
+        }
+      } catch (_err) {}
+      return;
+    }
+
+    quickAddSessionActive = true;
+    settingsOpen = false;
+    historyOpen = false;
+    activeDetailId = null;
+    lastRenderedDetailId = null;
+    closeLightbox();
+    el.qaTimeBar.classList.add('hidden');
+    render();
+
+    requestAnimationFrame(() => {
+      el.addInput.focus();
+      el.addInput.select();
+      pulseQuickAddInput();
+    });
+  };
+
+  async function init() {
+    state = await store.getState();
+    await Promise.all([refreshStorageInfo(), refreshHotkeyInfo()]);
+    updateClock();
+    setInterval(() => {
+      updateClock();
+      if (!activeDetailId) render();
+    }, 30000);
+    bindEvents();
+    if (state.settings && state.settings.mainDraftText) {
+      el.addInput.value = state.settings.mainDraftText;
+    }
+    render();
+    syncAddInputMode();
+  }
+
+  init();
+})();

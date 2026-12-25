@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TODOT 警告</title>
+  <link rel="stylesheet" href="alert.css" />
+</head>
+<body>
+  <div class="alert-stage" id="alertStage" role="alertdialog" aria-modal="true" aria-labelledby="alertTaskTitle">
+    <!-- 全屏四周呼吸红光边界与扫描激光 -->
+    <div class="perimeter-aura" aria-hidden="true"></div>
+    <div class="edge-rail top-rail" aria-hidden="true"></div>
+    <div class="edge-rail bottom-rail" aria-hidden="true"></div>
+    <div class="scanline-sweep" aria-hidden="true"></div>
+
+    <!-- 屏幕四角航天 HUD 准星与遥测读数 -->
+    <div class="hud-frame" aria-hidden="true">
+      <span class="corner tl"></span>
+      <span class="corner tr"></span>
+      <span class="corner bl"></span>
+      <span class="corner br"></span>
+
+      <div class="hud-telemetry tl-tag">
+        <span class="hud-dot"></span>
+        <span>TODOT // OVERDUE ALERT</span>
+      </div>
+      <div class="hud-telemetry tr-tag" id="hudClock">--:--:--</div>
+      <div class="hud-telemetry bl-tag" id="hudStatusTag">STATUS · DEADLINE BREACHED</div>
+      <div class="hud-telemetry br-tag">ESC TO ACKNOWLEDGE</div>
+    </div>
+
+    <!-- 中央浮窗控制面板（背景透明可见下方工作内容） -->
+    <section class="hud-card" id="hudCard">
+      <span class="card-tick tl" aria-hidden="true"></span>
+      <span class="card-tick tr" aria-hidden="true"></span>
+      <span class="card-tick bl" aria-hidden="true"></span>
+      <span class="card-tick br" aria-hidden="true"></span>
+      <div class="card-top-laser" aria-hidden="true"></div>
+
+      <header class="card-head">
+        <div class="card-head-left">
+          <span class="alert-led"></span>
+          <span class="card-kicker" id="alertKicker">目标已到期未完成</span>
+        </div>
+        <span class="overdue-pill" id="alertOverdueTimer">已超时 00:00</span>
+      </header>
+
+      <div class="card-body">
+        <h1 class="task-title" id="alertTaskTitle">加载中...</h1>
+        <div class="task-meta-row">
+          <span class="meta-chip" id="alertDueChip">预计截止 --:--</span>
+          <span class="meta-chip is-priority hidden" id="alertPriorityChip">重点目标</span>
+          <span class="meta-chip is-preview hidden" id="alertPreviewChip">预览演示</span>
+        </div>
+        <p class="task-notes hidden" id="alertTaskNotes"></p>
+      </div>
+
+      <!-- 若同时有多项到期，展示紧凑切换队列 -->
+      <div class="queue-block hidden" id="alertQueueBlock">
+        <div class="queue-label" id="alertQueueLabel">其余已到期目标</div>
+        <div class="queue-list" id="alertQueueList"></div>
+      </div>
+
+      <footer class="card-actions">
+        <button type="button" class="act-btn act-complete" id="btnAlertComplete" title="标记该目标已完成 (Enter)">
+          <span>✓</span>
+          <span>标记完成</span>
+        </button>
+        <button type="button" class="act-btn act-snooze" id="btnAlertSnooze" title="将截止时间延后 15 分钟">
+          <span>+15m 延后</span>
+        </button>
+        <button type="button" class="act-btn act-open" id="btnAlertOpen" title="在 TODOT 中查看明细">
+          <span>打开清单</span>
+        </button>
+        <button type="button" class="act-btn act-dismiss" id="btnAlertDismiss" title="消除本次提醒 (Esc)">
+          <span>知道了</span>
+        </button>
+      </footer>
+    </section>
+  </div>
+
+  <script defer src="alert.js"></script>
+</body>
+</html>

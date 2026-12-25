@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="graphite">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TODOT 快速输入</title>
+  <link rel="stylesheet" href="spotlight.css" />
+</head>
+<body>
+  <main class="spot-shell" id="spotShell" aria-label="TODOT 快速输入弹窗">
+    <span class="reg-mark tl" aria-hidden="true"></span>
+    <span class="reg-mark tr" aria-hidden="true"></span>
+    <span class="reg-mark bl" aria-hidden="true"></span>
+    <span class="reg-mark br" aria-hidden="true"></span>
+
+    <!-- 顶部 1px 今日时间光条 -->
+    <div class="day-light-rail" aria-hidden="true">
+      <div class="day-light-fill" id="spotDayFill"></div>
+      <span class="day-light-tip" id="spotDayTip"></span>
+    </div>
+
+    <form class="spot-form" id="spotForm">
+      <!-- 主输入行（全宽，滚动条贴齐右侧边缘） -->
+      <div class="spot-input-row">
+        <span class="spot-led" aria-hidden="true"></span>
+        <textarea
+          id="spotInput"
+          class="spot-input"
+          rows="1"
+          placeholder="记录待办，回车保存 · Shift+↵ 写明细 · Ctrl+V 贴图/文件..."
+          autocomplete="off"
+        ></textarea>
+      </div>
+
+      <!-- 已暂存的草稿附件（关闭软件亦完整保留） -->
+      <div class="spot-attach-row hidden" id="spotAttachRow">
+        <div class="spot-attach-list" id="spotAttachList"></div>
+      </div>
+
+      <!-- 底部轻量控制条 -->
+      <footer class="spot-footer" id="spotFooter">
+        <div class="spot-left">
+          <span class="spot-due-readout" id="spotDueReadout" title="预计截止时间">今天 17:30</span>
+          <div class="spot-chips" id="spotTimeChips">
+            <button type="button" class="spot-chip" data-spreset="1200">12:00</button>
+            <button type="button" class="spot-chip" data-spreset="1730">17:30</button>
+            <button type="button" class="spot-chip" data-sstep="60">+1h</button>
+            <button type="button" class="spot-chip" data-sstep="1440">+1d</button>
+          </div>
+          <button type="button" class="spot-chip spot-imp-btn" id="btnSpotImportant" title="标为重点">● 重点</button>
+        </div>
+
+        <div class="spot-right">
+          <span class="spot-draft-tag hidden" id="spotDraftTag" title="草稿已本地保存，关闭或重启不丢失">已存草稿</span>
+          <button type="button" class="spot-text-btn hidden" id="btnSpotClear" title="清空当前草稿">清空</button>
+          <button type="submit" class="spot-submit-btn" id="btnSpotSubmit" title="回车保存待办">添加 ↵</button>
+        </div>
+      </footer>
+    </form>
+  </main>
+
+  <script defer src="spotlight.js"></script>
+</body>
+</html>

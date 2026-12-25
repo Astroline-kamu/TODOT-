@@ -1,0 +1,2025 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use chrono::{Duration, Local, NaiveDateTime, Timelike};
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::clipboard::{guess_mime_from_ext, is_image_mime_or_ext};
+use crate::models::{
+    AppSettings, AppStateData, DailySummary, DraftAttachment, FileAttachment, ImageAttachment,
+    PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult, TodoItem, UpdateItemPatch,
+    UpdateSettingsPatch,
+};
+
+const DB_FILENAME: &str = "todot.db";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BootstrapConfig {
+    db_dir: Option<String>,
+}
+
+pub struct TodoStorage {
+    bootstrap_file: PathBuf,
+    data_dir: PathBuf,
+    db_file: PathBuf,
+    images_dir: PathBuf,
+    files_dir: PathBuf,
+    drafts_dir: PathBuf,
+    conn: Connection,
+    state: AppStateData,
+    undo_snapshot: Option<AppStateData>,
+}
+
+fn platform_label() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "Windows"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "macOS"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        "Linux"
+    }
+}
+
+pub fn default_data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let d_drive = PathBuf::from(r"D:\");
+        if d_drive.exists() {
+            return d_drive.join("TODOT");
+        }
+        dirs::data_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("TODOT")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs::document_dir()
+            .or_else(dirs::data_dir)
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("TODOT")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        dirs::data_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("TODOT")
+    }
+}
+
+fn bootstrap_config_path() -> PathBuf {
+    let cfg_root = dirs::config_dir()
+        .or_else(dirs::data_dir)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+    cfg_root.join("TODOT").join("bootstrap.json")
+}
+
+fn expand_user_path(raw: &str) -> PathBuf {
+    let trimmed = raw.trim().trim_matches('"');
+    if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
+        if let Some(home) = dirs::home_dir() {
+            return home.join(rest);
+        }
+    } else if trimmed == "~" {
+        if let Some(home) = dirs::home_dir() {
+            return home;
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
+fn read_bootstrap_dir(bootstrap_file: &Path) -> Option<PathBuf> {
+    let raw = fs::read_to_string(bootstrap_file).ok()?;
+    let cfg = serde_json::from_str::<BootstrapConfig>(&raw).ok()?;
+    let dir_str = cfg.db_dir?;
+    let trimmed = dir_str.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(expand_user_path(trimmed))
+}
+
+fn write_bootstrap_dir(bootstrap_file: &Path, dir: Option<&Path>) -> Result<(), String> {
+    if let Some(parent) = bootstrap_file.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("无法创建配置目录: {}", e))?;
+    }
+    let cfg = BootstrapConfig {
+        db_dir: dir.map(|p| p.display().to_string()),
+    };
+    let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+    fs::write(bootstrap_file, json).map_err(|e| format!("保存数据库路径配置失败: {}", e))
+}
+
+fn now_local_str() -> String {
+    Local::now().format("%Y-%m-%dT%H:%M").to_string()
+}
+
+fn today_date_str() -> String {
+    Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn date_part(dt: &str) -> String {
+    dt.get(0..10).unwrap_or("").to_string()
+}
+
+fn day_at_str(days_offset: i64, hour: u32, min: u32) -> String {
+    let d = Local::now() + Duration::days(days_offset);
+    format!("{}T{:02}:{:02}", d.format("%Y-%m-%d"), hour, min)
+}
+
+fn default_due_for_datetime(now: NaiveDateTime) -> String {
+    let passed = now.hour() > 17 || (now.hour() == 17 && now.minute() >= 30);
+    let target_date = if passed {
+        now.date() + Duration::days(1)
+    } else {
+        now.date()
+    };
+    format!("{}T17:30", target_date.format("%Y-%m-%d"))
+}
+
+fn default_due_str() -> String {
+    default_due_for_datetime(Local::now().naive_local())
+}
+
+fn new_id(prefix: &str) -> String {
+    let raw = Uuid::new_v4().simple().to_string();
+    format!("{}_{}", prefix, &raw[..10])
+}
+
+fn ext_from_name_or_mime(name: &str, mime: &str) -> String {
+    if let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str()) {
+        let clean: String = ext
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .take(10)
+            .collect();
+        if !clean.is_empty() {
+            return clean.to_ascii_lowercase();
+        }
+    }
+    match mime.to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/svg+xml" => "svg",
+        "image/bmp" => "bmp",
+        "image/jpeg" => "jpg",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/markdown" => "md",
+        _ => "bin",
+    }
+    .to_string()
+}
+
+fn create_seed_state() -> AppStateData {
+    let now_str = now_local_str();
+    let today = today_date_str();
+    let d1_create = day_at_str(-1, 10, 15);
+    let d1_due = day_at_str(-1, 17, 30);
+    let d1_done = day_at_str(-1, 16, 40);
+    let d2_create = day_at_str(-2, 14, 20);
+    let d2_due = day_at_str(-1, 17, 30);
+
+    let items = vec![
+        TodoItem {
+            id: new_id("t"),
+            text: "历史遗留示例：补全接口压测报告并归档".to_string(),
+            notes: "这是一条前天创建但尚未完成的遗留任务，每天会自动展示在顶部「遗留未完成」区块，直到勾选完成。".to_string(),
+            created_at: d2_create.clone(),
+            created_date: date_part(&d2_create),
+            due_at: d2_due,
+            completed_at: String::new(),
+            completed_date: String::new(),
+            deleted_at: String::new(),
+            images: vec![],
+            files: vec![],
+            done: false,
+            important: true,
+            order: 0,
+        },
+        TodoItem {
+            id: new_id("t"),
+            text: "欢迎使用 TODOT 桌面清单".to_string(),
+            notes: "支持在主输入框或明细页直接 Ctrl+V / Cmd+V 粘贴剪贴板里的截图和本地文件。".to_string(),
+            created_at: now_str.clone(),
+            created_date: today.clone(),
+            due_at: default_due_str(),
+            completed_at: String::new(),
+            completed_date: String::new(),
+            deleted_at: String::new(),
+            images: vec![],
+            files: vec![],
+            done: false,
+            important: false,
+            order: 1,
+        },
+        TodoItem {
+            id: new_id("t"),
+            text: "下班顺路买牛奶和咖啡豆".to_string(),
+            notes: String::new(),
+            created_at: now_str.clone(),
+            created_date: today.clone(),
+            due_at: default_due_str(),
+            completed_at: String::new(),
+            completed_date: String::new(),
+            deleted_at: String::new(),
+            images: vec![],
+            files: vec![],
+            done: false,
+            important: false,
+            order: 2,
+        },
+        TodoItem {
+            id: new_id("t"),
+            text: "昨日已完成示例：核对本地 SQLite 存储结构".to_string(),
+            notes: "可在底部「历史」页面按天回看每一天的创建、完成与遗留统计。".to_string(),
+            created_at: d1_create.clone(),
+            created_date: date_part(&d1_create),
+            due_at: d1_due,
+            completed_at: d1_done.clone(),
+            completed_date: date_part(&d1_done),
+            deleted_at: String::new(),
+            images: vec![],
+            files: vec![],
+            done: true,
+            important: false,
+            order: 3,
+        },
+    ];
+
+    AppStateData {
+        items,
+        daily_logs: Vec::new(),
+        settings: AppSettings::default(),
+    }
+}
+
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({})", table))
+        .map_err(|e| e.to_string())?;
+    let cols = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?;
+    for col in cols {
+        if col.map_err(|e| e.to_string())? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
+    let conn = Connection::open(db_file)
+        .map_err(|e| format!("打开 SQLite 数据库失败 ({}): {}", db_file.display(), e))?;
+    conn.execute_batch(
+        "
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA foreign_keys = ON;
+
+        CREATE TABLE IF NOT EXISTS items (
+            id             TEXT PRIMARY KEY,
+            text           TEXT NOT NULL,
+            notes          TEXT NOT NULL DEFAULT '',
+            due_at         TEXT NOT NULL DEFAULT '',
+            created_at     TEXT NOT NULL,
+            created_date   TEXT NOT NULL DEFAULT '',
+            completed_at   TEXT NOT NULL DEFAULT '',
+            completed_date TEXT NOT NULL DEFAULT '',
+            deleted_at     TEXT NOT NULL DEFAULT '',
+            done           INTEGER NOT NULL DEFAULT 0,
+            important      INTEGER NOT NULL DEFAULT 0,
+            sort_order     INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS item_images (
+            id         TEXT PRIMARY KEY,
+            item_id    TEXT NOT NULL,
+            name       TEXT NOT NULL,
+            file_name  TEXT NOT NULL,
+            mime       TEXT NOT NULL,
+            added_at   TEXT NOT NULL,
+            FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS item_files (
+            id         TEXT PRIMARY KEY,
+            item_id    TEXT NOT NULL,
+            name       TEXT NOT NULL,
+            file_name  TEXT NOT NULL,
+            mime       TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            added_at   TEXT NOT NULL,
+            FOREIGN KEY (item_id) REFERENCES items(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS daily_logs (
+            log_date        TEXT PRIMARY KEY,
+            created_count   INTEGER NOT NULL DEFAULT 0,
+            completed_count INTEGER NOT NULL DEFAULT 0,
+            carryover_count INTEGER NOT NULL DEFAULT 0,
+            overdue_count   INTEGER NOT NULL DEFAULT 0,
+            pending_count   INTEGER NOT NULL DEFAULT 0,
+            updated_at      TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS item_events (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id    TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            event_date TEXT NOT NULL,
+            event_at   TEXT NOT NULL,
+            payload    TEXT NOT NULL DEFAULT ''
+        );
+        ",
+    )
+    .map_err(|e| format!("初始化 SQLite 表结构失败: {}", e))?;
+
+    for (col, ddl) in [
+        (
+            "created_date",
+            "ALTER TABLE items ADD COLUMN created_date TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "completed_at",
+            "ALTER TABLE items ADD COLUMN completed_at TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "completed_date",
+            "ALTER TABLE items ADD COLUMN completed_date TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "deleted_at",
+            "ALTER TABLE items ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''",
+        ),
+    ] {
+        if !table_has_column(&conn, "items", col)? {
+            conn.execute(ddl, [])
+                .map_err(|e| format!("升级字段 {} 失败: {}", col, e))?;
+        }
+    }
+
+    conn.execute_batch(
+        "
+        UPDATE items SET created_date = substr(created_at, 1, 10) WHERE created_date = '' AND length(created_at) >= 10;
+        UPDATE items SET completed_at = created_at WHERE done = 1 AND completed_at = '';
+        UPDATE items SET completed_date = substr(completed_at, 1, 10) WHERE done = 1 AND completed_date = '' AND length(completed_at) >= 10;
+        CREATE INDEX IF NOT EXISTS idx_items_created_date ON items(created_date);
+        CREATE INDEX IF NOT EXISTS idx_items_completed_date ON items(completed_date);
+        CREATE INDEX IF NOT EXISTS idx_events_date ON item_events(event_date);
+        ",
+    )
+    .map_err(|e| format!("回填历史日期索引失败: {}", e))?;
+
+    Ok(conn)
+}
+
+fn db_is_empty(conn: &Connection) -> Result<bool, String> {
+    let item_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    let set_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM settings", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    Ok(item_count == 0 && set_count == 0)
+}
+
+fn append_event(conn: &Connection, item_id: &str, event_type: &str, payload: &str) {
+    let now = now_local_str();
+    let d = today_date_str();
+    let _ = conn.execute(
+        "INSERT INTO item_events (item_id, event_type, event_date, event_at, payload)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![item_id, event_type, d, now, payload],
+    );
+}
+
+fn sync_daily_logs(conn: &Connection, items: &[TodoItem]) -> Result<Vec<DailySummary>, String> {
+    let today = today_date_str();
+    let now_str = now_local_str();
+
+    let mut dates: BTreeSet<String> = BTreeSet::new();
+    dates.insert(today.clone());
+
+    {
+        let mut stmt = conn
+            .prepare("SELECT log_date FROM daily_logs")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            let d = r.map_err(|e| e.to_string())?;
+            if !d.is_empty() {
+                dates.insert(d);
+            }
+        }
+    }
+
+    let valid_items: Vec<&TodoItem> = items.iter().filter(|x| x.deleted_at.is_empty()).collect();
+    for it in &valid_items {
+        if !it.created_date.is_empty() {
+            dates.insert(it.created_date.clone());
+        }
+        if !it.completed_date.is_empty() {
+            dates.insert(it.completed_date.clone());
+        }
+    }
+
+    let mut summaries = Vec::new();
+    let mut upsert = conn
+        .prepare(
+            "INSERT INTO daily_logs (log_date, created_count, completed_count, carryover_count, overdue_count, pending_count, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(log_date) DO UPDATE SET
+               created_count = excluded.created_count,
+               completed_count = excluded.completed_count,
+               carryover_count = excluded.carryover_count,
+               overdue_count = excluded.overdue_count,
+               pending_count = excluded.pending_count,
+               updated_at = excluded.updated_at",
+        )
+        .map_err(|e| e.to_string())?;
+
+    for d in dates.iter().rev() {
+        let created_count = valid_items.iter().filter(|it| it.created_date == *d).count();
+        let completed_count = valid_items
+            .iter()
+            .filter(|it| it.done && it.completed_date == *d)
+            .count();
+        let carryover_count = valid_items
+            .iter()
+            .filter(|it| {
+                !it.created_date.is_empty()
+                    && it.created_date < *d
+                    && (!it.done || it.completed_date >= *d)
+            })
+            .count();
+        let pending_count = valid_items
+            .iter()
+            .filter(|it| {
+                !it.created_date.is_empty()
+                    && it.created_date <= *d
+                    && (!it.done || it.completed_date > *d)
+            })
+            .count();
+        let overdue_count = valid_items
+            .iter()
+            .filter(|it| {
+                !it.created_date.is_empty()
+                    && it.created_date <= *d
+                    && (!it.done || it.completed_date > *d)
+                    && !it.due_at.is_empty()
+                    && if *d == today {
+                        it.due_at < now_str
+                    } else {
+                        date_part(&it.due_at) < *d
+                    }
+            })
+            .count();
+
+        upsert
+            .execute(params![
+                d,
+                created_count as i64,
+                completed_count as i64,
+                carryover_count as i64,
+                overdue_count as i64,
+                pending_count as i64,
+                now_str
+            ])
+            .map_err(|e| e.to_string())?;
+
+        summaries.push(DailySummary {
+            date: d.clone(),
+            created_count,
+            completed_count,
+            carryover_count,
+            overdue_count,
+            pending_count,
+            updated_at: now_str.clone(),
+        });
+    }
+
+    Ok(summaries)
+}
+
+fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
+    let mut img_map: HashMap<String, Vec<ImageAttachment>> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, item_id, name, file_name, mime, added_at FROM item_images ORDER BY rowid ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    ImageAttachment {
+                        id: row.get(0)?,
+                        name: row.get(2)?,
+                        file_name: row.get(3)?,
+                        mime: row.get(4)?,
+                        added_at: row.get(5)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            let (item_id, att) = r.map_err(|e| e.to_string())?;
+            img_map.entry(item_id).or_default().push(att);
+        }
+    }
+
+    let mut file_map: HashMap<String, Vec<FileAttachment>> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, item_id, name, file_name, mime, size_bytes, added_at FROM item_files ORDER BY rowid ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    FileAttachment {
+                        id: row.get(0)?,
+                        name: row.get(2)?,
+                        file_name: row.get(3)?,
+                        mime: row.get(4)?,
+                        size_bytes: row.get::<_, i64>(5)?.max(0) as u64,
+                        added_at: row.get(6)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            let (item_id, att) = r.map_err(|e| e.to_string())?;
+            file_map.entry(item_id).or_default().push(att);
+        }
+    }
+
+    let mut items = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order
+                 FROM items
+                 WHERE deleted_at = ''
+                 ORDER BY sort_order ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let id: String = row.get(0)?;
+                let created_at: String = row.get(4)?;
+                let created_date_raw: String = row.get(5)?;
+                let completed_at: String = row.get(6)?;
+                let completed_date_raw: String = row.get(7)?;
+                Ok(TodoItem {
+                    id,
+                    text: row.get(1)?,
+                    notes: row.get(2)?,
+                    due_at: row.get(3)?,
+                    created_date: if created_date_raw.is_empty() {
+                        date_part(&created_at)
+                    } else {
+                        created_date_raw
+                    },
+                    created_at,
+                    completed_date: if completed_date_raw.is_empty() {
+                        date_part(&completed_at)
+                    } else {
+                        completed_date_raw
+                    },
+                    completed_at,
+                    deleted_at: row.get(8)?,
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    done: row.get::<_, i64>(9)? != 0,
+                    important: row.get::<_, i64>(10)? != 0,
+                    order: row.get(11)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            let mut item = r.map_err(|e| e.to_string())?;
+            if let Some(imgs) = img_map.remove(&item.id) {
+                item.images = imgs;
+            }
+            if let Some(files) = file_map.remove(&item.id) {
+                item.files = files;
+            }
+            items.push(item);
+        }
+    }
+
+    let mut settings = AppSettings::default();
+    let mut hotkey_migrated_ctrl_space = false;
+    {
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM settings")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows {
+            let (k, v) = r.map_err(|e| e.to_string())?;
+            match k.as_str() {
+                "theme" if v == "graphite" || v == "ceramic" => settings.theme = v,
+                "alwaysOnTop" => settings.always_on_top = v == "true",
+                "translucent" => settings.translucent = v == "true",
+                "shaded" => settings.shaded = v == "true",
+                "doneCollapsed" => settings.done_collapsed = v == "true",
+                "hotkeyEnabled" => settings.hotkey_enabled = v != "false",
+                "quickAddHotkey" if !v.trim().is_empty() => settings.quick_add_hotkey = v,
+                "hotkeyMigratedCtrlSpace" => hotkey_migrated_ctrl_space = v == "1",
+                "overdueAlertEnabled" => settings.overdue_alert_enabled = v != "false",
+                "overdueAlertSound" => settings.overdue_alert_sound = v != "false",
+                "edgeDockEnabled" => settings.edge_dock_enabled = v != "false",
+                "dockEdge" if matches!(v.as_str(), "none" | "left" | "right" | "top") => {
+                    settings.dock_edge = v;
+                }
+                "windowWidth" => {
+                    if let Ok(w) = v.parse::<f64>() {
+                        if (300.0..=960.0).contains(&w) {
+                            settings.window_width = w;
+                        }
+                    }
+                }
+                "windowHeight" => {
+                    if let Ok(h) = v.parse::<f64>() {
+                        if (320.0..=1200.0).contains(&h) {
+                            settings.window_height = h;
+                        }
+                    }
+                }
+                "mainDraftText" => settings.main_draft_text = v,
+                "windowX" => settings.window_x = v.parse::<i32>().ok(),
+                "windowY" => settings.window_y = v.parse::<i32>().ok(),
+                _ => {}
+            }
+        }
+    }
+
+    // 一次性平滑升级旧默认 Alt+T -> 新默认 Ctrl+Space（若用户后续再改则完全尊重用户自定义）
+    if !hotkey_migrated_ctrl_space {
+        if settings.quick_add_hotkey.eq_ignore_ascii_case("Alt+T") {
+            settings.quick_add_hotkey = "Ctrl+Space".to_string();
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('quickAddHotkey', 'Ctrl+Space')",
+                [],
+            );
+        }
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('hotkeyMigratedCtrlSpace', '1')",
+            [],
+        );
+    }
+
+    let daily_logs = sync_daily_logs(conn, &items)?;
+    Ok(AppStateData {
+        items,
+        daily_logs,
+        settings,
+    })
+}
+
+fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<(), String> {
+    let now_str = now_local_str();
+    let tx = conn
+        .transaction()
+        .map_err(|e| format!("开启事务失败: {}", e))?;
+
+    let active_ids: HashSet<&str> = data.items.iter().map(|i| i.id.as_str()).collect();
+    {
+        let mut existing_ids = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT id FROM items WHERE deleted_at = ''")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                existing_ids.push(r.map_err(|e| e.to_string())?);
+            }
+        }
+        let mut mark_del = tx
+            .prepare("UPDATE items SET deleted_at = ?1 WHERE id = ?2")
+            .map_err(|e| e.to_string())?;
+        for old_id in existing_ids {
+            if !active_ids.contains(old_id.as_str()) {
+                mark_del
+                    .execute(params![now_str, old_id])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
+    {
+        let mut item_stmt = tx
+            .prepare(
+                "INSERT INTO items (id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9, ?10, ?11)
+                 ON CONFLICT(id) DO UPDATE SET
+                   text = excluded.text,
+                   notes = excluded.notes,
+                   due_at = excluded.due_at,
+                   created_at = excluded.created_at,
+                   created_date = excluded.created_date,
+                   completed_at = excluded.completed_at,
+                   completed_date = excluded.completed_date,
+                   deleted_at = '',
+                   done = excluded.done,
+                   important = excluded.important,
+                   sort_order = excluded.sort_order",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut del_imgs = tx
+            .prepare("DELETE FROM item_images WHERE item_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let mut img_stmt = tx
+            .prepare(
+                "INSERT INTO item_images (id, item_id, name, file_name, mime, added_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let mut del_files = tx
+            .prepare("DELETE FROM item_files WHERE item_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let mut file_stmt = tx
+            .prepare(
+                "INSERT INTO item_files (id, item_id, name, file_name, mime, size_bytes, added_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )
+            .map_err(|e| e.to_string())?;
+
+        for item in &mut data.items {
+            if item.created_date.is_empty() {
+                item.created_date = date_part(&item.created_at);
+            }
+            if item.done && item.completed_at.is_empty() {
+                item.completed_at = now_str.clone();
+            }
+            if !item.done {
+                item.completed_at.clear();
+                item.completed_date.clear();
+            } else if item.completed_date.is_empty() {
+                item.completed_date = date_part(&item.completed_at);
+            }
+
+            item_stmt
+                .execute(params![
+                    item.id,
+                    item.text,
+                    item.notes,
+                    item.due_at,
+                    item.created_at,
+                    item.created_date,
+                    item.completed_at,
+                    item.completed_date,
+                    if item.done { 1 } else { 0 },
+                    if item.important { 1 } else { 0 },
+                    item.order,
+                ])
+                .map_err(|e| e.to_string())?;
+
+            del_imgs
+                .execute(params![item.id])
+                .map_err(|e| e.to_string())?;
+            for img in &item.images {
+                img_stmt
+                    .execute(params![
+                        img.id,
+                        item.id,
+                        img.name,
+                        img.file_name,
+                        img.mime,
+                        img.added_at,
+                    ])
+                    .map_err(|e| e.to_string())?;
+            }
+
+            del_files
+                .execute(params![item.id])
+                .map_err(|e| e.to_string())?;
+            for f in &item.files {
+                file_stmt
+                    .execute(params![
+                        f.id,
+                        item.id,
+                        f.name,
+                        f.file_name,
+                        f.mime,
+                        f.size_bytes as i64,
+                        f.added_at,
+                    ])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
+    save_settings_in_tx(&tx, &data.settings)?;
+    tx.commit()
+        .map_err(|e| format!("提交数据库事务失败: {}", e))?;
+
+    data.daily_logs = sync_daily_logs(conn, &data.items)?;
+    Ok(())
+}
+
+fn save_settings_in_tx(tx: &rusqlite::Transaction<'_>, s: &AppSettings) -> Result<(), String> {
+    let pairs: Vec<(&str, String)> = vec![
+        ("theme", s.theme.clone()),
+        ("alwaysOnTop", s.always_on_top.to_string()),
+        ("translucent", s.translucent.to_string()),
+        ("shaded", s.shaded.to_string()),
+        ("doneCollapsed", s.done_collapsed.to_string()),
+        ("hotkeyEnabled", s.hotkey_enabled.to_string()),
+        ("quickAddHotkey", s.quick_add_hotkey.clone()),
+        ("overdueAlertEnabled", s.overdue_alert_enabled.to_string()),
+        ("overdueAlertSound", s.overdue_alert_sound.to_string()),
+        ("edgeDockEnabled", s.edge_dock_enabled.to_string()),
+        ("dockEdge", s.dock_edge.clone()),
+        ("windowWidth", format!("{:.0}", s.window_width)),
+        ("windowHeight", format!("{:.0}", s.window_height)),
+        ("mainDraftText", s.main_draft_text.clone()),
+        ("hotkeyMigratedCtrlSpace", "1".to_string()),
+        (
+            "windowX",
+            s.window_x.map(|v| v.to_string()).unwrap_or_default(),
+        ),
+        (
+            "windowY",
+            s.window_y.map(|v| v.to_string()).unwrap_or_default(),
+        ),
+    ];
+
+    let mut stmt = tx
+        .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)")
+        .map_err(|e| e.to_string())?;
+    for (k, v) in pairs {
+        stmt.execute(params![k, v]).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn paths_equal(a: &Path, b: &Path) -> bool {
+    let ca = fs::canonicalize(a).unwrap_or_else(|_| a.to_path_buf());
+    let cb = fs::canonicalize(b).unwrap_or_else(|_| b.to_path_buf());
+    #[cfg(target_os = "windows")]
+    {
+        ca.to_string_lossy()
+            .eq_ignore_ascii_case(&cb.to_string_lossy())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        ca == cb
+    }
+}
+
+fn ensure_subfolders(dir: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> {
+    let imgs = dir.join("images");
+    let files = dir.join("files");
+    let drafts = dir.join("drafts");
+    fs::create_dir_all(&imgs).map_err(|e| format!("无法创建图片目录: {}", e))?;
+    fs::create_dir_all(&files).map_err(|e| format!("无法创建文件目录: {}", e))?;
+    fs::create_dir_all(&drafts).map_err(|e| format!("无法创建草稿目录: {}", e))?;
+    Ok((imgs, files, drafts))
+}
+
+impl TodoStorage {
+    pub fn init() -> Result<Self, String> {
+        let bootstrap_file = bootstrap_config_path();
+        let preferred_dir = read_bootstrap_dir(&bootstrap_file).unwrap_or_else(default_data_dir);
+
+        let (data_dir, images_dir, files_dir, drafts_dir) = match ensure_subfolders(&preferred_dir) {
+            Ok((imgs, files, drafts)) => (preferred_dir, imgs, files, drafts),
+            Err(_) => {
+                let fallback = default_data_dir();
+                let (imgs, files, drafts) = ensure_subfolders(&fallback)?;
+                (fallback, imgs, files, drafts)
+            }
+        };
+
+        let db_file = data_dir.join(DB_FILENAME);
+        let mut conn = open_and_init_db(&db_file)?;
+
+        let state = if db_is_empty(&conn)? {
+            let mut initial = create_seed_state();
+            save_state_to_db(&mut conn, &mut initial)?;
+            initial
+        } else {
+            load_state_from_db(&conn)?
+        };
+
+        let storage = Self {
+            bootstrap_file,
+            data_dir,
+            db_file,
+            images_dir,
+            files_dir,
+            drafts_dir,
+            conn,
+            state,
+            undo_snapshot: None,
+        };
+        storage.cleanup_orphan_attachments();
+        Ok(storage)
+    }
+
+    fn cleanup_orphan_attachments(&self) {
+        let mut ref_imgs: HashSet<String> = HashSet::new();
+        if let Ok(mut stmt) = self.conn.prepare("SELECT file_name FROM item_images") {
+            if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    ref_imgs.insert(r);
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir(&self.images_dir) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if !ref_imgs.contains(name) {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+
+        let mut ref_files: HashSet<String> = HashSet::new();
+        if let Ok(mut stmt) = self.conn.prepare("SELECT file_name FROM item_files") {
+            if let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(0)) {
+                for r in rows.flatten() {
+                    ref_files.insert(r);
+                }
+            }
+        }
+        if let Ok(entries) = fs::read_dir(&self.files_dir) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if !ref_files.contains(name) {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+    }
+
+    fn remember_undo(&mut self) {
+        self.undo_snapshot = Some(self.state.clone());
+    }
+
+    fn persist(&mut self) -> Result<AppStateData, String> {
+        save_state_to_db(&mut self.conn, &mut self.state)?;
+        Ok(self.state.clone())
+    }
+
+    pub fn current_dir(&self) -> &PathBuf {
+        &self.data_dir
+    }
+
+    pub fn attachment_path(&self, kind: &str, file_name: &str) -> Result<PathBuf, String> {
+        if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+            return Err("非法附件文件名".to_string());
+        }
+        let base = if kind == "image" {
+            &self.images_dir
+        } else {
+            &self.files_dir
+        };
+        let p = base.join(file_name);
+        if !p.exists() {
+            return Err("附件文件不存在".to_string());
+        }
+        Ok(p)
+    }
+
+    pub fn get_storage_info(&self) -> StorageInfo {
+        let def = default_data_dir();
+        let db_size_bytes = fs::metadata(&self.db_file).map(|m| m.len()).unwrap_or(0);
+        let image_count: usize = self.state.items.iter().map(|i| i.images.len()).sum();
+        let file_count: usize = self.state.items.iter().map(|i| i.files.len()).sum();
+        let total_events: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM item_events", [], |row| row.get(0))
+            .unwrap_or(0);
+        StorageInfo {
+            db_dir: self.data_dir.display().to_string(),
+            db_file: self.db_file.display().to_string(),
+            default_dir: def.display().to_string(),
+            is_default: paths_equal(&self.data_dir, &def),
+            db_size_bytes,
+            image_count,
+            file_count,
+            days_recorded: self.state.daily_logs.len(),
+            total_events,
+            platform: platform_label().to_string(),
+        }
+    }
+
+    pub fn switch_data_dir(&mut self, raw_dir: &str) -> Result<SwitchDirResult, String> {
+        let target_dir = if raw_dir.trim().is_empty() {
+            default_data_dir()
+        } else {
+            expand_user_path(raw_dir)
+        };
+
+        let (target_images_dir, target_files_dir, target_drafts_dir) = ensure_subfolders(&target_dir)?;
+
+        if paths_equal(&self.data_dir, &target_dir) {
+            return Ok(SwitchDirResult {
+                state: self.state.clone(),
+                storage: self.get_storage_info(),
+                mode: "unchanged".to_string(),
+            });
+        }
+
+        let target_db_file = target_dir.join(DB_FILENAME);
+        let target_existed = target_db_file.exists();
+        let mut new_conn = open_and_init_db(&target_db_file)?;
+
+        let (next_state, mode) = if target_existed && !db_is_empty(&new_conn)? {
+            let loaded = load_state_from_db(&new_conn)?;
+            (loaded, "loaded".to_string())
+        } else {
+            for item in &self.state.items {
+                for img in &item.images {
+                    let src = self.images_dir.join(&img.file_name);
+                    let dst = target_images_dir.join(&img.file_name);
+                    if src.exists() && !dst.exists() {
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+                for f in &item.files {
+                    let src = self.files_dir.join(&f.file_name);
+                    let dst = target_files_dir.join(&f.file_name);
+                    if src.exists() && !dst.exists() {
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+            }
+            let mut migrating = self.state.clone();
+            save_state_to_db(&mut new_conn, &mut migrating)?;
+            if let Ok(mut stmt) = self.conn.prepare(
+                "SELECT item_id, event_type, event_date, event_at, payload FROM item_events ORDER BY id ASC",
+            ) {
+                if let Ok(rows) = stmt.query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                    ))
+                }) {
+                    for r in rows.flatten() {
+                        let _ = new_conn.execute(
+                            "INSERT INTO item_events (item_id, event_type, event_date, event_at, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
+                            params![r.0, r.1, r.2, r.3, r.4],
+                        );
+                    }
+                }
+            }
+            if let Ok(entries) = fs::read_dir(&self.drafts_dir) {
+                for entry in entries.flatten() {
+                    if let Some(name) = entry.file_name().to_str() {
+                        let dst = target_drafts_dir.join(name);
+                        if !dst.exists() {
+                            let _ = fs::copy(entry.path(), dst);
+                        }
+                    }
+                }
+            }
+            if let Ok(raw_draft) = self.conn.query_row(
+                "SELECT value FROM settings WHERE key = 'quickDraftJson'",
+                [],
+                |row| row.get::<_, String>(0),
+            ) {
+                let _ = new_conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('quickDraftJson', ?1)",
+                    params![raw_draft],
+                );
+            }
+            (migrating, "migrated".to_string())
+        };
+
+        let def = default_data_dir();
+        if paths_equal(&target_dir, &def) {
+            write_bootstrap_dir(&self.bootstrap_file, None)?;
+        } else {
+            write_bootstrap_dir(&self.bootstrap_file, Some(&target_dir))?;
+        }
+
+        self.data_dir = target_dir;
+        self.db_file = target_db_file;
+        self.images_dir = target_images_dir;
+        self.files_dir = target_files_dir;
+        self.drafts_dir = target_drafts_dir;
+        self.conn = new_conn;
+        self.state = next_state;
+        self.undo_snapshot = None;
+
+        Ok(SwitchDirResult {
+            state: self.state.clone(),
+            storage: self.get_storage_info(),
+            mode,
+        })
+    }
+
+    pub fn get_state(&mut self) -> AppStateData {
+        if let Ok(logs) = sync_daily_logs(&self.conn, &self.state.items) {
+            self.state.daily_logs = logs;
+        }
+        self.state.clone()
+    }
+
+    pub fn undo(&mut self) -> Result<Option<AppStateData>, String> {
+        if let Some(prev) = self.undo_snapshot.take() {
+            self.state = prev;
+            Ok(Some(self.persist()?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// 通用附件落盘辅助函数（支持零拷贝 sourcePath 或 base64 dataUrl，自动区分图片与普通文件）
+    fn materialize_attachment(
+        &self,
+        input: &PendingAttachmentInput,
+    ) -> Result<(Option<ImageAttachment>, Option<FileAttachment>), String> {
+        let now_str = now_local_str();
+        let mut mime = input.mime.trim().to_string();
+        let name = if input.name.trim().is_empty() {
+            "attachment".to_string()
+        } else {
+            input.name.trim().to_string()
+        };
+
+        if mime.is_empty() {
+            let ext = Path::new(&name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("");
+            mime = guess_mime_from_ext(ext).to_string();
+        }
+
+        let is_img = input.kind == "image" || is_image_mime_or_ext(&mime, &name);
+        let ext = ext_from_name_or_mime(&name, &mime);
+        let att_id = new_id(if is_img { "img" } else { "fil" });
+        let file_name = format!("{}.{}", att_id, ext);
+        let dst_path = if is_img {
+            self.images_dir.join(&file_name)
+        } else {
+            self.files_dir.join(&file_name)
+        };
+
+        let size_bytes: u64 = if let Some(ref src_str) = input.source_path {
+            let src = Path::new(src_str);
+            if !src.is_file() {
+                return Err(format!("源文件不存在: {}", src_str));
+            }
+            fs::copy(src, &dst_path).map_err(|e| format!("复制附件文件失败: {}", e))?
+        } else if let Some(ref data_url) = input.data_url {
+            let (header, b64) = data_url
+                .split_once(',')
+                .ok_or_else(|| "无效的附件数据格式".to_string())?;
+            if let Some(m) = header.strip_prefix("data:").and_then(|s| s.split(';').next()) {
+                if !m.is_empty() {
+                    mime = m.to_string();
+                }
+            }
+            let bytes = BASE64
+                .decode(b64.trim())
+                .map_err(|e| format!("附件解码失败: {}", e))?;
+            fs::write(&dst_path, &bytes).map_err(|e| format!("写入附件文件失败: {}", e))?;
+            bytes.len() as u64
+        } else {
+            return Err("缺少附件源路径或数据".to_string());
+        };
+
+        if is_img {
+            Ok((
+                Some(ImageAttachment {
+                    id: att_id,
+                    name,
+                    file_name,
+                    mime,
+                    added_at: now_str,
+                }),
+                None,
+            ))
+        } else {
+            Ok((
+                None,
+                Some(FileAttachment {
+                    id: att_id,
+                    name,
+                    file_name,
+                    mime,
+                    size_bytes,
+                    added_at: now_str,
+                }),
+            ))
+        }
+    }
+
+    pub fn add_item_with_attachments(
+        &mut self,
+        text: String,
+        notes: String,
+        due_at: String,
+        attachments: Vec<PendingAttachmentInput>,
+    ) -> Result<AppStateData, String> {
+        let mut clean = text.trim().to_string();
+        let clean_notes = notes.trim().to_string();
+        if clean.is_empty() {
+            if let Some(first) = attachments.first() {
+                clean = first.name.clone();
+            } else {
+                return Ok(self.state.clone());
+            }
+        }
+
+        let mut images = Vec::new();
+        let mut files = Vec::new();
+        for att in &attachments {
+            let (img_opt, file_opt) = self.materialize_attachment(att)?;
+            if let Some(img) = img_opt {
+                images.push(img);
+            }
+            if let Some(f) = file_opt {
+                files.push(f);
+            }
+        }
+
+        self.remember_undo();
+        let min_order = self.state.items.iter().map(|i| i.order).min().unwrap_or(0);
+        let final_due = {
+            let trimmed = due_at.trim();
+            if trimmed.is_empty() {
+                default_due_str()
+            } else {
+                trimmed.to_string()
+            }
+        };
+        let now_str = now_local_str();
+        let id = new_id("t");
+        let item = TodoItem {
+            id: id.clone(),
+            text: clean,
+            notes: clean_notes,
+            created_date: date_part(&now_str),
+            created_at: now_str,
+            due_at: final_due.clone(),
+            completed_at: String::new(),
+            completed_date: String::new(),
+            deleted_at: String::new(),
+            images,
+            files,
+            done: false,
+            important: false,
+            order: min_order - 1,
+        };
+        self.state.items.insert(0, item);
+        let res = self.persist()?;
+        append_event(&self.conn, &id, "created", &final_due);
+        Ok(res)
+    }
+
+    pub fn add_attachments_to_item(
+        &mut self,
+        item_id: &str,
+        attachments: Vec<PendingAttachmentInput>,
+    ) -> Result<AppStateData, String> {
+        if attachments.is_empty() {
+            return Ok(self.state.clone());
+        }
+        let mut new_imgs = Vec::new();
+        let mut new_files = Vec::new();
+        for att in &attachments {
+            let (img_opt, file_opt) = self.materialize_attachment(att)?;
+            if let Some(img) = img_opt {
+                new_imgs.push(img);
+            }
+            if let Some(f) = file_opt {
+                new_files.push(f);
+            }
+        }
+
+        self.remember_undo();
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == item_id) {
+            item.images.extend(new_imgs);
+            item.files.extend(new_files);
+        }
+        self.persist()
+    }
+
+    pub fn update_item(
+        &mut self,
+        id: &str,
+        patch: UpdateItemPatch,
+        record_undo: bool,
+    ) -> Result<AppStateData, String> {
+        if record_undo {
+            self.remember_undo();
+        }
+        let mut due_changed_to: Option<String> = None;
+        let mut done_event: Option<&'static str> = None;
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
+            if let Some(text) = patch.text {
+                let clean = text.trim().to_string();
+                if !clean.is_empty() {
+                    item.text = clean;
+                }
+            }
+            if let Some(notes) = patch.notes {
+                item.notes = notes;
+            }
+            if let Some(due_at) = patch.due_at {
+                if item.due_at != due_at {
+                    due_changed_to = Some(due_at.clone());
+                }
+                item.due_at = due_at;
+            }
+            if let Some(done) = patch.done {
+                if item.done != done {
+                    item.done = done;
+                    if done {
+                        let now_str = now_local_str();
+                        item.completed_date = date_part(&now_str);
+                        item.completed_at = now_str;
+                        done_event = Some("completed");
+                    } else {
+                        item.completed_at.clear();
+                        item.completed_date.clear();
+                        done_event = Some("reopened");
+                    }
+                }
+            }
+            if let Some(important) = patch.important {
+                item.important = important;
+            }
+        }
+        let res = self.persist()?;
+        if let Some(new_due) = due_changed_to {
+            append_event(&self.conn, id, "due_changed", &new_due);
+        }
+        if let Some(ev) = done_event {
+            append_event(&self.conn, id, ev, "");
+        }
+        Ok(res)
+    }
+
+    pub fn toggle_done(&mut self, id: &str) -> Result<AppStateData, String> {
+        self.remember_undo();
+        let mut ev: Option<&'static str> = None;
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
+            item.done = !item.done;
+            if item.done {
+                let now_str = now_local_str();
+                item.completed_date = date_part(&now_str);
+                item.completed_at = now_str;
+                ev = Some("completed");
+            } else {
+                item.completed_at.clear();
+                item.completed_date.clear();
+                ev = Some("reopened");
+            }
+        }
+        let res = self.persist()?;
+        if let Some(event_type) = ev {
+            append_event(&self.conn, id, event_type, "");
+        }
+        Ok(res)
+    }
+
+    pub fn toggle_important(&mut self, id: &str) -> Result<AppStateData, String> {
+        self.remember_undo();
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
+            item.important = !item.important;
+        }
+        self.persist()
+    }
+
+    pub fn remove_item(&mut self, id: &str) -> Result<AppStateData, String> {
+        if let Some(idx) = self.state.items.iter().position(|x| x.id == id) {
+            self.remember_undo();
+            self.state.items.remove(idx);
+            let res = self.persist()?;
+            append_event(&self.conn, id, "deleted", "");
+            return Ok(res);
+        }
+        Ok(self.state.clone())
+    }
+
+    pub fn reorder(&mut self, dragged_id: &str, target_id: &str) -> Result<AppStateData, String> {
+        if dragged_id == target_id {
+            return Ok(self.state.clone());
+        }
+        let mut sorted = self.state.items.clone();
+        sorted.sort_by_key(|x| x.order);
+        let from = sorted.iter().position(|x| x.id == dragged_id);
+        let to = sorted.iter().position(|x| x.id == target_id);
+        if let (Some(f), Some(t)) = (from, to) {
+            self.remember_undo();
+            let moved = sorted.remove(f);
+            sorted.insert(t, moved);
+            for (idx, item) in sorted.iter_mut().enumerate() {
+                item.order = idx as i32;
+            }
+            self.state.items = sorted;
+            return self.persist();
+        }
+        Ok(self.state.clone())
+    }
+
+    pub fn remove_image(&mut self, item_id: &str, image_id: &str) -> Result<AppStateData, String> {
+        self.remember_undo();
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == item_id) {
+            item.images.retain(|img| img.id != image_id);
+        }
+        self.persist()
+    }
+
+    pub fn remove_file(&mut self, item_id: &str, file_id: &str) -> Result<AppStateData, String> {
+        self.remember_undo();
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == item_id) {
+            item.files.retain(|f| f.id != file_id);
+        }
+        self.persist()
+    }
+
+    pub fn read_image_data_url(&self, file_name: &str, mime: &str) -> Result<String, String> {
+        let path = self.attachment_path("image", file_name)?;
+        let bytes = fs::read(&path).map_err(|e| format!("读取图片失败: {}", e))?;
+        let encoded = BASE64.encode(bytes);
+        Ok(format!("data:{};base64,{}", mime, encoded))
+    }
+
+    pub fn update_settings(&mut self, patch: UpdateSettingsPatch) -> Result<AppStateData, String> {
+        if let Some(theme) = patch.theme {
+            if theme == "graphite" || theme == "ceramic" {
+                self.state.settings.theme = theme;
+            }
+        }
+        if let Some(v) = patch.always_on_top {
+            self.state.settings.always_on_top = v;
+        }
+        if let Some(v) = patch.translucent {
+            self.state.settings.translucent = v;
+        }
+        if let Some(v) = patch.shaded {
+            self.state.settings.shaded = v;
+        }
+        if let Some(v) = patch.done_collapsed {
+            self.state.settings.done_collapsed = v;
+        }
+        if let Some(v) = patch.hotkey_enabled {
+            self.state.settings.hotkey_enabled = v;
+        }
+        if let Some(v) = patch.quick_add_hotkey {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.state.settings.quick_add_hotkey = trimmed.to_string();
+            }
+        }
+        if let Some(v) = patch.overdue_alert_enabled {
+            self.state.settings.overdue_alert_enabled = v;
+        }
+        if let Some(v) = patch.overdue_alert_sound {
+            self.state.settings.overdue_alert_sound = v;
+        }
+        if let Some(v) = patch.edge_dock_enabled {
+            self.state.settings.edge_dock_enabled = v;
+            if !v {
+                self.state.settings.dock_edge = "none".to_string();
+            }
+        }
+        if let Some(edge) = patch.dock_edge {
+            if matches!(edge.as_str(), "none" | "left" | "right" | "top") {
+                self.state.settings.dock_edge = edge;
+            }
+        }
+        if let Some(w) = patch.window_width {
+            self.state.settings.window_width = w.clamp(300.0, 960.0);
+        }
+        if let Some(h) = patch.window_height {
+            self.state.settings.window_height = h.clamp(320.0, 1200.0);
+        }
+        if let Some(draft) = patch.main_draft_text {
+            self.state.settings.main_draft_text = draft;
+        }
+        self.persist()
+    }
+
+    /// 延后某条待办的截止时间（以当前时间与原截止时间中较晚者为基准向后推迟 minutes 分钟）
+    pub fn snooze_item(&mut self, id: &str, minutes: i64) -> Result<AppStateData, String> {
+        let now = Local::now().naive_local();
+        let mut new_due_for_event: Option<String> = None;
+
+        self.remember_undo();
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
+            let parsed_due = chrono::NaiveDateTime::parse_from_str(&item.due_at, "%Y-%m-%dT%H:%M").ok();
+            let base = match parsed_due {
+                Some(dt) if dt > now => dt,
+                _ => now,
+            };
+            let next_dt = base + chrono::Duration::minutes(minutes);
+            let next_str = next_dt.format("%Y-%m-%dT%H:%M").to_string();
+            item.due_at = next_str.clone();
+            new_due_for_event = Some(next_str);
+        }
+        let res = self.persist()?;
+        if let Some(d) = new_due_for_event {
+            append_event(&self.conn, id, "snoozed", &d);
+        }
+        Ok(res)
+    }
+
+    pub fn save_window_pos(&mut self, x: i32, y: i32) {
+        if self.state.settings.window_x == Some(x) && self.state.settings.window_y == Some(y) {
+            return;
+        }
+        self.state.settings.window_x = Some(x);
+        self.state.settings.window_y = Some(y);
+        if let Ok(tx) = self.conn.transaction() {
+            if save_settings_in_tx(&tx, &self.state.settings).is_ok() {
+                let _ = tx.commit();
+            }
+        }
+    }
+
+    pub fn save_window_size(&mut self, w: f64, h: f64) {
+        let cw = w.round().clamp(300.0, 960.0);
+        let ch = h.round().clamp(320.0, 1200.0);
+        if (self.state.settings.window_width - cw).abs() < 1.0
+            && (self.state.settings.window_height - ch).abs() < 1.0
+        {
+            return;
+        }
+        self.state.settings.window_width = cw;
+        self.state.settings.window_height = ch;
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('windowWidth', ?1)",
+            params![format!("{:.0}", cw)],
+        );
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('windowHeight', ?1)",
+            params![format!("{:.0}", ch)],
+        );
+    }
+
+    pub fn save_dock_edge(&mut self, edge: &str) {
+        if !matches!(edge, "none" | "left" | "right" | "top") {
+            return;
+        }
+        if self.state.settings.dock_edge == edge {
+            return;
+        }
+        self.state.settings.dock_edge = edge.to_string();
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('dockEdge', ?1)",
+            params![edge],
+        );
+    }
+
+    pub fn save_main_draft(&mut self, text: &str) {
+        if self.state.settings.main_draft_text == text {
+            return;
+        }
+        self.state.settings.main_draft_text = text.to_string();
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('mainDraftText', ?1)",
+            params![text],
+        );
+    }
+
+    fn load_raw_quick_draft(&self) -> QuickDraft {
+        let mut draft = self
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'quickDraftJson'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|s| serde_json::from_str::<QuickDraft>(&s).ok())
+            .unwrap_or_default();
+        // 过滤掉已不存在于磁盘的草稿附件
+        draft
+            .attachments
+            .retain(|a| self.drafts_dir.join(&a.staged_file).is_file());
+        draft
+    }
+
+    fn write_raw_quick_draft(&self, draft: &QuickDraft) -> Result<(), String> {
+        let mut clean = draft.clone();
+        for att in &mut clean.attachments {
+            att.preview_data_url = None;
+        }
+        let json = serde_json::to_string(&clean).map_err(|e| e.to_string())?;
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('quickDraftJson', ?1)",
+                params![json],
+            )
+            .map_err(|e| format!("保存快速输入草稿失败: {}", e))?;
+        Ok(())
+    }
+
+    fn hydrate_quick_draft_previews(&self, mut draft: QuickDraft) -> QuickDraft {
+        for att in &mut draft.attachments {
+            if att.kind == "image" && att.size_bytes <= 4 * 1024 * 1024 {
+                let p = self.drafts_dir.join(&att.staged_file);
+                if let Ok(bytes) = fs::read(&p) {
+                    att.preview_data_url =
+                        Some(format!("data:{};base64,{}", att.mime, BASE64.encode(bytes)));
+                }
+            }
+        }
+        draft
+    }
+
+    pub fn get_quick_draft(&self) -> QuickDraft {
+        let raw = self.load_raw_quick_draft();
+        self.hydrate_quick_draft_previews(raw)
+    }
+
+    pub fn save_quick_draft_fields(
+        &self,
+        text: String,
+        due_at: String,
+        important: bool,
+    ) -> Result<QuickDraft, String> {
+        let mut draft = self.load_raw_quick_draft();
+        draft.text = text;
+        draft.due_at = due_at;
+        draft.important = important;
+        draft.updated_at = now_local_str();
+        self.write_raw_quick_draft(&draft)?;
+        Ok(self.hydrate_quick_draft_previews(draft))
+    }
+
+    pub fn add_quick_draft_attachments(
+        &self,
+        inputs: Vec<PendingAttachmentInput>,
+    ) -> Result<QuickDraft, String> {
+        let mut draft = self.load_raw_quick_draft();
+        for input in &inputs {
+            let mut mime = input.mime.trim().to_string();
+            let name = if input.name.trim().is_empty() {
+                "attachment".to_string()
+            } else {
+                input.name.trim().to_string()
+            };
+            if mime.is_empty() {
+                let ext = Path::new(&name)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("");
+                mime = guess_mime_from_ext(ext).to_string();
+            }
+            let is_img = input.kind == "image" || is_image_mime_or_ext(&mime, &name);
+            let ext = ext_from_name_or_mime(&name, &mime);
+            let att_id = new_id("drf");
+            let staged_file = format!("{}.{}", att_id, ext);
+            let dst = self.drafts_dir.join(&staged_file);
+
+            let size_bytes: u64 = if let Some(ref src_str) = input.source_path {
+                let src = Path::new(src_str);
+                if !src.is_file() {
+                    return Err(format!("源文件不存在: {}", src_str));
+                }
+                fs::copy(src, &dst).map_err(|e| format!("暂存草稿附件失败: {}", e))?
+            } else if let Some(ref data_url) = input.data_url {
+                let (header, b64) = data_url
+                    .split_once(',')
+                    .ok_or_else(|| "无效的附件数据格式".to_string())?;
+                if let Some(m) = header
+                    .strip_prefix("data:")
+                    .and_then(|s| s.split(';').next())
+                {
+                    if !m.is_empty() {
+                        mime = m.to_string();
+                    }
+                }
+                let bytes = BASE64
+                    .decode(b64.trim())
+                    .map_err(|e| format!("草稿附件解码失败: {}", e))?;
+                fs::write(&dst, &bytes).map_err(|e| format!("写入草稿附件失败: {}", e))?;
+                bytes.len() as u64
+            } else {
+                continue;
+            };
+
+            draft.attachments.push(DraftAttachment {
+                id: att_id,
+                kind: if is_img { "image" } else { "file" }.to_string(),
+                name,
+                mime,
+                size_bytes,
+                staged_file,
+                preview_data_url: None,
+            });
+        }
+        draft.updated_at = now_local_str();
+        self.write_raw_quick_draft(&draft)?;
+        Ok(self.hydrate_quick_draft_previews(draft))
+    }
+
+    pub fn remove_quick_draft_attachment(&self, att_id: &str) -> Result<QuickDraft, String> {
+        let mut draft = self.load_raw_quick_draft();
+        let mut removed_files = Vec::new();
+        draft.attachments.retain(|a| {
+            if a.id == att_id {
+                removed_files.push(a.staged_file.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for f in removed_files {
+            let _ = fs::remove_file(self.drafts_dir.join(f));
+        }
+        draft.updated_at = now_local_str();
+        self.write_raw_quick_draft(&draft)?;
+        Ok(self.hydrate_quick_draft_previews(draft))
+    }
+
+    pub fn clear_quick_draft(&self) -> Result<QuickDraft, String> {
+        let draft = self.load_raw_quick_draft();
+        for a in &draft.attachments {
+            let _ = fs::remove_file(self.drafts_dir.join(&a.staged_file));
+        }
+        let empty = QuickDraft::default();
+        self.write_raw_quick_draft(&empty)?;
+        Ok(empty)
+    }
+
+    pub fn commit_quick_draft(
+        &mut self,
+        text: String,
+        notes: String,
+        due_at: String,
+        important: bool,
+    ) -> Result<AppStateData, String> {
+        let draft = self.load_raw_quick_draft();
+        let pending: Vec<PendingAttachmentInput> = draft
+            .attachments
+            .iter()
+            .filter_map(|a| {
+                let p = self.drafts_dir.join(&a.staged_file);
+                if p.is_file() {
+                    Some(PendingAttachmentInput {
+                        kind: a.kind.clone(),
+                        name: a.name.clone(),
+                        mime: a.mime.clone(),
+                        source_path: Some(p.display().to_string()),
+                        data_url: None,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        let prev_len = self.state.items.len();
+        let mut next = self.add_item_with_attachments(text, notes, due_at, pending)?;
+        if important && self.state.items.len() > prev_len {
+            if let Some(first) = self.state.items.first_mut() {
+                first.important = true;
+            }
+            next = self.persist()?;
+        }
+        let _ = self.clear_quick_draft();
+        Ok(next)
+    }
+
+    pub fn checkpoint_and_flush(&self) {
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+
+    /// 按指定日期（YYYY-MM-DD，为空则默认今日）生成结构化纯文本清单
+    pub fn format_daily_export_text(&mut self, raw_date: &str) -> String {
+        let target_date = if raw_date.trim().len() >= 10 {
+            raw_date.trim()[..10].to_string()
+        } else {
+            today_date_str()
+        };
+        let state = self.get_state();
+        format_daily_text_from_items(&state.items, &target_date, &now_local_str())
+    }
+}
+
+fn format_compact_stamp_for_export(dt: &str, ref_date: &str) -> String {
+    if dt.is_empty() {
+        return "--".to_string();
+    }
+    let d = date_part(dt);
+    let hm = dt.split('T').nth(1).unwrap_or("");
+    if d == ref_date && !hm.is_empty() {
+        hm.to_string()
+    } else if d.len() >= 10 {
+        format!("{} {}", d[5..10].replace('-', "."), hm).trim().to_string()
+    } else {
+        dt.to_string()
+    }
+}
+
+pub fn format_daily_text_from_items(items: &[TodoItem], target_date: &str, exported_at: &str) -> String {
+    let mut carryover: Vec<&TodoItem> = Vec::new();
+    let mut day_active: Vec<&TodoItem> = Vec::new();
+    let mut day_done: Vec<&TodoItem> = Vec::new();
+    let mut created_on_day: usize = 0;
+
+    for item in items {
+        let c_date = if item.created_date.is_empty() {
+            date_part(&item.created_at)
+        } else {
+            item.created_date.clone()
+        };
+        let done_date = if item.completed_date.is_empty() {
+            date_part(&item.completed_at)
+        } else {
+            item.completed_date.clone()
+        };
+
+        if c_date == target_date {
+            created_on_day += 1;
+        }
+
+        if done_date == target_date && item.done {
+            day_done.push(item);
+        } else if c_date == target_date {
+            // 当日新建且截至当日未在当日完成
+            if !item.done || (!done_date.is_empty() && done_date.as_str() > target_date) {
+                day_active.push(item);
+            }
+        } else if !c_date.is_empty()
+            && c_date.as_str() < target_date
+            && (!item.done || (!done_date.is_empty() && done_date.as_str() > target_date))
+        {
+            carryover.push(item);
+        }
+    }
+
+    carryover.sort_by(|a, b| b.important.cmp(&a.important).then_with(|| a.order.cmp(&b.order)));
+    day_active.sort_by(|a, b| b.important.cmp(&a.important).then_with(|| a.order.cmp(&b.order)));
+    day_done.sort_by(|a, b| a.completed_at.cmp(&b.completed_at));
+
+    let mut out = String::new();
+    out.push_str(&format!("TODOT 每日清单 — {}\n", target_date));
+    out.push_str(&format!(
+        "导出时间：{}\n",
+        exported_at.replace('T', " ")
+    ));
+    out.push_str(&format!(
+        "统计：当日新建 {} · 当日完成 {} · 历史遗留 {} · 当日未完成 {}\n",
+        created_on_day,
+        day_done.len(),
+        carryover.len(),
+        day_active.len()
+    ));
+    out.push_str("========================================\n");
+
+    let append_group = |buf: &mut String, title: &str, list: &[&TodoItem], mark_done: bool| {
+        if list.is_empty() {
+            return;
+        }
+        buf.push_str(&format!("\n【{}】({})\n", title, list.len()));
+        for (idx, it) in list.iter().enumerate() {
+            let check = if mark_done { "[x]" } else { "[ ]" };
+            let imp = if it.important { "[重点] " } else { "" };
+            buf.push_str(&format!("{}. {} {}{}\n", idx + 1, check, imp, it.text));
+
+            let created_s = format_compact_stamp_for_export(&it.created_at, target_date);
+            let mut time_line = format!("   时间：{}", created_s);
+            if !it.due_at.is_empty() {
+                time_line.push_str(&format!(
+                    " → {}",
+                    format_compact_stamp_for_export(&it.due_at, target_date)
+                ));
+            }
+            if mark_done && !it.completed_at.is_empty() {
+                time_line.push_str(&format!(
+                    " · 完成于 {}",
+                    format_compact_stamp_for_export(&it.completed_at, target_date)
+                ));
+            }
+            buf.push_str(&time_line);
+            buf.push('\n');
+
+            let notes = it.notes.trim();
+            if !notes.is_empty() {
+                buf.push_str("   明细：");
+                for (li, line) in notes.lines().enumerate() {
+                    if li == 0 {
+                        buf.push_str(line);
+                        buf.push('\n');
+                    } else {
+                        buf.push_str(&format!("         {}\n", line));
+                    }
+                }
+            }
+
+            if !it.images.is_empty() || !it.files.is_empty() {
+                let mut parts = Vec::new();
+                if !it.images.is_empty() {
+                    parts.push(format!("{} 张图片", it.images.len()));
+                }
+                if !it.files.is_empty() {
+                    let names: Vec<&str> = it.files.iter().map(|f| f.name.as_str()).collect();
+                    parts.push(format!("{} 个文件（{}）", it.files.len(), names.join("、")));
+                }
+                buf.push_str(&format!("   附件：{}\n", parts.join("，")));
+            }
+        }
+    };
+
+    append_group(&mut out, "历史遗留未完成", &carryover, false);
+    append_group(&mut out, "当日未完成", &day_active, false);
+    append_group(&mut out, "当日已完成", &day_done, true);
+
+    if carryover.is_empty() && day_active.is_empty() && day_done.is_empty() {
+        out.push_str("\n（当日暂无任务记录）\n");
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    fn mk(id: &str, text: &str, c_at: &str, due: &str, done: bool, comp: &str, imp: bool) -> TodoItem {
+        TodoItem {
+            id: id.to_string(),
+            text: text.to_string(),
+            notes: if id == "2" { "步骤一\n步骤二".to_string() } else { String::new() },
+            created_at: c_at.to_string(),
+            created_date: date_part(c_at),
+            due_at: due.to_string(),
+            completed_at: comp.to_string(),
+            completed_date: date_part(comp),
+            deleted_at: String::new(),
+            images: Vec::new(),
+            files: Vec::new(),
+            done,
+            important: imp,
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn formats_daily_export_sections_accurately() {
+        let items = vec![
+            mk("1", "遗留任务", "2026-12-23T14:00", "2026-12-24T17:30", false, "", true),
+            mk("2", "今日待办", "2026-12-25T09:30", "2026-12-25T17:30", false, "", false),
+            mk("3", "今日已完成", "2026-12-25T10:00", "2026-12-25T12:00", true, "2026-12-25T11:20", false),
+        ];
+        let txt = format_daily_text_from_items(&items, "2026-12-25", "2026-12-25T15:00");
+        assert!(txt.contains("TODOT 每日清单 — 2026-12-25"));
+        assert!(txt.contains("【历史遗留未完成】(1)"));
+        assert!(txt.contains("[重点] 遗留任务"));
+        assert!(txt.contains("【当日未完成】(1)"));
+        assert!(txt.contains("步骤一"));
+        assert!(txt.contains("【当日已完成】(1)"));
+        assert!(txt.contains("完成于 11:20"));
+    }
+
+    #[test]
+    fn default_due_rolls_to_tomorrow_after_1730() {
+        let before = NaiveDateTime::parse_from_str("2026-12-25T17:29", "%Y-%m-%dT%H:%M").unwrap();
+        let exact = NaiveDateTime::parse_from_str("2026-12-25T17:30", "%Y-%m-%dT%H:%M").unwrap();
+        let late = NaiveDateTime::parse_from_str("2026-12-25T23:53", "%Y-%m-%dT%H:%M").unwrap();
+        assert_eq!(default_due_for_datetime(before), "2026-12-25T17:30");
+        assert_eq!(default_due_for_datetime(exact), "2026-12-26T17:30");
+        assert_eq!(default_due_for_datetime(late), "2026-12-26T17:30");
+    }
+}

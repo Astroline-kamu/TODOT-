@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="graphite">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TODOT</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="todo-widget" id="todoWidget" aria-label="TODOT 桌面清单">
+    <!-- 四角极细仪器校准刻线（同时支持按住四角自由拖动缩放窗口） -->
+    <div class="resize-corner tl" data-resize="nw" title="拖动调整窗口大小"></div>
+    <div class="resize-corner tr" data-resize="ne" title="拖动调整窗口大小"></div>
+    <div class="resize-corner bl" data-resize="sw" title="拖动调整窗口大小"></div>
+    <div class="resize-corner br" data-resize="se" title="拖动调整窗口大小"></div>
+
+    <!-- 边缘吸附收起时露出的极简光学指示条 -->
+    <div class="dock-edge-rail" id="dockEdgeRail" aria-hidden="true">
+      <span class="dock-edge-glow"></span>
+    </div>
+
+    <!-- 顶部栏：原生拖拽区 + 精简桌面常驻控制 -->
+    <header class="widget-header" id="widgetHeader">
+      <div class="header-left">
+        <span class="status-led" aria-hidden="true"></span>
+        <h1 class="app-title">TODOT</h1>
+        <span class="meta-divider">/</span>
+        <span class="meta-readout" id="dateText">12.25</span>
+        <span class="meta-readout meta-clock" id="clockText">12:00</span>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="hdr-btn active" id="btnPin" title="窗口置顶">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="17" x2="12" y2="22"></line>
+            <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path>
+          </svg>
+        </button>
+
+        <button type="button" class="hdr-btn" id="btnShade" title="收起为单行条 / 展开">
+          <svg class="shade-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="18 15 12 9 6 15"></polyline>
+          </svg>
+        </button>
+
+        <button type="button" class="hdr-btn" id="btnTheme" title="切换深空石墨 / 月面浅瓷">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="8"></circle>
+            <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"></path>
+          </svg>
+        </button>
+
+        <button type="button" class="hdr-btn" id="btnHideTray" title="隐藏到系统托盘">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 今日时间光条（00:00 蓝绿 → 12:00 黄 → 17:30 橙红 → 24:00 红） -->
+    <div class="day-light-rail" id="dayLightRail" title="今日时间进度">
+      <div class="day-light-fill" id="dayLightFill"></div>
+      <span class="day-tick tick-noon" aria-hidden="true"></span>
+      <span class="day-tick tick-evening" aria-hidden="true"></span>
+      <span class="day-light-tip" id="dayLightTip" aria-hidden="true"></span>
+    </div>
+
+    <!-- 收起态：单行紧凑任务条 -->
+    <div class="shade-bar hidden" id="shadeBar"></div>
+
+    <!-- ==================== 视图一：极简清单主视图 ==================== -->
+    <div class="widget-body" id="listView">
+      <form class="add-wrap" id="addForm">
+        <div class="add-row">
+          <span class="input-prefix" aria-hidden="true">+</span>
+          <textarea
+            id="addInput"
+            class="add-input"
+            rows="1"
+            placeholder="记录待办，或直接 Ctrl+V 粘贴图/文件..."
+            autocomplete="off"
+          ></textarea>
+          <button type="button" class="qa-time-btn has-time" id="btnToggleQaTime" title="调整新条目时间（默认 17:30）">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <polyline points="12 7 12 12 15.5 14"></polyline>
+            </svg>
+            <span class="qa-time-badge" id="qaTimeBadge">17:30</span>
+          </button>
+        </div>
+
+        <!-- 文字较多或换行时自动展开的大输入框底栏 -->
+        <div class="qa-expand-bar hidden" id="qaExpandBar">
+          <div class="qa-expand-left">
+            <button type="button" class="qa-time-btn has-time" id="btnToggleQaTimeExpanded" title="调整新条目时间（默认 17:30）">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <polyline points="12 7 12 12 15.5 14"></polyline>
+              </svg>
+              <span class="qa-time-badge" id="qaTimeBadgeExpanded">17:30</span>
+            </button>
+            <span class="qa-char-count" id="qaCharCount">0 字</span>
+            <span class="qa-key-hint" title="Enter 保存 · Shift+Enter 换行写入明细">Shift+↵ 换行</span>
+          </div>
+          <button type="submit" class="qa-commit-btn" title="按 Enter 快速添加">添加 ↵</button>
+        </div>
+
+        <!-- 主输入框内暂存的剪贴板图片/文件（有附件时才显示） -->
+        <div class="qa-attach-bar hidden" id="qaAttachBar">
+          <div class="qa-attach-list" id="qaAttachList"></div>
+          <button type="submit" class="qa-commit-btn" title="创建待办并保存附件">添加 ↵</button>
+        </div>
+
+        <div class="qa-time-bar hidden" id="qaTimeBar">
+          <div class="time-stepper" id="qaTimeStepper">
+            <button type="button" class="step-btn" data-qstep="-1440">-1d</button>
+            <button type="button" class="step-btn" data-qstep="-60">-1h</button>
+            <button type="button" class="step-btn" data-qstep="-30">-30m</button>
+            <button type="button" class="time-center-btn" id="qaTimeCenter" title="点击自定义精确时间">
+              <span class="tc-date" id="qaTimeDate">今天</span>
+              <span class="tc-hm" id="qaTimeHm">17:30</span>
+            </button>
+            <button type="button" class="step-btn" data-qstep="30">+30m</button>
+            <button type="button" class="step-btn" data-qstep="60">+1h</button>
+            <button type="button" class="step-btn" data-qstep="1440">+1d</button>
+          </div>
+          <div class="time-presets" id="qaTimePresets">
+            <button type="button" class="time-chip" data-qpreset="1200">12:00</button>
+            <button type="button" class="time-chip" data-qpreset="1730">今晚 17:30</button>
+            <button type="button" class="time-chip" data-qpreset="custom">自定义</button>
+          </div>
+          <input type="datetime-local" id="qaTimeInput" class="time-input hidden" />
+        </div>
+      </form>
+
+      <div class="list-scroll" id="listScroll">
+        <!-- 历史遗留未完成区块（跨天未做完的任务常驻提醒） -->
+        <div class="carryover-section hidden" id="carryoverSection">
+          <div class="section-head carryover-head">
+            <span class="section-dot carryover-dot"></span>
+            <span id="carryoverLabel">遗留未完成 00</span>
+          </div>
+          <ul class="todo-list" id="carryoverList"></ul>
+        </div>
+
+        <!-- 今日待办 -->
+        <div class="today-section" id="todaySection">
+          <div class="section-head hidden" id="todayHead">
+            <span class="section-dot"></span>
+            <span id="todayLabel">今日待办 00</span>
+          </div>
+          <ul class="todo-list" id="activeList"></ul>
+        </div>
+
+        <!-- 今日已完成（仅折叠不清空，全部数据按天永久留存） -->
+        <div class="done-section hidden" id="doneSection">
+          <div class="done-header">
+            <button type="button" class="done-toggle" id="btnToggleDone">
+              <span id="doneArrow">▾</span>
+              <span id="doneLabel">今日已完成 00</span>
+            </button>
+          </div>
+          <ul class="todo-list" id="doneList"></ul>
+        </div>
+
+        <div class="empty-tip hidden" id="emptyTip">
+          <span class="empty-dot"></span>
+          <p class="empty-title">今日待办已清空</p>
+          <p class="empty-sub">NO ACTIVE ITEMS</p>
+        </div>
+      </div>
+
+      <footer class="widget-footer">
+        <span class="footer-count" id="footerCount">00 待办</span>
+        <div class="footer-right">
+          <button type="button" class="footer-btn" id="btnExportToday" title="导出当日待办清单为文本文件">导出</button>
+          <button type="button" class="footer-btn" id="btnOpenHistory" title="按天查看历史留存记录">历史</button>
+          <button type="button" class="footer-btn" id="btnOpenSettings" title="本地数据库与窗口设置">设置</button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ==================== 视图二：窗口内明细编辑视图 ==================== -->
+    <section class="detail-view hidden" id="detailView" aria-label="编辑任务明细">
+      <div class="detail-topbar">
+        <button type="button" class="detail-back-btn" id="btnDetailBack">
+          <span>←</span>
+          <span>返回</span>
+        </button>
+
+        <div class="detail-pager" aria-label="切换条目">
+          <button type="button" class="pager-btn" id="btnDetailPrev" title="上一条 (Alt+←)">‹</button>
+          <span class="detail-serial" id="detailIndexTag">01 / 01</span>
+          <button type="button" class="pager-btn" id="btnDetailNext" title="下一条 (Alt+→)">›</button>
+        </div>
+
+        <div class="detail-top-actions">
+          <button type="button" class="hdr-btn" id="btnDetailDone" title="标记完成">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="hdr-btn" id="btnDetailStar" title="标为重点">●</button>
+          <button type="button" class="hdr-btn hdr-btn-danger" id="btnDetailDel" title="删除任务">×</button>
+        </div>
+      </div>
+
+      <div class="detail-scroll" id="detailScroll">
+        <textarea id="detailTitle" class="detail-title" rows="1" placeholder="任务标题..."></textarea>
+
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">TIME / 预计截止时间</span>
+            <span class="block-meta" id="detailCarryTag"></span>
+          </div>
+
+          <div class="time-stepper" id="detailTimeStepper">
+            <button type="button" class="step-btn" data-dstep="-1440">-1d</button>
+            <button type="button" class="step-btn" data-dstep="-60">-1h</button>
+            <button type="button" class="step-btn" data-dstep="-30">-30m</button>
+            <button type="button" class="time-center-btn" id="detailTimeCenter" title="点击修改精确日期时间">
+              <span class="tc-date" id="detailTimeDate">今天</span>
+              <span class="tc-hm" id="detailTimeHm">17:30</span>
+            </button>
+            <button type="button" class="step-btn" data-dstep="30">+30m</button>
+            <button type="button" class="step-btn" data-dstep="60">+1h</button>
+            <button type="button" class="step-btn" data-dstep="1440">+1d</button>
+          </div>
+
+          <div class="time-presets" id="detailTimePresets">
+            <button type="button" class="time-chip" data-dpreset="1200">12:00</button>
+            <button type="button" class="time-chip" data-dpreset="1730">今晚 17:30</button>
+            <button type="button" class="time-chip" data-dpreset="custom">自定义</button>
+          </div>
+
+          <input type="datetime-local" id="detailDueInput" class="time-input hidden" />
+
+          <!-- 三项基本生命周期时间 -->
+          <div class="lifecycle-grid">
+            <div class="life-row">
+              <span class="life-key">创建时间</span>
+              <span class="life-val" id="detailCreatedText">--</span>
+            </div>
+            <div class="life-row">
+              <span class="life-key">预计截止</span>
+              <span class="life-val" id="detailDueFullText">--</span>
+            </div>
+            <div class="life-row">
+              <span class="life-key">完成时间</span>
+              <span class="life-val" id="detailCompletedText">未完成</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">DETAIL / 明细</span>
+            <span class="block-meta" id="detailNotesLen">0 字</span>
+          </div>
+          <textarea
+            id="detailNotes"
+            class="detail-notes"
+            rows="4"
+            placeholder="在这里补充明细、步骤或备忘，输入即自动保存..."
+          ></textarea>
+        </div>
+
+        <div class="detail-block" id="detailImageDropzone">
+          <div class="block-head">
+            <span class="block-label">ATTACH / 图片与文件</span>
+            <div class="attach-head-right">
+              <span class="block-meta" id="detailImageCount">0 项</span>
+              <button type="button" class="mini-paste-btn" id="btnPasteAttach" title="从系统剪贴板粘贴图片或文件">粘贴</button>
+            </div>
+          </div>
+
+          <div class="image-grid" id="detailImageGrid"></div>
+          <ul class="file-list" id="detailFileList"></ul>
+
+          <button type="button" class="upload-tile" id="btnPickImage">
+            <span>+ 上传图片或文件（支持拖拽 / Ctrl+V 粘贴）</span>
+          </button>
+          <input type="file" id="imageFileInput" multiple class="hidden" />
+        </div>
+      </div>
+
+      <footer class="detail-footer" id="detailFooter">
+        <button type="button" class="next-preview-btn" id="btnDetailNextBar" title="点击切换到下一条 (Alt+→)">
+          <span class="next-tag">NEXT</span>
+          <span class="next-title" id="detailNextTitle">下一条</span>
+          <span class="next-arrow">→</span>
+        </button>
+      </footer>
+    </section>
+
+    <!-- ==================== 视图四：每日历史留存视图 ==================== -->
+    <section class="history-view hidden" id="historyView" aria-label="每日历史记录">
+      <div class="detail-topbar">
+        <button type="button" class="detail-back-btn" id="btnHistoryBack">
+          <span>←</span>
+          <span>返回</span>
+        </button>
+        <span class="detail-serial">DAILY LOGS</span>
+        <span class="platform-pill" id="historyDaysBadge">0 天</span>
+      </div>
+
+      <div class="detail-scroll" id="historyScroll">
+        <div class="history-day-strip" id="historyDayList"></div>
+        <div class="history-day-summary" id="historyDaySummary"></div>
+        <div class="history-export-row">
+          <button type="button" class="time-chip" id="btnHistoryCopyText" title="复制所选日期的文本清单到剪贴板">复制当日文本</button>
+          <button type="button" class="time-chip history-export-primary" id="btnHistoryExportText" title="将所选日期清单导出为 .txt 文本文件">导出当日文本 (.txt)</button>
+        </div>
+        <ul class="todo-list" id="historyItemList"></ul>
+      </div>
+    </section>
+
+    <!-- ==================== 视图三：设置页面（本地数据库路径与跨平台配置） ==================== -->
+    <section class="settings-view hidden" id="settingsView" aria-label="设置">
+      <div class="detail-topbar">
+        <button type="button" class="detail-back-btn" id="btnSettingsBack">
+          <span>←</span>
+          <span>返回</span>
+        </button>
+        <span class="detail-serial">SETTINGS</span>
+        <span class="platform-pill" id="setPlatformBadge">WIN</span>
+      </div>
+
+      <div class="detail-scroll">
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">DATABASE / 本地数据库</span>
+            <span class="block-meta" id="setDbSize">SQLite</span>
+          </div>
+
+          <div class="path-edit-row">
+            <input type="text" id="setDbDirInput" class="path-input" placeholder="D:\TODOT" spellcheck="false" />
+            <button type="button" class="path-apply-btn" id="btnApplyDbDir">应用</button>
+          </div>
+
+          <div class="db-file-readout" id="setDbFileHint">D:\TODOT\todot.db</div>
+
+          <div class="db-btn-row">
+            <button type="button" class="time-chip" id="btnPickDbDir">选择目录</button>
+            <button type="button" class="time-chip" id="btnOpenDbDir">打开目录</button>
+            <button type="button" class="time-chip" id="btnResetDbDir">恢复默认</button>
+          </div>
+
+          <p class="setting-note" id="setDbDefaultNote">
+            默认目录：Windows D:\TODOT · macOS ~/Documents/TODOT。切换时若目标已有数据库直接加载，否则自动迁移数据与图片。
+          </p>
+        </div>
+
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">HOTKEY / 全局快捷键</span>
+            <span class="block-meta" id="setHotkeyStatus">已生效</span>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">全局快速输入</span>
+            <button type="button" class="set-toggle-btn" id="setHotkeyToggle">已开启</button>
+          </div>
+
+          <div class="hotkey-row">
+            <button type="button" class="hotkey-capture-btn" id="btnRecordHotkey" title="点击后直接按下新的组合键">
+              <span class="hotkey-kbd" id="setHotkeyDisplay">Ctrl + Space</span>
+              <span class="hotkey-hint" id="setHotkeyHint">点击录制</span>
+            </button>
+            <button type="button" class="time-chip hotkey-reset-btn" id="btnResetHotkey" title="恢复默认快捷键 Ctrl+Space">默认</button>
+          </div>
+
+          <p class="setting-note" id="setHotkeyNote">
+            任意软件下按下即可在屏幕中心弹出快速输入框；点击空白处自动消失，未提交草稿与附件自动保留。
+          </p>
+        </div>
+
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">ALERT / 全屏到期警告</span>
+            <span class="block-meta" id="setAlertStatus">已开启</span>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">到期全屏红光警告</span>
+            <button type="button" class="set-toggle-btn" id="setAlertToggle">已开启</button>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">警告提示音</span>
+            <button type="button" class="set-toggle-btn" id="setAlertSoundToggle">已开启</button>
+          </div>
+
+          <button type="button" class="preview-alert-btn" id="btnPreviewAlert">
+            测试全屏警告特效
+          </button>
+
+          <p class="setting-note">
+            目标到达预计截止时间仍未完成时，将在当前工作屏幕四周弹出红光警示与浮窗；支持一键完成、延后 15 分钟或按 Esc 消除。
+          </p>
+        </div>
+
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">DISPLAY / 窗口外观</span>
+            <span class="block-meta" id="setWinSizeMeta">340 × 580</span>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">界面配色</span>
+            <div class="set-seg" id="setThemeSeg">
+              <button type="button" class="set-seg-btn" data-set-theme="graphite">深空石墨</button>
+              <button type="button" class="set-seg-btn" data-set-theme="ceramic">月面浅瓷</button>
+            </div>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">窗口置顶</span>
+            <button type="button" class="set-toggle-btn" id="setPinToggle">开启</button>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">窗口背景（毛玻璃 / 实底）</span>
+            <button type="button" class="set-toggle-btn" id="setTransToggle">实底</button>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">边缘自动吸附收起</span>
+            <button type="button" class="set-toggle-btn" id="setDockToggle">已开启</button>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">窗口尺寸（可拖四角缩放）</span>
+            <button type="button" class="set-toggle-btn" id="btnResetWinSize">恢复默认</button>
+          </div>
+        </div>
+
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">TELEMETRY / 数据概览</span>
+            <span class="block-meta">LOCAL WAL</span>
+          </div>
+          <div class="stat-grid stat-grid-4">
+            <div class="stat-cell">
+              <span class="stat-num" id="statDays">01</span>
+              <span class="stat-lbl">留存天数</span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-num" id="statActive">00</span>
+              <span class="stat-lbl">未完成</span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-num" id="statDone">00</span>
+              <span class="stat-lbl">累计完成</span>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-num" id="statImages">00</span>
+              <span class="stat-lbl">附件</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 窗口内图片大图查看器 -->
+    <div class="lightbox hidden" id="imageLightbox" role="dialog" aria-modal="true">
+      <div class="lightbox-bar">
+        <span class="lightbox-caption" id="lightboxCaption">image</span>
+        <div class="lightbox-actions">
+          <button type="button" class="hdr-btn" id="btnLightboxOpen" title="用系统默认程序打开">打开</button>
+          <button type="button" class="hdr-btn hdr-btn-danger" id="btnLightboxDel" title="删除此图片">删除</button>
+          <button type="button" class="hdr-btn" id="btnLightboxClose" title="关闭 (Esc)">✕</button>
+        </div>
+      </div>
+      <div class="lightbox-stage">
+        <img id="lightboxImg" alt="附件预览" />
+      </div>
+    </div>
+
+    <!-- 轻量撤销条 -->
+    <div class="undo-bar hidden" id="undoBar">
+      <span id="undoText">已删除</span>
+      <button type="button" class="undo-btn" id="btnUndo">撤销</button>
+    </div>
+  </main>
+
+  <script defer src="backend.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>

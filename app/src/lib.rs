@@ -1,0 +1,1704 @@
+mod alert;
+mod clipboard;
+mod dock;
+mod hotkey;
+mod models;
+mod spotlight;
+mod storage;
+
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewWindow, WindowEvent,
+};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::alert::{ManagedAlert, ALERT_WINDOW_LABEL};
+use crate::dock::{DockEdge, ManagedDock};
+use crate::hotkey::{ManagedHotkey, NativeHotkeyManager, QuickAddSession};
+use crate::models::{
+    AlertPayload, AlertTaskItem, AppSettings, AppStateData, ClipboardStagedItem, HotkeyStatus,
+    HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult,
+    UpdateItemPatch, UpdateSettingsPatch,
+};
+use crate::spotlight::{ManagedSpotlight, QUICK_ADD_WINDOW_LABEL};
+use crate::storage::TodoStorage;
+
+const WIN_WIDTH_DEFAULT: f64 = 340.0;
+const WIN_HEIGHT_DEFAULT: f64 = 580.0;
+const WIN_HEIGHT_SHADED: f64 = 90.0;
+
+struct ManagedStore(Mutex<TodoStorage>);
+
+struct WindowAnimState {
+    gen: Arc<AtomicU64>,
+    animating: Arc<AtomicBool>,
+    current_height: Arc<Mutex<f64>>,
+    expanded_width: Arc<Mutex<f64>>,
+    expanded_height: Arc<Mutex<f64>>,
+}
+
+impl WindowAnimState {
+    fn new(settings: &AppSettings) -> Self {
+        let w = settings.window_width.clamp(300.0, 960.0);
+        let exp_h = settings.window_height.clamp(320.0, 1200.0);
+        let cur_h = if settings.shaded {
+            WIN_HEIGHT_SHADED
+        } else {
+            exp_h
+        };
+        Self {
+            gen: Arc::new(AtomicU64::new(0)),
+            animating: Arc::new(AtomicBool::new(false)),
+            current_height: Arc::new(Mutex::new(cur_h)),
+            expanded_width: Arc::new(Mutex::new(w)),
+            expanded_height: Arc::new(Mutex::new(exp_h)),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_acrylic {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct MARGINS {
+        cx_left_width: i32,
+        cx_right_width: i32,
+        cy_top_height: i32,
+        cy_bottom_height: i32,
+    }
+
+    #[repr(C)]
+    struct DWM_BLURBEHIND {
+        dw_flags: u32,
+        f_enable: i32,
+        h_rgn_blur: isize,
+        f_transition_on_maximized: i32,
+    }
+
+    #[repr(C)]
+    struct ACCENT_POLICY {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+
+    #[repr(C)]
+    struct WINDOWCOMPOSITIONATTRIBDATA {
+        attrib: u32,
+        pv_data: *mut c_void,
+        cb_data: usize,
+    }
+
+    type SetWindowCompositionAttributeFn =
+        unsafe extern "system" fn(isize, *mut WINDOWCOMPOSITIONATTRIBDATA) -> i32;
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmEnableBlurBehindWindow(hwnd: isize, blur_behind: *const DWM_BLURBEHIND) -> i32;
+        fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const MARGINS) -> i32;
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            dw_attribute: u32,
+            pv_attribute: *const c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleA(lp_module_name: *const u8) -> isize;
+        fn LoadLibraryA(lp_lib_file_name: *const u8) -> isize;
+        fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> *const c_void;
+    }
+
+    unsafe fn set_composition(hwnd: isize, state: u32, flags: u32, rgba: (u8, u8, u8, u8)) {
+        let mut hmod = GetModuleHandleA(b"user32.dll\0".as_ptr());
+        if hmod == 0 {
+            hmod = LoadLibraryA(b"user32.dll\0".as_ptr());
+        }
+        if hmod == 0 {
+            return;
+        }
+        let proc = GetProcAddress(hmod, b"SetWindowCompositionAttribute\0".as_ptr());
+        if proc.is_null() {
+            return;
+        }
+        let func: SetWindowCompositionAttributeFn = std::mem::transmute(proc);
+        let gradient = (rgba.0 as u32)
+            | ((rgba.1 as u32) << 8)
+            | ((rgba.2 as u32) << 16)
+            | ((rgba.3 as u32) << 24);
+        let mut policy = ACCENT_POLICY {
+            accent_state: state,
+            accent_flags: flags,
+            gradient_color: gradient,
+            animation_id: 0,
+        };
+        let mut data = WINDOWCOMPOSITIONATTRIBDATA {
+            attrib: 19, // WCA_ACCENT_POLICY
+            pv_data: &mut policy as *mut _ as *mut c_void,
+            cb_data: std::mem::size_of::<ACCENT_POLICY>(),
+        };
+        let _ = func(hwnd, &mut data);
+    }
+
+    /// 在 Windows 10/11 上真正启用跨窗口实时毛玻璃（ACCENT_ENABLE_ACRYLICBLURBEHIND = 4），
+    /// 即使窗口失焦悬浮在其它软件上方，背后内容依然保持实时高斯毛玻璃模糊。
+    pub fn set_frosted_glass(hwnd: isize, enabled: bool, is_dark: bool) {
+        unsafe {
+            // 1. 先清除 tao 透明窗口初始化时注入的空 DwmEnableBlurBehindWindow 区域
+            let bb = DWM_BLURBEHIND {
+                dw_flags: 1, // DWM_BB_ENABLE
+                f_enable: 0,
+                h_rgn_blur: 0,
+                f_transition_on_maximized: 0,
+            };
+            let _ = DwmEnableBlurBehindWindow(hwnd, &bb);
+
+            // 2. 扩展 DWM 客户区帧并应用 Windows 11 原生小圆角
+            let margins = MARGINS {
+                cx_left_width: -1,
+                cx_right_width: -1,
+                cy_top_height: -1,
+                cy_bottom_height: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+            let corner_pref: u32 = 2; // DWMWCP_ROUND
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                33, // DWMWA_WINDOW_CORNER_PREFERENCE
+                &corner_pref as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            // 清除可能残留的 Win11 SystemBackdrop（避免与 SWCA Acrylic 冲突）
+            let backdrop_none: u32 = 1; // DWMSBT_NONE
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                38, // DWMWA_SYSTEMBACKDROP_TYPE
+                &backdrop_none as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            let dark_flag: u32 = if is_dark { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                20, // DWMWA_USE_IMMERSIVE_DARK_MODE
+                &dark_flag as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            if enabled {
+                // ACCENT_ENABLE_ACRYLICBLURBEHIND = 4（alpha >= 1 激活真亚克力高斯毛玻璃；flags = 0 避免无边框重影）
+                let tint = if is_dark {
+                    (16, 18, 22, 138)
+                } else {
+                    (236, 238, 235, 160)
+                };
+                // 先重置再重新应用 + SWP_FRAMECHANGED，强制 Win11 DWM 按最新窗口尺寸重建整块毛玻璃纹理（避免拉高后下半截黑底断层）
+                set_composition(hwnd, 0, 0, (0, 0, 0, 0));
+                set_composition(hwnd, 4, 0, tint);
+                const SWP_NOSIZE: u32 = 0x0001;
+                const SWP_NOMOVE: u32 = 0x0002;
+                const SWP_NOZORDER: u32 = 0x0004;
+                const SWP_NOACTIVATE: u32 = 0x0010;
+                const SWP_FRAMECHANGED: u32 = 0x0020;
+                let _ = SetWindowPos(
+                    hwnd,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            } else {
+                // ACCENT_DISABLED = 0
+                set_composition(hwnd, 0, 0, (0, 0, 0, 0));
+            }
+        }
+    }
+    /// 为 Spotlight 弹窗设置 Windows 11 原生小圆角与深浅色边框（纯实底，无毛玻璃/透明断层）
+    pub fn set_spotlight_solid(hwnd: isize, is_dark: bool) {
+        unsafe {
+            let corner_pref: u32 = 2; // DWMWCP_ROUND
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                33, // DWMWA_WINDOW_CORNER_PREFERENCE
+                &corner_pref as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            let dark_flag: u32 = if is_dark { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                20, // DWMWA_USE_IMMERSIVE_DARK_MODE
+                &dark_flag as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+
+            let backdrop_none: u32 = 1; // DWMSBT_NONE
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                38, // DWMWA_SYSTEMBACKDROP_TYPE
+                &backdrop_none as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            set_composition(hwnd, 0, 0, (0, 0, 0, 0));
+        }
+    }
+}
+
+fn apply_spotlight_glass(window: &WebviewWindow, theme: &str) {
+    let is_dark = theme != "ceramic";
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            win_acrylic::set_spotlight_solid(hwnd.0 as isize, is_dark);
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, is_dark);
+    }
+}
+/// 跨平台应用原生系统级毛玻璃（Windows 10/11 真 Acrylic 实时毛玻璃；macOS NSVisualEffectView 常驻模糊）
+fn apply_vibrancy_effect(window: &WebviewWindow, translucent: bool, theme: &str) {
+    let is_dark = theme != "ceramic";
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(hwnd) = window.hwnd() {
+            win_acrylic::set_frosted_glass(hwnd.0 as isize, translucent, is_dark);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use window_vibrancy::{
+            apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
+        };
+        if translucent {
+            let mat = if is_dark {
+                NSVisualEffectMaterial::HudWindow
+            } else {
+                NSVisualEffectMaterial::Popover
+            };
+            let _ = apply_vibrancy(window, mat, Some(NSVisualEffectState::Active), Some(8.0));
+        } else {
+            let _ = clear_vibrancy(window);
+        }
+    }
+}
+
+fn animate_window_height(
+    window: &WebviewWindow,
+    anim: &WindowAnimState,
+    target_w: f64,
+    expanded_h: f64,
+    shaded: bool,
+    translucent: bool,
+    theme: String,
+) {
+    let min_h = if shaded { 88.0 } else { 320.0 };
+    let _ = window.set_min_size(Some(LogicalSize::new(300.0, 88.0)));
+
+    let target_h = if shaded { WIN_HEIGHT_SHADED } else { expanded_h };
+    let start_h = {
+        let guard = anim.current_height.lock().unwrap();
+        *guard
+    };
+    if (start_h - target_h).abs() < 1.0 {
+        let _ = window.set_size(LogicalSize::new(target_w, target_h));
+        let _ = window.set_min_size(Some(LogicalSize::new(300.0, min_h)));
+        if translucent {
+            apply_vibrancy_effect(window, true, &theme);
+        }
+        return;
+    }
+
+    let my_gen = anim.gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let gen_ref = Arc::clone(&anim.gen);
+    let anim_flag = Arc::clone(&anim.animating);
+    let height_ref = Arc::clone(&anim.current_height);
+    let win_clone = window.clone();
+    anim_flag.store(true, Ordering::SeqCst);
+
+    thread::spawn(move || {
+        let steps: u32 = 18;
+        let frame_ms: u64 = 12;
+        for step in 1..=steps {
+            if gen_ref.load(Ordering::SeqCst) != my_gen {
+                return;
+            }
+            let t = step as f64 / steps as f64;
+            let eased = 1.0 - (1.0 - t).powi(3);
+            let h = (start_h + (target_h - start_h) * eased).round();
+            if let Ok(mut g) = height_ref.lock() {
+                *g = h;
+            }
+            let _ = win_clone.set_size(LogicalSize::new(target_w, h));
+            if step < steps {
+                thread::sleep(Duration::from_millis(frame_ms));
+            }
+        }
+        if gen_ref.load(Ordering::SeqCst) == my_gen {
+            if let Ok(mut g) = height_ref.lock() {
+                *g = target_h;
+            }
+            let _ = win_clone.set_size(LogicalSize::new(target_w, target_h));
+            let _ = win_clone.set_min_size(Some(LogicalSize::new(300.0, min_h)));
+            if translucent {
+                apply_vibrancy_effect(&win_clone, true, &theme);
+            }
+            anim_flag.store(false, Ordering::SeqCst);
+        }
+    });
+}
+
+fn apply_all_window_state(
+    window: &WebviewWindow,
+    anim: Option<&WindowAnimState>,
+    settings: &AppSettings,
+    animate_resize: bool,
+) {
+    let _ = window.set_always_on_top(settings.always_on_top);
+
+    let target_w = settings.window_width.clamp(300.0, 960.0);
+    let expanded_h = settings.window_height.clamp(320.0, 1200.0);
+    if let Some(a) = anim {
+        if let Ok(mut gw) = a.expanded_width.lock() {
+            *gw = target_w;
+        }
+        if let Ok(mut gh) = a.expanded_height.lock() {
+            *gh = expanded_h;
+        }
+    }
+
+    if animate_resize {
+        if let Some(a) = anim {
+            apply_vibrancy_effect(window, settings.translucent, &settings.theme);
+            animate_window_height(
+                window,
+                a,
+                target_w,
+                expanded_h,
+                settings.shaded,
+                settings.translucent,
+                settings.theme.clone(),
+            );
+            return;
+        }
+    }
+
+    let target_h = if settings.shaded {
+        WIN_HEIGHT_SHADED
+    } else {
+        expanded_h
+    };
+    let min_h = if settings.shaded { 88.0 } else { 320.0 };
+    if let Some(a) = anim {
+        a.gen.fetch_add(1, Ordering::SeqCst);
+        a.animating.store(false, Ordering::SeqCst);
+        if let Ok(mut g) = a.current_height.lock() {
+            *g = target_h;
+        }
+    }
+    let _ = window.set_min_size(Some(LogicalSize::new(300.0, 88.0)));
+    let _ = window.set_size(LogicalSize::new(target_w, target_h));
+    let _ = window.set_min_size(Some(LogicalSize::new(300.0, min_h)));
+    apply_vibrancy_effect(window, settings.translucent, &settings.theme);
+}
+
+#[tauri::command]
+fn get_state(store: State<'_, ManagedStore>) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(guard.get_state())
+}
+
+#[tauri::command]
+fn get_storage_info(store: State<'_, ManagedStore>) -> Result<StorageInfo, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(guard.get_storage_info())
+}
+
+#[tauri::command]
+fn set_data_dir(
+    window: WebviewWindow,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+    hotkey_mgr: State<'_, ManagedHotkey>,
+    dir: String,
+) -> Result<SwitchDirResult, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    let res = guard.switch_data_dir(&dir)?;
+    apply_all_window_state(&window, Some(&anim), &res.state.settings, false);
+    let _ = hotkey_mgr.inner.apply(
+        res.state.settings.hotkey_enabled,
+        &res.state.settings.quick_add_hotkey,
+    );
+    Ok(res)
+}
+
+#[tauri::command]
+fn reset_data_dir(
+    window: WebviewWindow,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+    hotkey_mgr: State<'_, ManagedHotkey>,
+) -> Result<SwitchDirResult, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    let res = guard.switch_data_dir("")?;
+    apply_all_window_state(&window, Some(&anim), &res.state.settings, false);
+    let _ = hotkey_mgr.inner.apply(
+        res.state.settings.hotkey_enabled,
+        &res.state.settings.quick_add_hotkey,
+    );
+    Ok(res)
+}
+
+#[tauri::command]
+async fn pick_data_dir(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+) -> Result<Option<String>, String> {
+    let start_dir = {
+        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.current_dir().clone()
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut builder = app.dialog().file().set_title("选择 TODOT 本地数据库存放目录");
+    if start_dir.exists() {
+        builder = builder.set_directory(start_dir);
+    }
+    builder.pick_folder(move |folder| {
+        let picked = folder
+            .and_then(|fp| fp.into_path().ok())
+            .map(|p| p.display().to_string());
+        let _ = tx.send(picked);
+    });
+
+    tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_data_dir(store: State<'_, ManagedStore>) -> Result<(), String> {
+    let dir = {
+        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.current_dir().clone()
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开资源管理器失败: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开访达失败: {}", e))?;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("打开目录失败: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn read_clipboard_attachments() -> Result<Vec<ClipboardStagedItem>, String> {
+    clipboard::read_system_clipboard()
+}
+
+#[tauri::command]
+fn open_attachment(
+    store: State<'_, ManagedStore>,
+    kind: String,
+    file_name: String,
+) -> Result<(), String> {
+    let path = {
+        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.attachment_path(&kind, &file_name)?
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("cmd")
+            .args(["/C", "start", "", &path.display().to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("打开附件失败: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("打开附件失败: {}", e))?;
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("打开附件失败: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn add_item(
+    store: State<'_, ManagedStore>,
+    text: String,
+    notes: Option<String>,
+    due_at: String,
+    attachments: Option<Vec<PendingAttachmentInput>>,
+) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.add_item_with_attachments(
+        text,
+        notes.unwrap_or_default(),
+        due_at,
+        attachments.unwrap_or_default(),
+    )
+}
+
+#[tauri::command]
+fn add_attachments(
+    store: State<'_, ManagedStore>,
+    item_id: String,
+    attachments: Vec<PendingAttachmentInput>,
+) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.add_attachments_to_item(&item_id, attachments)
+}
+
+#[tauri::command]
+fn remove_file(
+    store: State<'_, ManagedStore>,
+    item_id: String,
+    file_id: String,
+) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.remove_file(&item_id, &file_id)
+}
+
+#[tauri::command]
+fn update_item(
+    store: State<'_, ManagedStore>,
+    id: String,
+    patch: UpdateItemPatch,
+    record_undo: bool,
+) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.update_item(&id, patch, record_undo)
+}
+
+#[tauri::command]
+fn toggle_done(store: State<'_, ManagedStore>, id: String) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.toggle_done(&id)
+}
+
+#[tauri::command]
+fn toggle_important(store: State<'_, ManagedStore>, id: String) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.toggle_important(&id)
+}
+
+#[tauri::command]
+fn remove_item(store: State<'_, ManagedStore>, id: String) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.remove_item(&id)
+}
+
+#[tauri::command]
+fn reorder_items(
+    store: State<'_, ManagedStore>,
+    dragged_id: String,
+    target_id: String,
+) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.reorder(&dragged_id, &target_id)
+}
+
+#[tauri::command]
+fn remove_image(
+    store: State<'_, ManagedStore>,
+    item_id: String,
+    image_id: String,
+) -> Result<AppStateData, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.remove_image(&item_id, &image_id)
+}
+
+#[tauri::command]
+fn read_image(
+    store: State<'_, ManagedStore>,
+    file_name: String,
+    mime: String,
+) -> Result<String, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.read_image_data_url(&file_name, &mime)
+}
+
+#[tauri::command]
+fn undo_action(
+    window: WebviewWindow,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+) -> Result<Option<AppStateData>, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    let next = guard.undo()?;
+    if let Some(ref s) = next {
+        apply_all_window_state(&window, Some(&anim), &s.settings, true);
+    }
+    Ok(next)
+}
+
+#[tauri::command]
+fn update_settings(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+    dock: State<'_, ManagedDock>,
+    patch: UpdateSettingsPatch,
+) -> Result<AppStateData, String> {
+    let shade_changed = patch.shaded.is_some();
+    let dock_toggle = patch.edge_dock_enabled;
+    let theme_changed = patch.theme.is_some();
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    let next = guard.update_settings(patch)?;
+    drop(guard);
+
+    if let Some(enabled) = dock_toggle {
+        if !enabled {
+            dock::expand_if_retracted(&app);
+            dock.set_enabled(false);
+            dock::notify_frontend_dock(&window, DockEdge::None, false);
+        } else {
+            dock.set_enabled(true);
+        }
+    }
+
+    if theme_changed {
+        spotlight::sync_spotlight_theme(&app, &next.settings.theme, |w, t| {
+            apply_spotlight_glass(w, t);
+        });
+    }
+
+    apply_all_window_state(&window, Some(&anim), &next.settings, shade_changed);
+    Ok(next)
+}
+
+#[tauri::command]
+fn start_drag(window: WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_resize(window: WebviewWindow, direction: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn ReleaseCapture() -> i32;
+            fn PostMessageW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> i32;
+        }
+        const WM_SYSCOMMAND: u32 = 0x0112;
+        const SC_SIZE: usize = 0xF000;
+        let edge: usize = match direction.as_str() {
+            "w" => 1,
+            "e" => 2,
+            "n" => 3,
+            "nw" => 4,
+            "ne" => 5,
+            "s" => 6,
+            "sw" => 7,
+            "se" => 8,
+            _ => return Err("无效缩放方向".to_string()),
+        };
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe {
+                let _ = ReleaseCapture();
+                let _ = PostMessageW(hwnd.0 as isize, WM_SYSCOMMAND, SC_SIZE | edge, 0);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, direction);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn reset_window_size(
+    window: WebviewWindow,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+) -> Result<AppStateData, String> {
+    let patch = UpdateSettingsPatch {
+        theme: None,
+        always_on_top: None,
+        translucent: None,
+        shaded: Some(false),
+        done_collapsed: None,
+        hotkey_enabled: None,
+        quick_add_hotkey: None,
+        overdue_alert_enabled: None,
+        overdue_alert_sound: None,
+        edge_dock_enabled: None,
+        dock_edge: None,
+        window_width: Some(WIN_WIDTH_DEFAULT),
+        window_height: Some(WIN_HEIGHT_DEFAULT),
+        main_draft_text: None,
+    };
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    let next = guard.update_settings(patch)?;
+    apply_all_window_state(&window, Some(&anim), &next.settings, false);
+    Ok(next)
+}
+
+#[tauri::command]
+fn set_dock_editing(dock: State<'_, ManagedDock>, editing: bool) {
+    dock.set_editing(editing);
+}
+
+#[tauri::command]
+fn set_dock_hover(dock: State<'_, ManagedDock>, hovered: bool) {
+    dock.set_frontend_hovered(hovered);
+}
+
+#[tauri::command]
+fn save_main_draft(store: State<'_, ManagedStore>, text: String) -> Result<(), String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.save_main_draft(&text);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_hotkey_recording(hotkey_mgr: State<'_, ManagedHotkey>, recording: bool) {
+    hotkey_mgr.recording.store(recording, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn get_quick_draft(store: State<'_, ManagedStore>) -> Result<QuickDraft, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(guard.get_quick_draft())
+}
+
+#[tauri::command]
+fn save_quick_draft(
+    store: State<'_, ManagedStore>,
+    text: String,
+    due_at: String,
+    important: bool,
+) -> Result<QuickDraft, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.save_quick_draft_fields(text, due_at, important)
+}
+
+#[tauri::command]
+fn add_quick_draft_attachments(
+    store: State<'_, ManagedStore>,
+    attachments: Vec<PendingAttachmentInput>,
+) -> Result<QuickDraft, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.add_quick_draft_attachments(attachments)
+}
+
+#[tauri::command]
+fn remove_quick_draft_attachment(
+    store: State<'_, ManagedStore>,
+    id: String,
+) -> Result<QuickDraft, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.remove_quick_draft_attachment(&id)
+}
+
+#[tauri::command]
+fn clear_quick_draft(store: State<'_, ManagedStore>) -> Result<QuickDraft, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.clear_quick_draft()
+}
+
+#[tauri::command]
+fn commit_quick_draft(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    text: String,
+    notes: String,
+    due_at: String,
+    important: bool,
+) -> Result<AppStateData, String> {
+    let next = {
+        let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.commit_quick_draft(text, notes, due_at, important)?
+    };
+    push_state_to_main(&app, &next);
+    spotlight::reset_spotlight_height(&app);
+    spotlight::hide_spotlight_inner(&app, true);
+    Ok(next)
+}
+
+#[tauri::command]
+fn hide_spotlight(app: tauri::AppHandle, restore_focus: bool) {
+    spotlight::hide_spotlight_inner(&app, restore_focus);
+}
+
+#[tauri::command]
+fn resize_spotlight(app: tauri::AppHandle, store: State<'_, ManagedStore>, height: f64) {
+    let theme = store
+        .0
+        .lock()
+        .ok()
+        .map(|mut g| g.get_state().settings.theme)
+        .unwrap_or_else(|| "graphite".to_string());
+    spotlight::resize_spotlight_height(&app, height, &theme, |w, t| {
+        apply_spotlight_glass(w, t);
+    });
+}
+
+#[tauri::command]
+fn get_daily_export_text(
+    store: State<'_, ManagedStore>,
+    date: Option<String>,
+) -> Result<String, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    Ok(guard.format_daily_export_text(date.as_deref().unwrap_or("")))
+}
+
+#[tauri::command]
+async fn export_daily_text(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    date: Option<String>,
+) -> Result<Option<String>, String> {
+    let target_date = match date.as_deref().map(str::trim) {
+        Some(s) if s.len() >= 10 => s[..10].to_string(),
+        _ => chrono::Local::now().format("%Y-%m-%d").to_string(),
+    };
+    let (content, default_dir) = {
+        let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        let txt = guard.format_daily_export_text(&target_date);
+        let dir = dirs::desktop_dir().unwrap_or_else(|| guard.current_dir().clone());
+        (txt, dir)
+    };
+
+    let file_name = format!("TODOT-{}.txt", target_date);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("导出每日待办清单")
+        .set_file_name(&file_name)
+        .add_filter("文本文件 (*.txt)", &["txt"])
+        .add_filter("Markdown (*.md)", &["md"]);
+    if default_dir.exists() {
+        builder = builder.set_directory(default_dir);
+    }
+    builder.save_file(move |fp| {
+        let path = fp.and_then(|p| p.into_path().ok());
+        let _ = tx.send(path);
+    });
+
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if let Some(path) = picked {
+        std::fs::write(&path, content.as_bytes())
+            .map_err(|e| format!("写入导出文件失败: {}", e))?;
+        return Ok(Some(path.display().to_string()));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+fn open_spotlight(app: tauri::AppHandle) {
+    trigger_spotlight(&app);
+}
+
+#[tauri::command]
+fn hide_to_tray(window: WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())
+}
+
+fn window_hwnd(window: &WebviewWindow) -> isize {
+    #[cfg(target_os = "windows")]
+    {
+        window.hwnd().map(|h| h.0 as isize).unwrap_or(0)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+        0
+    }
+}
+
+#[tauri::command]
+fn get_hotkey_status(hotkey_mgr: State<'_, ManagedHotkey>) -> HotkeyStatus {
+    hotkey_mgr.inner.status()
+}
+
+#[tauri::command]
+fn set_global_hotkey(
+    store: State<'_, ManagedStore>,
+    hotkey_mgr: State<'_, ManagedHotkey>,
+    enabled: bool,
+    shortcut: String,
+) -> Result<HotkeyUpdateResult, String> {
+    let hotkey_status = hotkey_mgr.inner.apply(enabled, &shortcut)?;
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    let patch = UpdateSettingsPatch {
+        theme: None,
+        always_on_top: None,
+        translucent: None,
+        shaded: None,
+        done_collapsed: None,
+        hotkey_enabled: Some(hotkey_status.enabled),
+        quick_add_hotkey: Some(hotkey_status.shortcut.clone()),
+        overdue_alert_enabled: None,
+        overdue_alert_sound: None,
+        edge_dock_enabled: None,
+        dock_edge: None,
+        window_width: None,
+        window_height: None,
+        main_draft_text: None,
+    };
+    let state = guard.update_settings(patch)?;
+    Ok(HotkeyUpdateResult {
+        state,
+        hotkey: hotkey_status,
+    })
+}
+
+#[tauri::command]
+fn finish_quick_add(
+    window: WebviewWindow,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+    hotkey_mgr: State<'_, ManagedHotkey>,
+    restore_window: bool,
+) -> Result<Option<AppStateData>, String> {
+    let (was_active, was_hidden, was_shaded, prev_hwnd) = {
+        let mut sess = hotkey_mgr
+            .session
+            .lock()
+            .map_err(|_| "快捷键会话锁异常".to_string())?;
+        let tuple = (sess.active, sess.was_hidden, sess.was_shaded, sess.prev_hwnd);
+        sess.active = false;
+        sess.was_hidden = false;
+        sess.was_shaded = false;
+        sess.prev_hwnd = 0;
+        tuple
+    };
+
+    if !was_active || !restore_window {
+        return Ok(None);
+    }
+
+    let mut next_state = None;
+    if was_shaded {
+        if let Ok(mut guard) = store.0.lock() {
+            let patch = UpdateSettingsPatch {
+                shaded: Some(true),
+                ..Default::default()
+            };
+            if let Ok(next) = guard.update_settings(patch) {
+                apply_all_window_state(&window, Some(&anim), &next.settings, true);
+                next_state = Some(next);
+            }
+        }
+    }
+
+    if was_hidden {
+        let _ = window.hide();
+    }
+
+    hotkey::restore_foreground_hwnd(prev_hwnd, window_hwnd(&window));
+    Ok(next_state)
+}
+
+fn trigger_spotlight(app: &tauri::AppHandle) {
+    // 若用户正在设置页录制新快捷键且恰好按到了当前生效快捷键，直接通知设置页而不弹 Spotlight
+    if let Some(hk) = app.try_state::<ManagedHotkey>() {
+        if hk.recording.load(Ordering::SeqCst) {
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.eval("window.__todotHotkeySame && window.__todotHotkeySame();");
+            }
+            return;
+        }
+    }
+
+    let theme = app
+        .try_state::<ManagedStore>()
+        .and_then(|s| s.0.lock().ok().map(|mut g| g.get_state().settings.theme))
+        .unwrap_or_else(|| "graphite".to_string());
+
+    spotlight::toggle_spotlight(app, theme, |w, t| {
+        apply_spotlight_glass(w, t);
+    });
+}
+
+#[allow(dead_code)]
+fn trigger_quick_add(app: &tauri::AppHandle) {
+    let prev_hwnd = hotkey::get_foreground_hwnd();
+    let app_for_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(win) = app_for_main.get_webview_window("main") else {
+            return;
+        };
+        let self_hwnd = window_hwnd(&win);
+        let is_visible = win.is_visible().unwrap_or(false);
+        let is_focused = win.is_focused().unwrap_or(false);
+
+        let mut was_shaded = false;
+        let mut updated_state_json: Option<String> = None;
+
+        if let Some(store) = app_for_main.try_state::<ManagedStore>() {
+            if let Ok(mut guard) = store.0.lock() {
+                let st = guard.get_state();
+                was_shaded = st.settings.shaded;
+                if was_shaded {
+                    let patch = UpdateSettingsPatch {
+                        shaded: Some(false),
+                        ..Default::default()
+                    };
+                    if let Ok(next) = guard.update_settings(patch) {
+                        if let Some(anim) = app_for_main.try_state::<WindowAnimState>() {
+                            apply_all_window_state(&win, Some(&anim), &next.settings, true);
+                        }
+                        updated_state_json = serde_json::to_string(&next).ok();
+                    }
+                }
+            }
+        }
+
+        let already_focused = is_visible && is_focused && !was_shaded;
+
+        if !already_focused {
+            if let Some(hk) = app_for_main.try_state::<ManagedHotkey>() {
+                if let Ok(mut sess) = hk.session.lock() {
+                    sess.active = true;
+                    sess.was_hidden = !is_visible;
+                    sess.was_shaded = was_shaded;
+                    if prev_hwnd != 0 && prev_hwnd != self_hwnd {
+                        sess.prev_hwnd = prev_hwnd;
+                    }
+                }
+            }
+            let _ = win.show();
+            let _ = win.unminimize();
+            hotkey::force_foreground_hwnd(self_hwnd);
+            let _ = win.set_focus();
+        }
+
+        let js = if let Some(state_json) = updated_state_json {
+            format!(
+                "window.__todotQuickAdd && window.__todotQuickAdd({{ alreadyFocused: {}, state: {} }});",
+                already_focused, state_json
+            )
+        } else {
+            format!(
+                "window.__todotQuickAdd && window.__todotQuickAdd({{ alreadyFocused: {} }});",
+                already_focused
+            )
+        };
+        let _ = win.eval(&js);
+    });
+}
+
+fn push_state_to_main(app: &tauri::AppHandle, next: &AppStateData) {
+    if let Some(win) = app.get_webview_window("main") {
+        if let Ok(json) = serde_json::to_string(next) {
+            let js = format!("window.__todotSyncState && window.__todotSyncState({});", json);
+            let _ = win.eval(&js);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_alert_payload(alert_mgr: State<'_, ManagedAlert>) -> Option<AlertPayload> {
+    alert_mgr
+        .runtime
+        .lock()
+        .ok()
+        .and_then(|rt| rt.current_payload.clone())
+}
+
+#[tauri::command]
+fn dismiss_alert_overlay(app: tauri::AppHandle) {
+    alert::close_alert_overlay(&app, true);
+}
+
+#[tauri::command]
+fn alert_complete_item(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    alert_mgr: State<'_, ManagedAlert>,
+    id: String,
+) -> Result<Option<AlertPayload>, String> {
+    let is_preview = alert_mgr
+        .runtime
+        .lock()
+        .ok()
+        .and_then(|rt| rt.current_payload.as_ref().map(|p| p.preview))
+        .unwrap_or(false);
+
+    if !is_preview {
+        let next = {
+            let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+            guard.toggle_done(&id)?
+        };
+        push_state_to_main(&app, &next);
+    }
+
+    let remaining = {
+        let mut rt = alert_mgr
+            .runtime
+            .lock()
+            .map_err(|_| "警告状态锁异常".to_string())?;
+        if let Some(ref mut p) = rt.current_payload {
+            p.items.retain(|it| it.id != id);
+            if p.items.is_empty() {
+                None
+            } else {
+                Some(p.clone())
+            }
+        } else {
+            None
+        }
+    };
+
+    if remaining.is_none() {
+        alert::close_alert_overlay(&app, true);
+    }
+    Ok(remaining)
+}
+
+#[tauri::command]
+fn alert_snooze_item(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    alert_mgr: State<'_, ManagedAlert>,
+    id: String,
+    minutes: i64,
+) -> Result<Option<AlertPayload>, String> {
+    let is_preview = alert_mgr
+        .runtime
+        .lock()
+        .ok()
+        .and_then(|rt| rt.current_payload.as_ref().map(|p| p.preview))
+        .unwrap_or(false);
+
+    if !is_preview {
+        let next = {
+            let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+            guard.snooze_item(&id, minutes.max(1))?
+        };
+        push_state_to_main(&app, &next);
+    }
+
+    let remaining = {
+        let mut rt = alert_mgr
+            .runtime
+            .lock()
+            .map_err(|_| "警告状态锁异常".to_string())?;
+        if let Some(ref mut p) = rt.current_payload {
+            p.items.retain(|it| it.id != id);
+            if p.items.is_empty() {
+                None
+            } else {
+                Some(p.clone())
+            }
+        } else {
+            None
+        }
+    };
+
+    if remaining.is_none() {
+        alert::close_alert_overlay(&app, true);
+    }
+    Ok(remaining)
+}
+
+#[tauri::command]
+fn alert_open_item(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+    id: String,
+) {
+    alert::close_alert_overlay(&app, false);
+    dock::expand_if_retracted(&app);
+    if let Some(win) = app.get_webview_window("main") {
+        // 若主窗口处于收起态，自动展开以展示明细
+        if let Ok(mut guard) = store.0.lock() {
+            if guard.get_state().settings.shaded {
+                let patch = UpdateSettingsPatch {
+                    shaded: Some(false),
+                    ..Default::default()
+                };
+                if let Ok(next) = guard.update_settings(patch) {
+                    apply_all_window_state(&win, Some(&anim), &next.settings, true);
+                    push_state_to_main(&app, &next);
+                }
+            }
+        }
+        let _ = win.show();
+        let _ = win.unminimize();
+        hotkey::force_foreground_hwnd(window_hwnd(&win));
+        let _ = win.set_focus();
+        if let Ok(id_json) = serde_json::to_string(&id) {
+            let js = format!("window.__todotOpenItem && window.__todotOpenItem({});", id_json);
+            let _ = win.eval(&js);
+        }
+    }
+}
+
+#[tauri::command]
+fn preview_overdue_alert(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+) -> Result<(), String> {
+    let (sound, demo_item) = {
+        let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        let st = guard.get_state();
+        let now_str = chrono::Local::now().format("%Y-%m-%dT%H:%M").to_string();
+        let candidate = st
+            .items
+            .iter()
+            .find(|i| !i.done)
+            .map(|i| AlertTaskItem {
+                id: i.id.clone(),
+                text: i.text.clone(),
+                due_at: if i.due_at.is_empty() {
+                    now_str.clone()
+                } else {
+                    i.due_at.clone()
+                },
+                notes: i.notes.clone(),
+                important: i.important,
+            })
+            .unwrap_or(AlertTaskItem {
+                id: "preview-demo".to_string(),
+                text: "示例目标：阶段评审文档归档与同步".to_string(),
+                due_at: now_str,
+                notes: "全屏到期警告预览效果，按 Esc 或点击按钮即可关闭。".to_string(),
+                important: true,
+            });
+        (st.settings.overdue_alert_sound, candidate)
+    };
+
+    alert::show_alert_overlay(
+        &app,
+        AlertPayload {
+            preview: true,
+            sound,
+            items: vec![demo_item],
+        },
+    );
+    Ok(())
+}
+
+fn spawn_overdue_watcher(app: tauri::AppHandle) {
+    thread::spawn(move || {
+        // 启动后留 4 秒缓冲，避免冷启动瞬间弹窗
+        thread::sleep(Duration::from_secs(4));
+        loop {
+            let check_result = (|| -> Option<AlertPayload> {
+                let store = app.try_state::<ManagedStore>()?;
+                let alert_mgr = app.try_state::<ManagedAlert>()?;
+
+                let (enabled, sound, items) = {
+                    let mut guard = store.0.lock().ok()?;
+                    let st = guard.get_state();
+                    (
+                        st.settings.overdue_alert_enabled,
+                        st.settings.overdue_alert_sound,
+                        st.items,
+                    )
+                };
+                if !enabled {
+                    return None;
+                }
+
+                let now = chrono::Local::now().naive_local();
+                let mut rt = alert_mgr.runtime.lock().ok()?;
+                let newly = alert::collect_newly_overdue(&items, now, &mut rt.triggered);
+                if newly.is_empty() {
+                    return None;
+                }
+
+                // 若当前已打开非预览警告窗，合并新增到期项一起展示
+                let mut merged = match rt.current_payload.as_ref() {
+                    Some(existing) if !existing.preview => existing.items.clone(),
+                    _ => Vec::new(),
+                };
+                for item in newly {
+                    if !merged.iter().any(|x| x.id == item.id) {
+                        merged.push(item);
+                    }
+                }
+                Some(AlertPayload {
+                    preview: false,
+                    sound,
+                    items: merged,
+                })
+            })();
+
+            if let Some(payload) = check_result {
+                alert::show_alert_overlay(&app, payload);
+            }
+
+            thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+fn toggle_window_visibility(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let is_visible = win.is_visible().unwrap_or(true);
+        if is_visible {
+            let _ = win.hide();
+        } else {
+            dock::expand_if_retracted(app);
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        }
+    }
+}
+
+fn is_position_on_any_monitor(window: &WebviewWindow, x: i32, y: i32) -> bool {
+    if let Ok(monitors) = window.available_monitors() {
+        for m in monitors {
+            let pos = m.position();
+            let size = m.size();
+            let min_x = pos.x - 100;
+            let max_x = pos.x + size.width as i32 - 80;
+            let min_y = pos.y - 40;
+            let max_y = pos.y + size.height as i32 - 60;
+            if x >= min_x && x <= max_x && y >= min_y && y <= max_y {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let mut storage = TodoStorage::init().expect("初始化 TODOT 本地 SQLite 数据库失败");
+    let initial_state = storage.get_state();
+    let initial_settings = initial_state.settings.clone();
+    let anim_state = WindowAnimState::new(&initial_settings);
+    let alert_state = ManagedAlert::new(&initial_state.items);
+    let dock_state = ManagedDock::new(
+        initial_settings.edge_dock_enabled,
+        &initial_settings.dock_edge,
+    );
+    let spotlight_state = ManagedSpotlight::default();
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(ManagedStore(Mutex::new(storage)))
+        .manage(anim_state)
+        .manage(alert_state)
+        .manage(dock_state)
+        .manage(spotlight_state)
+        .setup(move |app| {
+            if let Some(win) = app.get_webview_window("main") {
+                let anim = app.state::<WindowAnimState>();
+                apply_all_window_state(&win, Some(&anim), &initial_settings, false);
+
+                if let (Some(x), Some(y)) = (initial_settings.window_x, initial_settings.window_y) {
+                    if is_position_on_any_monitor(&win, x, y) {
+                        let _ = win.set_position(PhysicalPosition::new(x, y));
+                    }
+                }
+            }
+
+            let app_handle_hk = app.handle().clone();
+            let hk_mgr = NativeHotkeyManager::start(
+                initial_settings.hotkey_enabled,
+                &initial_settings.quick_add_hotkey,
+                move || {
+                    trigger_spotlight(&app_handle_hk);
+                },
+            );
+            app.manage(ManagedHotkey {
+                inner: Arc::new(hk_mgr),
+                session: Mutex::new(QuickAddSession::default()),
+                recording: AtomicBool::new(false),
+            });
+
+            spawn_overdue_watcher(app.handle().clone());
+
+            let app_for_dock = app.handle().clone();
+            dock::spawn_dock_watcher(app.handle().clone(), move |edge, x, y| {
+                if let Some(store) = app_for_dock.try_state::<ManagedStore>() {
+                    if let Ok(mut guard) = store.0.lock() {
+                        guard.save_dock_edge(edge.as_str());
+                        guard.save_window_pos(x, y);
+                    }
+                }
+            });
+
+            let item_quick_add =
+                MenuItem::with_id(app, "quick_add", "中心快速输入 (Ctrl+Space)", true, None::<&str>)?;
+            let item_toggle =
+                MenuItem::with_id(app, "toggle", "显示 / 隐藏主清单", true, None::<&str>)?;
+            let item_center =
+                MenuItem::with_id(app, "center", "居中并解除吸附", true, None::<&str>)?;
+            let item_quit = MenuItem::with_id(app, "quit", "退出 TODOT", true, None::<&str>)?;
+            let menu = Menu::with_items(
+                app,
+                &[&item_quick_add, &item_toggle, &item_center, &item_quit],
+            )?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("TODOT — 桌面清单")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "quick_add" => trigger_spotlight(app),
+                    "toggle" => toggle_window_visibility(app),
+                    "center" => {
+                        if let Some(dock) = app.try_state::<ManagedDock>() {
+                            dock.clear_dock();
+                        }
+                        if let Some(store) = app.try_state::<ManagedStore>() {
+                            if let Ok(mut guard) = store.0.lock() {
+                                guard.save_dock_edge("none");
+                            }
+                        }
+                        if let Some(win) = app.get_webview_window("main") {
+                            dock::notify_frontend_dock(&win, DockEdge::None, false);
+                            let _ = win.center();
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "quit" => {
+                        if let Some(store) = app.try_state::<ManagedStore>() {
+                            if let Ok(guard) = store.0.lock() {
+                                guard.checkpoint_and_flush();
+                            }
+                        }
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        toggle_window_visibility(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::Moved(pos) => {
+                if window.label() == "main" {
+                    let is_prog = window
+                        .try_state::<ManagedDock>()
+                        .map(|d| d.is_programmatic_move())
+                        .unwrap_or(false);
+                    if !is_prog {
+                        if let Some(dock) = window.try_state::<ManagedDock>() {
+                            dock.mark_user_moved();
+                        }
+                        if let Some(store) = window.try_state::<ManagedStore>() {
+                            if let Ok(mut guard) = store.0.lock() {
+                                guard.save_window_pos(pos.x, pos.y);
+                            }
+                        }
+                    }
+                }
+            }
+            WindowEvent::Resized(size) => {
+                if window.label() == "main" && size.width > 0 && size.height > 0 {
+                    let is_anim = window
+                        .try_state::<WindowAnimState>()
+                        .map(|a| a.animating.load(Ordering::SeqCst))
+                        .unwrap_or(false);
+                    if !is_anim {
+                        let scale = window.scale_factor().unwrap_or(1.0);
+                        let lw = (size.width as f64 / scale).round();
+                        let lh = (size.height as f64 / scale).round();
+                        let (is_shaded, is_translucent, cur_theme) = window
+                            .try_state::<ManagedStore>()
+                            .and_then(|s| {
+                                s.0.lock().ok().map(|mut g| {
+                                    let st = g.get_state().settings;
+                                    (st.shaded, st.translucent, st.theme)
+                                })
+                            })
+                            .unwrap_or((false, true, "graphite".to_string()));
+                        if !is_shaded && lw >= 295.0 && lh >= 260.0 {
+                            if let Some(anim) = window.try_state::<WindowAnimState>() {
+                                if let Ok(mut gw) = anim.expanded_width.lock() {
+                                    *gw = lw;
+                                }
+                                if let Ok(mut gh) = anim.expanded_height.lock() {
+                                    *gh = lh;
+                                }
+                                if let Ok(mut ch) = anim.current_height.lock() {
+                                    *ch = lh;
+                                }
+                            }
+                            if let Some(store) = window.try_state::<ManagedStore>() {
+                                if let Ok(mut guard) = store.0.lock() {
+                                    guard.save_window_size(lw, lh);
+                                }
+                            }
+                            if let Some(wv) = window.app_handle().get_webview_window("main") {
+                                if is_translucent {
+                                    apply_vibrancy_effect(&wv, true, &cur_theme);
+                                }
+                                let _ = wv.eval(&format!(
+                                    "window.__todotWinSize && window.__todotWinSize({}, {});",
+                                    lw as i32, lh as i32
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            WindowEvent::Focused(false) => {
+                if window.label() == QUICK_ADD_WINDOW_LABEL {
+                    spotlight::hide_spotlight_on_blur(window.app_handle());
+                }
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else if window.label() == QUICK_ADD_WINDOW_LABEL {
+                    api.prevent_close();
+                    spotlight::hide_spotlight_inner(window.app_handle(), false);
+                } else if window.label() == ALERT_WINDOW_LABEL {
+                    if let Some(alert_mgr) = window.try_state::<ManagedAlert>() {
+                        if let Ok(mut rt) = alert_mgr.runtime.lock() {
+                            rt.current_payload = None;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            get_storage_info,
+            set_data_dir,
+            reset_data_dir,
+            pick_data_dir,
+            open_data_dir,
+            read_clipboard_attachments,
+            open_attachment,
+            add_item,
+            add_attachments,
+            update_item,
+            toggle_done,
+            toggle_important,
+            remove_item,
+            reorder_items,
+            remove_image,
+            remove_file,
+            read_image,
+            undo_action,
+            update_settings,
+            get_hotkey_status,
+            set_global_hotkey,
+            set_hotkey_recording,
+            finish_quick_add,
+            get_alert_payload,
+            dismiss_alert_overlay,
+            alert_complete_item,
+            alert_snooze_item,
+            alert_open_item,
+            preview_overdue_alert,
+            start_drag,
+            start_resize,
+            reset_window_size,
+            set_dock_editing,
+            set_dock_hover,
+            save_main_draft,
+            get_quick_draft,
+            save_quick_draft,
+            add_quick_draft_attachments,
+            remove_quick_draft_attachment,
+            clear_quick_draft,
+            commit_quick_draft,
+            hide_spotlight,
+            resize_spotlight,
+            open_spotlight,
+            get_daily_export_text,
+            export_daily_text,
+            hide_to_tray,
+        ])
+        .build(tauri::generate_context!())
+        .expect("启动 TODOT 桌面程序失败");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            if let Some(store) = app_handle.try_state::<ManagedStore>() {
+                if let Ok(guard) = store.0.lock() {
+                    guard.checkpoint_and_flush();
+                }
+            }
+        }
+    });
+}
