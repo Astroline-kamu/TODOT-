@@ -16,6 +16,7 @@
     input: $('spotInput'),
     draftTag: $('spotDraftTag'),
     footer: $('spotFooter'),
+    pickerDrawer: $('spotPickerDrawer'),
     attachRow: $('spotAttachRow'),
     attachList: $('spotAttachList'),
     dueReadout: $('spotDueReadout'),
@@ -28,6 +29,8 @@
   let draftDueAt = '';
   let draftImportant = false;
   let draftAttachments = [];
+  let pickerOpen = false;
+  let spotTimePicker = null;
   let saveTimer = null;
   let submitting = false;
 
@@ -144,9 +147,10 @@
 
     requestAnimationFrame(() => {
       const attH = el.attachRow.classList.contains('hidden') ? 0 : el.attachRow.offsetHeight;
+      const pickH = el.pickerDrawer.classList.contains('hidden') ? 0 : el.pickerDrawer.offsetHeight;
       const footH = el.footer ? el.footer.offsetHeight : 44;
-      // 1px 光条 + 24px 输入区上下内边距 + 输入高度 + 附件区 + 底栏 + 4px 边框余量
-      const needed = Math.ceil(1 + 24 + nextInputH + attH + footH + 4);
+      // 1px 光条 + 24px 输入区上下内边距 + 输入高度 + 附件区 + 展开选择器 + 底栏 + 4px 边框余量
+      const needed = Math.ceil(1 + 24 + nextInputH + attH + pickH + footH + 4);
       invoke('resize_spotlight', { height: needed }).catch(() => {});
     });
   }
@@ -157,7 +161,12 @@
     el.btnClear.classList.toggle('hidden', !hasContent);
 
     if (!draftDueAt) draftDueAt = defaultDueValue();
-    el.dueReadout.textContent = formatDueReadout(draftDueAt);
+    el.dueReadout.textContent = `${formatDueReadout(draftDueAt)} ${pickerOpen ? '▴' : '▾'}`;
+    el.dueReadout.classList.toggle('is-open', pickerOpen);
+    el.pickerDrawer.classList.toggle('hidden', !pickerOpen);
+    if (spotTimePicker) {
+      spotTimePicker.setValue(draftDueAt);
+    }
 
     const p12 = resolvePreset('1200');
     const p1730 = resolvePreset('1730');
@@ -240,6 +249,8 @@
       draftDueAt = defaultDueValue();
     }
 
+    pickerOpen = false;
+    if (spotTimePicker) spotTimePicker.closeCalendar();
     renderDraftUI();
     requestAnimationFrame(() => {
       el.input.focus();
@@ -353,6 +364,8 @@
     draftDueAt = defaultDueValue();
     draftImportant = false;
     draftAttachments = [];
+    pickerOpen = false;
+    if (spotTimePicker) spotTimePicker.closeCalendar();
     renderDraftUI();
 
     try {
@@ -373,10 +386,37 @@
     }
   });
 
+  spotTimePicker = new window.TodotTimePicker(el.pickerDrawer, {
+    value: defaultDueValue(),
+    compact: true,
+    onChange: (nextVal) => {
+      draftDueAt = nextVal;
+      renderDraftUI();
+      persistDraftNow();
+    },
+    onLayout: () => syncHeight()
+  });
+
+  el.dueReadout.addEventListener('click', () => {
+    pickerOpen = !pickerOpen;
+    if (!pickerOpen && spotTimePicker) spotTimePicker.closeCalendar();
+    renderDraftUI();
+  });
+
   el.timeChips.addEventListener('click', (e) => {
     const pBtn = e.target.closest('[data-spreset]');
     if (pBtn) {
       draftDueAt = resolvePreset(pBtn.dataset.spreset);
+      renderDraftUI();
+      persistDraftNow();
+      el.input.focus();
+      return;
+    }
+    const rBtn = e.target.closest('[data-srel]');
+    if (rBtn) {
+      const d = new Date(Date.now() + Number(rBtn.dataset.srel) * 60 * 1000);
+      d.setSeconds(0, 0);
+      draftDueAt = toLocalInputValue(d);
       renderDraftUI();
       persistDraftNow();
       el.input.focus();
@@ -483,6 +523,13 @@
   document.addEventListener('keydown', async (e) => {
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (pickerOpen) {
+        pickerOpen = false;
+        if (spotTimePicker) spotTimePicker.closeCalendar();
+        renderDraftUI();
+        el.input.focus();
+        return;
+      }
       await persistDraftNow();
       invoke('hide_spotlight', { restoreFocus: true }).catch(() => {});
     }

@@ -37,14 +37,17 @@
         <div class="spot-attach-list" id="spotAttachList"></div>
       </div>
 
+      <!-- 点击底部时间标签展开的内置时间选择器 -->
+      <div class="spot-picker-drawer hidden" id="spotPickerDrawer"></div>
+
       <!-- 底部轻量控制条 -->
       <footer class="spot-footer" id="spotFooter">
         <div class="spot-left">
-          <span class="spot-due-readout" id="spotDueReadout" title="预计截止时间">今天 17:30</span>
+          <button type="button" class="spot-due-readout" id="spotDueReadout" title="点击展开定制日期/时间选择器">今天 17:30 ▾</button>
           <div class="spot-chips" id="spotTimeChips">
             <button type="button" class="spot-chip" data-spreset="1200">12:00</button>
             <button type="button" class="spot-chip" data-spreset="1730">17:30</button>
-            <button type="button" class="spot-chip" data-sstep="60">+1h</button>
+            <button type="button" class="spot-chip" data-srel="60">1h后</button>
             <button type="button" class="spot-chip" data-sstep="1440">+1d</button>
           </div>
           <button type="button" class="spot-chip spot-imp-btn" id="btnSpotImportant" title="标为重点">● 重点</button>
@@ -59,6 +62,7 @@
     </form>
   </main>
 
+  <script defer src="timepicker.js"></script>
   <script defer src="spotlight.js"></script>
 </body>
 </html>

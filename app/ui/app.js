@@ -23,6 +23,8 @@
   let activeLightboxImageId = null;
   let qaDueValue = defaultDueValue();
   let qaDueTouched = false;
+  let qaTimePicker = null;
+  let detailTimePicker = null;
   let qaStagedAttachments = [];
   let qaExpanded = false;
   let qaCompactInputWidth = 188;
@@ -58,12 +60,6 @@
     qaTimeBadgeExpanded: $('qaTimeBadgeExpanded'),
     qaCharCount: $('qaCharCount'),
     qaTimeBar: $('qaTimeBar'),
-    qaTimeStepper: $('qaTimeStepper'),
-    qaTimeCenter: $('qaTimeCenter'),
-    qaTimeDate: $('qaTimeDate'),
-    qaTimeHm: $('qaTimeHm'),
-    qaTimePresets: $('qaTimePresets'),
-    qaTimeInput: $('qaTimeInput'),
     carryoverSection: $('carryoverSection'),
     carryoverLabel: $('carryoverLabel'),
     carryoverList: $('carryoverList'),
@@ -134,12 +130,7 @@
     btnDetailDel: $('btnDetailDel'),
     detailTitle: $('detailTitle'),
     detailCarryTag: $('detailCarryTag'),
-    detailTimeStepper: $('detailTimeStepper'),
-    detailTimeCenter: $('detailTimeCenter'),
-    detailTimeDate: $('detailTimeDate'),
-    detailTimeHm: $('detailTimeHm'),
-    detailTimePresets: $('detailTimePresets'),
-    detailDueInput: $('detailDueInput'),
+    detailTimePickerMount: $('detailTimePickerMount'),
     detailCreatedText: $('detailCreatedText'),
     detailDueFullText: $('detailDueFullText'),
     detailCompletedText: $('detailCompletedText'),
@@ -603,17 +594,16 @@
     const parts = splitTimeParts(qaDueValue);
     el.btnToggleQaTime.classList.add('has-time');
     el.btnToggleQaTimeExpanded.classList.add('has-time');
-    const shortBadge = parts.dateLabel.startsWith('今天') ? parts.hm : `${parts.dateLabel.replace('明天 ', '明')} ${parts.hm}`;
+    const shortBadge = parts.dateLabel.startsWith('今天')
+      ? parts.hm
+      : `${parts.dateLabel.replace('明天 ', '明').replace('后天 ', '后')} ${parts.hm}`;
     el.qaTimeBadge.textContent = shortBadge;
     el.qaTimeBadge.classList.remove('hidden');
     el.qaTimeBadgeExpanded.textContent = shortBadge;
     el.qaTimeBadgeExpanded.classList.remove('hidden');
-    el.qaTimeDate.textContent = parts.dateLabel;
-    el.qaTimeHm.textContent = parts.hm;
-    el.qaTimeCenter.classList.toggle('is-overdue', parts.overdue);
-    el.qaTimeInput.value = qaDueValue;
-    const preset1730Btn = el.qaTimePresets.querySelector('[data-qpreset="1730"]');
-    if (preset1730Btn) preset1730Btn.textContent = isPast1730() ? '明晚 17:30' : '今晚 17:30';
+    if (qaTimePicker) {
+      qaTimePicker.setValue(qaDueValue);
+    }
   }
 
   function measureQaTextWidth(text) {
@@ -736,24 +726,8 @@
     const effectiveDue = item.dueAt || defaultDueValue();
     const parts = splitTimeParts(effectiveDue);
     const isOverdue = !item.done && Boolean(item.dueAt) && parts.overdue;
-    el.detailTimeDate.textContent = isOverdue ? `超时 · ${parts.dateLabel}` : parts.dateLabel;
-    el.detailTimeHm.textContent = parts.hm;
-    el.detailTimeCenter.classList.toggle('is-overdue', isOverdue);
-
-    const today1200 = resolvePresetTime('1200');
-    const today1730 = resolvePresetTime('1730');
-    el.detailTimePresets.querySelectorAll('[data-dpreset]').forEach((btn) => {
-      const k = btn.dataset.dpreset;
-      if (k === '1730') btn.textContent = isPast1730() ? '明晚 17:30' : '今晚 17:30';
-      const isAct = (k === '1200' && item.dueAt === today1200) || (k === '1730' && item.dueAt === today1730);
-      btn.classList.toggle('active', isAct);
-    });
-
-    if (switchedItem) {
-      el.detailDueInput.classList.add('hidden');
-    }
-    if (switchedItem || document.activeElement !== el.detailDueInput) {
-      el.detailDueInput.value = item.dueAt || effectiveDue;
+    if (detailTimePicker) {
+      detailTimePicker.setValue(effectiveDue, { resetCalendar: switchedItem });
     }
 
     el.detailCreatedText.textContent = formatFullStamp(item.createdAt);
@@ -1544,42 +1518,25 @@
       }
     });
 
-    el.qaTimeStepper.addEventListener('click', (e) => {
-      const stepBtn = e.target.closest('[data-qstep]');
-      if (!stepBtn) return;
-      qaDueTouched = true;
-      qaDueValue = shiftLocalDateTime(qaDueValue, Number(stepBtn.dataset.qstep));
-      renderQaTimeIndicator();
-      renderQaStagedAttachments();
-    });
-
-    el.qaTimeCenter.addEventListener('click', () => {
-      el.qaTimeInput.classList.toggle('hidden');
-      if (!el.qaTimeInput.classList.contains('hidden')) el.qaTimeInput.focus();
-    });
-
-    el.qaTimePresets.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-qpreset]');
-      if (!btn) return;
-      if (btn.dataset.qpreset === 'custom') {
-        el.qaTimeInput.classList.toggle('hidden');
-        if (!el.qaTimeInput.classList.contains('hidden')) el.qaTimeInput.focus();
-        return;
-      }
-      qaDueTouched = true;
-      qaDueValue = resolvePresetTime(btn.dataset.qpreset);
-      renderQaTimeIndicator();
-      renderQaStagedAttachments();
-      el.addInput.focus();
-    });
-
-    el.qaTimeInput.addEventListener('change', () => {
-      if (el.qaTimeInput.value) {
+    // 挂载主录入条与明细页的内置 24h 定制时间选择器
+    qaTimePicker = new window.TodotTimePicker(el.qaTimeBar, {
+      value: qaDueValue,
+      compact: true,
+      onChange: (nextVal) => {
         qaDueTouched = true;
-        qaDueValue = el.qaTimeInput.value;
+        qaDueValue = nextVal;
+        renderQaTimeIndicator();
+        renderQaStagedAttachments();
       }
-      renderQaTimeIndicator();
-      renderQaStagedAttachments();
+    });
+
+    detailTimePicker = new window.TodotTimePicker(el.detailTimePickerMount, {
+      value: defaultDueValue(),
+      onChange: async (nextVal) => {
+        if (!activeDetailId) return;
+        state = await store.update(activeDetailId, { dueAt: nextVal }, true);
+        render();
+      }
     });
 
     el.addForm.addEventListener('submit', async (e) => {
@@ -1615,7 +1572,7 @@
         qaDueTouched = false;
         qaDueValue = defaultDueValue();
         el.qaTimeBar.classList.add('hidden');
-        el.qaTimeInput.classList.add('hidden');
+        if (qaTimePicker) qaTimePicker.closeCalendar();
         render();
       } catch (err) {
         showUndo(String(err.message || err || '添加失败'), false);
@@ -1752,42 +1709,6 @@
       const val = el.detailNotes.value;
       el.detailNotesLen.textContent = `${val.length} 字`;
       state = await store.update(activeDetailId, { notes: val });
-    });
-
-    el.detailTimeStepper.addEventListener('click', async (e) => {
-      const stepBtn = e.target.closest('[data-dstep]');
-      if (!stepBtn || !activeDetailId) return;
-      const cur = state.items.find((x) => x.id === activeDetailId);
-      const base = cur && cur.dueAt ? cur.dueAt : defaultDueValue();
-      const nextDue = shiftLocalDateTime(base, Number(stepBtn.dataset.dstep));
-      state = await store.update(activeDetailId, { dueAt: nextDue }, true);
-      el.detailDueInput.value = nextDue;
-      render();
-    });
-
-    el.detailTimeCenter.addEventListener('click', () => {
-      el.detailDueInput.classList.toggle('hidden');
-      if (!el.detailDueInput.classList.contains('hidden')) el.detailDueInput.focus();
-    });
-
-    el.detailTimePresets.addEventListener('click', async (e) => {
-      const btn = e.target.closest('[data-dpreset]');
-      if (!btn || !activeDetailId) return;
-      if (btn.dataset.dpreset === 'custom') {
-        el.detailDueInput.classList.toggle('hidden');
-        if (!el.detailDueInput.classList.contains('hidden')) el.detailDueInput.focus();
-        return;
-      }
-      const nextDue = resolvePresetTime(btn.dataset.dpreset);
-      state = await store.update(activeDetailId, { dueAt: nextDue }, true);
-      el.detailDueInput.value = nextDue;
-      render();
-    });
-
-    el.detailDueInput.addEventListener('change', async () => {
-      if (!activeDetailId) return;
-      state = await store.update(activeDetailId, { dueAt: el.detailDueInput.value || defaultDueValue() }, true);
-      render();
     });
 
     // 附件上传 / 拖拽 / 剪贴板粘贴（支持图片 + 任意文件，主列表与明细页均可直接 Ctrl+V）

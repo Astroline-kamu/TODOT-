@@ -113,26 +113,8 @@
           <button type="submit" class="qa-commit-btn" title="创建待办并保存附件">添加 ↵</button>
         </div>
 
-        <div class="qa-time-bar hidden" id="qaTimeBar">
-          <div class="time-stepper" id="qaTimeStepper">
-            <button type="button" class="step-btn" data-qstep="-1440">-1d</button>
-            <button type="button" class="step-btn" data-qstep="-60">-1h</button>
-            <button type="button" class="step-btn" data-qstep="-30">-30m</button>
-            <button type="button" class="time-center-btn" id="qaTimeCenter" title="点击自定义精确时间">
-              <span class="tc-date" id="qaTimeDate">今天</span>
-              <span class="tc-hm" id="qaTimeHm">17:30</span>
-            </button>
-            <button type="button" class="step-btn" data-qstep="30">+30m</button>
-            <button type="button" class="step-btn" data-qstep="60">+1h</button>
-            <button type="button" class="step-btn" data-qstep="1440">+1d</button>
-          </div>
-          <div class="time-presets" id="qaTimePresets">
-            <button type="button" class="time-chip" data-qpreset="1200">12:00</button>
-            <button type="button" class="time-chip" data-qpreset="1730">今晚 17:30</button>
-            <button type="button" class="time-chip" data-qpreset="custom">自定义</button>
-          </div>
-          <input type="datetime-local" id="qaTimeInput" class="time-input hidden" />
-        </div>
+        <!-- 内置定制 24 小时制日期/时间选择器 -->
+        <div class="qa-time-bar hidden" id="qaTimeBar"></div>
       </form>
 
       <div class="list-scroll" id="listScroll">
@@ -216,26 +198,7 @@
             <span class="block-meta" id="detailCarryTag"></span>
           </div>
 
-          <div class="time-stepper" id="detailTimeStepper">
-            <button type="button" class="step-btn" data-dstep="-1440">-1d</button>
-            <button type="button" class="step-btn" data-dstep="-60">-1h</button>
-            <button type="button" class="step-btn" data-dstep="-30">-30m</button>
-            <button type="button" class="time-center-btn" id="detailTimeCenter" title="点击修改精确日期时间">
-              <span class="tc-date" id="detailTimeDate">今天</span>
-              <span class="tc-hm" id="detailTimeHm">17:30</span>
-            </button>
-            <button type="button" class="step-btn" data-dstep="30">+30m</button>
-            <button type="button" class="step-btn" data-dstep="60">+1h</button>
-            <button type="button" class="step-btn" data-dstep="1440">+1d</button>
-          </div>
-
-          <div class="time-presets" id="detailTimePresets">
-            <button type="button" class="time-chip" data-dpreset="1200">12:00</button>
-            <button type="button" class="time-chip" data-dpreset="1730">今晚 17:30</button>
-            <button type="button" class="time-chip" data-dpreset="custom">自定义</button>
-          </div>
-
-          <input type="datetime-local" id="detailDueInput" class="time-input hidden" />
+          <div id="detailTimePickerMount"></div>
 
           <!-- 三项基本生命周期时间 -->
           <div class="lifecycle-grid">
@@ -487,6 +450,7 @@
   </main>
 
   <script defer src="backend.js"></script>
+  <script defer src="timepicker.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

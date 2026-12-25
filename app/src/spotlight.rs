@@ -15,7 +15,7 @@ use crate::hotkey;
 pub const QUICK_ADD_WINDOW_LABEL: &str = "quick-add";
 pub const SPOTLIGHT_WIDTH: f64 = 560.0;
 pub const SPOTLIGHT_MIN_HEIGHT: f64 = 110.0;
-pub const SPOTLIGHT_MAX_HEIGHT: f64 = 420.0;
+pub const SPOTLIGHT_MAX_HEIGHT: f64 = 540.0;
 
 pub struct SpotlightState {
     pub prev_hwnd: isize,
