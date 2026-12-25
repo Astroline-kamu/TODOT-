@@ -1,0 +1,17 @@
+# Rust / Tauri build artifacts
+/app/target/
+/app/gen/schemas/
+
+# Local databases & runtime files (if ever placed inside repo)
+*.db
+*.db-wal
+*.db-shm
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.vscode/
+.idea/
