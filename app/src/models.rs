@@ -68,6 +68,34 @@ pub struct DailySummary {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewDayPoint {
+    pub date: String,
+    pub created_count: usize,
+    pub completed_count: usize,
+    pub carryover_count: usize,
+    pub overdue_count: usize,
+    pub pending_count: usize,
+    pub snoozed_count: usize,
+    pub due_shifted_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewAnalytics {
+    pub days: u32,
+    pub points: Vec<ReviewDayPoint>,
+    pub total_created: usize,
+    pub total_completed: usize,
+    pub on_time_completed: usize,
+    pub late_completed: usize,
+    pub total_snoozed: usize,
+    pub total_due_shifted: usize,
+    pub overdue_days: usize,
+    pub current_streak: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {

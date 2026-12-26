@@ -12,8 +12,9 @@ use uuid::Uuid;
 use crate::clipboard::{guess_mime_from_ext, is_image_mime_or_ext};
 use crate::models::{
     AppSettings, AppStateData, BackupResult, DailySummary, DraftAttachment, FileAttachment,
-    ImageAttachment, PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult, TagNote,
-    TagNotesPayload, TodoItem, UndoResult, UpdateItemPatch, UpdateSettingsPatch,
+    ImageAttachment, PendingAttachmentInput, QuickDraft, ReviewAnalytics, ReviewDayPoint,
+    StorageInfo, SwitchDirResult, TagNote, TagNotesPayload, TodoItem, UndoResult, UpdateItemPatch,
+    UpdateSettingsPatch,
 };
 
 const DB_FILENAME: &str = "todot.db";
@@ -2325,6 +2326,151 @@ impl TodoStorage {
         format_daily_text_from_items(&state.items, &target_date, &now_local_str())
     }
 
+    /// 聚合近 N 天（默认 7 / 30 天）的 daily_logs 与 item_events，驱动历史页轻量复盘趋势图
+    pub fn get_review_analytics(&mut self, days: u32) -> Result<ReviewAnalytics, String> {
+        let span = days.clamp(1, 90);
+        if let Ok(logs) = sync_daily_logs(&self.conn, &self.state.items) {
+            self.state.daily_logs = logs;
+        }
+
+        let today_naive = Local::now().date_naive();
+        let start_naive = today_naive - Duration::days((span as i64) - 1);
+        let start_str = start_naive.format("%Y-%m-%d").to_string();
+        let today_str = today_naive.format("%Y-%m-%d").to_string();
+
+        let mut snoozed_map: HashMap<String, usize> = HashMap::new();
+        let mut shifted_map: HashMap<String, usize> = HashMap::new();
+        if let Ok(mut stmt) = self.conn.prepare(
+            "SELECT event_date, event_type, COUNT(*)
+             FROM item_events
+             WHERE event_date >= ?1 AND event_type IN ('snoozed', 'due_changed')
+             GROUP BY event_date, event_type",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![start_str], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?.max(0) as usize,
+                ))
+            }) {
+                for (ev_date, ev_type, cnt) in rows.flatten() {
+                    if ev_type == "snoozed" {
+                        snoozed_map.insert(ev_date, cnt);
+                    } else if ev_type == "due_changed" {
+                        shifted_map.insert(ev_date, cnt);
+                    }
+                }
+            }
+        }
+
+        let log_by_date: HashMap<&str, &DailySummary> = self
+            .state
+            .daily_logs
+            .iter()
+            .map(|l| (l.date.as_str(), l))
+            .collect();
+
+        let mut points = Vec::with_capacity(span as usize);
+        let mut total_created = 0usize;
+        let mut total_completed = 0usize;
+        let mut total_snoozed = 0usize;
+        let mut total_due_shifted = 0usize;
+        let mut overdue_days = 0usize;
+
+        for offset in 0..(span as i64) {
+            let d = start_naive + Duration::days(offset);
+            let ds = d.format("%Y-%m-%d").to_string();
+            let log = log_by_date.get(ds.as_str()).copied();
+            let created_count = log.map(|l| l.created_count).unwrap_or(0);
+            let completed_count = log.map(|l| l.completed_count).unwrap_or(0);
+            let carryover_count = log.map(|l| l.carryover_count).unwrap_or(0);
+            let overdue_count = log.map(|l| l.overdue_count).unwrap_or(0);
+            let pending_count = log.map(|l| l.pending_count).unwrap_or(0);
+            let snoozed_count = snoozed_map.get(&ds).copied().unwrap_or(0);
+            let due_shifted_count = shifted_map.get(&ds).copied().unwrap_or(0);
+
+            total_created += created_count;
+            total_completed += completed_count;
+            total_snoozed += snoozed_count;
+            total_due_shifted += due_shifted_count;
+            if overdue_count > 0 {
+                overdue_days += 1;
+            }
+
+            points.push(ReviewDayPoint {
+                date: ds,
+                created_count,
+                completed_count,
+                carryover_count,
+                overdue_count,
+                pending_count,
+                snoozed_count,
+                due_shifted_count,
+            });
+        }
+
+        let mut on_time_completed = 0usize;
+        let mut late_completed = 0usize;
+        for it in &self.state.items {
+            if !it.deleted_at.is_empty() || !it.done {
+                continue;
+            }
+            let cdate = if it.completed_date.is_empty() {
+                date_part(&it.completed_at)
+            } else {
+                it.completed_date.clone()
+            };
+            if cdate >= start_str && cdate <= today_str {
+                if !it.due_at.is_empty()
+                    && !it.completed_at.is_empty()
+                    && it.completed_at > it.due_at
+                {
+                    late_completed += 1;
+                } else {
+                    on_time_completed += 1;
+                }
+            }
+        }
+
+        // 计算当前连续完成天数（若今日暂未完成，从昨日起算以保留既有连胜记录）
+        let mut current_streak = 0usize;
+        let today_done_cnt = log_by_date
+            .get(today_str.as_str())
+            .map(|l| l.completed_count)
+            .unwrap_or(0);
+        let mut cursor = if today_done_cnt > 0 {
+            today_naive
+        } else {
+            today_naive - Duration::days(1)
+        };
+        for _ in 0..365 {
+            let ds = cursor.format("%Y-%m-%d").to_string();
+            let done_cnt = log_by_date
+                .get(ds.as_str())
+                .map(|l| l.completed_count)
+                .unwrap_or(0);
+            if done_cnt > 0 {
+                current_streak += 1;
+                cursor -= Duration::days(1);
+            } else {
+                break;
+            }
+        }
+
+        Ok(ReviewAnalytics {
+            days: span,
+            points,
+            total_created,
+            total_completed,
+            on_time_completed,
+            late_completed,
+            total_snoozed,
+            total_due_shifted,
+            overdue_days,
+            current_streak,
+        })
+    }
+
     // ==================== 标签页记事本（tag_notes 增量读写） ====================
 
     fn ensure_default_tag_note(&self) -> Result<(), String> {
@@ -3053,6 +3199,90 @@ mod export_tests {
         let reverted = storage.undo().unwrap().unwrap().state;
         assert_eq!(reverted.items.len(), 1);
         assert!(!reverted.items[0].done);
+
+        drop(storage);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn review_analytics_aggregates_daily_logs_and_events() {
+        let tmp = std::env::temp_dir().join(format!("todot_review_{}.db", new_id("db")));
+        let mut conn = open_and_init_db(&tmp).unwrap();
+        let today_str = today_date_str();
+        let yest_str = (Local::now().date_naive() - Duration::days(1))
+            .format("%Y-%m-%d")
+            .to_string();
+
+        let mut seed = AppStateData {
+            items: vec![
+                TodoItem {
+                    id: "rv_1".to_string(),
+                    text: "准时完成的任务".to_string(),
+                    notes: String::new(),
+                    created_at: format!("{}T09:00", today_str),
+                    created_date: today_str.clone(),
+                    due_at: format!("{}T17:30", today_str),
+                    completed_at: format!("{}T15:00", today_str),
+                    completed_date: today_str.clone(),
+                    deleted_at: String::new(),
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    done: true,
+                    important: false,
+                    order: 0,
+                    recurrence: String::new(),
+                    recurrence_spawned_id: String::new(),
+                },
+                TodoItem {
+                    id: "rv_2".to_string(),
+                    text: "超时完成的任务".to_string(),
+                    notes: String::new(),
+                    created_at: format!("{}T09:00", yest_str),
+                    created_date: yest_str.clone(),
+                    due_at: format!("{}T12:00", yest_str),
+                    completed_at: format!("{}T16:00", yest_str),
+                    completed_date: yest_str.clone(),
+                    deleted_at: String::new(),
+                    images: Vec::new(),
+                    files: Vec::new(),
+                    done: true,
+                    important: false,
+                    order: 1,
+                    recurrence: String::new(),
+                    recurrence_spawned_id: String::new(),
+                },
+            ],
+            daily_logs: Vec::new(),
+            settings: AppSettings::default(),
+        };
+        save_state_to_db(&mut conn, &mut seed).unwrap();
+        append_event(&conn, "rv_1", "snoozed", "15m");
+        append_event(&conn, "rv_1", "due_changed", "2026-12-26T18:00");
+
+        let mut storage = TodoStorage {
+            bootstrap_file: tmp.clone(),
+            data_dir: tmp.parent().unwrap().to_path_buf(),
+            db_file: tmp.clone(),
+            images_dir: tmp.parent().unwrap().to_path_buf(),
+            files_dir: tmp.parent().unwrap().to_path_buf(),
+            drafts_dir: tmp.parent().unwrap().to_path_buf(),
+            conn,
+            state: seed,
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
+        };
+
+        let rev = storage.get_review_analytics(7).unwrap();
+        assert_eq!(rev.days, 7);
+        assert_eq!(rev.points.len(), 7);
+        assert_eq!(rev.points.last().unwrap().date, today_str);
+        assert_eq!(rev.total_created, 2);
+        assert_eq!(rev.total_completed, 2);
+        assert_eq!(rev.on_time_completed, 1);
+        assert_eq!(rev.late_completed, 1);
+        assert_eq!(rev.total_snoozed, 1);
+        assert_eq!(rev.total_due_shifted, 1);
+        assert_eq!(rev.current_streak, 2);
 
         drop(storage);
         let _ = fs::remove_file(&tmp);

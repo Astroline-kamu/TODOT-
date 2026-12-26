@@ -26,8 +26,9 @@ use crate::dock::{DockEdge, ManagedDock};
 use crate::hotkey::{ManagedHotkey, NativeHotkeyManager, QuickAddSession};
 use crate::models::{
     AlertPayload, AlertTaskItem, AppSettings, AppStateData, BackupResult, ClipboardStagedItem,
-    HotkeyStatus, HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, StorageInfo,
-    SwitchDirResult, TagNotesPayload, UndoResult, UpdateItemPatch, UpdateSettingsPatch,
+    HotkeyStatus, HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, ReviewAnalytics,
+    StorageInfo, SwitchDirResult, TagNotesPayload, UndoResult, UpdateItemPatch,
+    UpdateSettingsPatch,
 };
 use crate::spotlight::{ManagedSpotlight, QUICK_ADD_WINDOW_LABEL};
 use crate::storage::TodoStorage;
@@ -969,6 +970,15 @@ fn get_daily_export_text(
 }
 
 #[tauri::command]
+fn get_review_analytics(
+    store: State<'_, ManagedStore>,
+    days: Option<u32>,
+) -> Result<ReviewAnalytics, String> {
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.get_review_analytics(days.unwrap_or(7))
+}
+
+#[tauri::command]
 async fn export_daily_text(
     app: tauri::AppHandle,
     store: State<'_, ManagedStore>,
@@ -1902,6 +1912,7 @@ pub fn run() {
             get_autostart_status,
             set_autostart,
             get_daily_export_text,
+            get_review_analytics,
             export_daily_text,
             get_tag_notes,
             set_active_tag_note,

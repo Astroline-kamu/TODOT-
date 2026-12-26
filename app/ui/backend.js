@@ -222,6 +222,10 @@
       return invoke('get_daily_export_text', { date: date || null });
     }
 
+    async getReviewAnalytics(days = 7) {
+      return invoke('get_review_analytics', { days });
+    }
+
     async exportDailyText(date = '') {
       return invoke('export_daily_text', { date: date || null });
     }

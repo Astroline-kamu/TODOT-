@@ -372,6 +372,27 @@
       </div>
 
       <div class="detail-scroll" id="historyScroll">
+        <!-- 近 7 / 30 天轻量复盘趋势图（纯 SVG 朴素科幻遥测风格） -->
+        <div class="review-card" id="historyReviewCard">
+          <div class="review-head">
+            <span class="block-label">REVIEW / 复盘趋势</span>
+            <div class="set-seg" id="reviewRangeSeg">
+              <button type="button" class="set-seg-btn active" data-range="7">7天</button>
+              <button type="button" class="set-seg-btn" data-range="30">30天</button>
+            </div>
+          </div>
+          <div class="review-svg-wrap" id="reviewSvgWrap"></div>
+          <div class="review-legend-row">
+            <span class="review-readout" id="reviewReadout">--</span>
+            <span class="review-legend">
+              <span class="rv-leg-item"><i class="rv-dot rv-dot-done"></i>完成</span>
+              <span class="rv-leg-item"><i class="rv-dot rv-dot-created"></i>新建</span>
+              <span class="rv-leg-item"><i class="rv-dot rv-dot-signal"></i>超时/延后</span>
+            </span>
+          </div>
+          <div class="review-kpi-grid" id="reviewKpiGrid"></div>
+        </div>
+
         <div class="history-day-strip" id="historyDayList"></div>
         <div class="history-day-summary" id="historyDaySummary"></div>
         <div class="history-export-row">

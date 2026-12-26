@@ -27,6 +27,8 @@
   let noteDirty = false;
   let lastDeletedTagId = null;
   let selectedHistoryDate = '';
+  let reviewRangeDays = 7;
+  let reviewAnalytics = null;
   let searchOpen = false;
   let searchQuery = '';
   let searchScope = 'all'; // 'all' | 'active' | 'done' | 'attach'
@@ -116,6 +118,11 @@
     historyView: $('historyView'),
     btnHistoryBack: $('btnHistoryBack'),
     historyDaysBadge: $('historyDaysBadge'),
+    historyReviewCard: $('historyReviewCard'),
+    reviewRangeSeg: $('reviewRangeSeg'),
+    reviewSvgWrap: $('reviewSvgWrap'),
+    reviewReadout: $('reviewReadout'),
+    reviewKpiGrid: $('reviewKpiGrid'),
     historyDayList: $('historyDayList'),
     historyDaySummary: $('historyDaySummary'),
     btnHistoryCopyText: $('btnHistoryCopyText'),
@@ -1381,14 +1388,173 @@
     return short;
   }
 
+  async function refreshReviewAnalytics(days = reviewRangeDays) {
+    reviewRangeDays = days === 30 ? 30 : 7;
+    try {
+      reviewAnalytics = await store.getReviewAnalytics(reviewRangeDays);
+    } catch (_e) {
+      reviewAnalytics = null;
+    }
+    if (historyOpen) {
+      renderHistoryReviewChart();
+    }
+  }
+
+  function formatReviewPointReadout(pt) {
+    if (!pt) return '点击柱条定位当日记录';
+    const shortD = pt.date === todayDateStr() ? '今天' : pt.date.slice(5).replace('-', '.');
+    const warnParts = [];
+    if (pt.overdueCount > 0) warnParts.push(`超${pt.overdueCount}`);
+    if (pt.snoozedCount > 0) warnParts.push(`延${pt.snoozedCount}`);
+    if (pt.dueShiftedCount > 0) warnParts.push(`改${pt.dueShiftedCount}`);
+    return `${shortD} · 完${pt.completedCount} / 建${pt.createdCount}${warnParts.length ? ` · ${warnParts.join(' ')}` : ''}`;
+  }
+
+  function renderHistoryReviewChart() {
+    el.reviewRangeSeg.querySelectorAll('[data-range]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.range) === reviewRangeDays);
+    });
+
+    const data = reviewAnalytics;
+    if (!data || !Array.isArray(data.points) || !data.points.length) {
+      el.reviewSvgWrap.innerHTML = `<div class="empty-tip" style="padding:18px 0"><p class="empty-sub">LOADING TELEMETRY...</p></div>`;
+      el.reviewReadout.textContent = '--';
+      el.reviewKpiGrid.innerHTML = '';
+      return;
+    }
+
+    const pts = data.points;
+    const n = pts.length;
+    const is30 = n > 10;
+    const W = 292;
+    const padL = 16;
+    const padR = 4;
+    const topY = 12;
+    const baseY = 66;
+    const chartH = baseY - topY;
+    const chartW = W - padL - padR;
+    const slotW = chartW / n;
+    const maxVal = Math.max(
+      2,
+      ...pts.map((p) => Math.max(p.createdCount || 0, p.completedCount || 0))
+    );
+    const today = todayDateStr();
+
+    const gridLines = [
+      `<line x1="${padL}" y1="${topY}" x2="${W - padR}" y2="${topY}" stroke="var(--border)" stroke-width="0.6" stroke-dasharray="2 2" />`,
+      `<line x1="${padL}" y1="${((topY + baseY) / 2).toFixed(1)}" x2="${W - padR}" y2="${((topY + baseY) / 2).toFixed(1)}" stroke="var(--border)" stroke-width="0.6" stroke-dasharray="2 2" />`,
+      `<line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="var(--border-strong)" stroke-width="0.8" />`,
+      `<text x="${padL - 3}" y="${topY + 3}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="8">${maxVal}</text>`,
+      `<text x="${padL - 3}" y="${baseY + 2}" text-anchor="end" fill="var(--text-muted)" font-family="var(--font-mono)" font-size="8">0</text>`
+    ];
+
+    const labelStep = is30 ? 7 : 1;
+    const colsSvg = pts
+      .map((p, idx) => {
+        const x0 = padL + idx * slotW;
+        const cx = x0 + slotW / 2;
+        const isSel = p.date === selectedHistoryDate;
+        const cH = p.createdCount > 0 ? Math.max(3, (p.createdCount / maxVal) * chartH) : 0;
+        const dH = p.completedCount > 0 ? Math.max(3, (p.completedCount / maxVal) * chartH) : 0;
+        const hasWarn = (p.overdueCount || 0) > 0 || (p.snoozedCount || 0) > 0;
+
+        let bars = '';
+        if (is30) {
+          const bw = Math.max(3.5, slotW - 2.6);
+          const bx = cx - bw / 2;
+          if (cH > 0) {
+            bars += `<rect x="${bx.toFixed(1)}" y="${(baseY - cH).toFixed(1)}" width="${bw.toFixed(1)}" height="${cH.toFixed(1)}" rx="1" fill="var(--accent)" fill-opacity="0.30" />`;
+          }
+          if (dH > 0) {
+            bars += `<rect x="${bx.toFixed(1)}" y="${(baseY - dH).toFixed(1)}" width="${bw.toFixed(1)}" height="${dH.toFixed(1)}" rx="1" fill="var(--done)" fill-opacity="0.92" />`;
+          }
+        } else {
+          const gap = 2;
+          const bw = Math.min(10, Math.max(5, (slotW - 10 - gap) / 2));
+          const leftX = cx - gap / 2 - bw;
+          const rightX = cx + gap / 2;
+          if (cH > 0) {
+            bars += `<rect x="${leftX.toFixed(1)}" y="${(baseY - cH).toFixed(1)}" width="${bw.toFixed(1)}" height="${cH.toFixed(1)}" rx="1.2" fill="var(--accent)" fill-opacity="0.34" />`;
+          } else {
+            bars += `<rect x="${leftX.toFixed(1)}" y="${(baseY - 1.2).toFixed(1)}" width="${bw.toFixed(1)}" height="1.2" fill="var(--border)" />`;
+          }
+          if (dH > 0) {
+            bars += `<rect x="${rightX.toFixed(1)}" y="${(baseY - dH).toFixed(1)}" width="${bw.toFixed(1)}" height="${dH.toFixed(1)}" rx="1.2" fill="var(--done)" fill-opacity="0.92" />`;
+          } else {
+            bars += `<rect x="${rightX.toFixed(1)}" y="${(baseY - 1.2).toFixed(1)}" width="${bw.toFixed(1)}" height="1.2" fill="var(--border)" />`;
+          }
+        }
+
+        const warnDot = hasWarn
+          ? `<circle cx="${cx.toFixed(1)}" cy="6.5" r="${is30 ? '1.8' : '2.2'}" fill="var(--signal)" />`
+          : '';
+
+        const selRect = isSel
+          ? `<rect x="${(x0 + 0.8).toFixed(1)}" y="${topY - 2}" width="${Math.max(2, slotW - 1.6).toFixed(1)}" height="${chartH + 2}" rx="2" fill="var(--accent-soft)" /><rect x="${(x0 + 0.8).toFixed(1)}" y="${baseY}" width="${Math.max(2, slotW - 1.6).toFixed(1)}" height="1.8" fill="var(--accent)" />`
+          : '';
+
+        const showTick = !is30 || idx === 0 || idx === n - 1 || idx % labelStep === 0;
+        const tickLabel = showTick
+          ? `<text x="${cx.toFixed(1)}" y="79" text-anchor="middle" fill="${isSel ? 'var(--accent)' : 'var(--text-muted)'}" font-family="var(--font-mono)" font-size="8.2">${p.date === today ? '今' : p.date.slice(5).replace('-', '.')}</text>`
+          : '';
+
+        return `
+          <g class="rv-col" data-rdate="${p.date}">
+            <rect class="rv-hover-bg" x="${x0.toFixed(1)}" y="2" width="${slotW.toFixed(1)}" height="${baseY - 2}" fill="transparent" rx="2" />
+            ${selRect}
+            ${bars}
+            ${warnDot}
+            ${tickLabel}
+          </g>
+        `;
+      })
+      .join('');
+
+    el.reviewSvgWrap.innerHTML = `
+      <svg class="review-svg" viewBox="0 0 ${W} 84" role="img" aria-label="近 ${data.days} 天完成趋势图">
+        ${gridLines.join('')}
+        ${colsSvg}
+      </svg>
+    `;
+
+    const selPt = pts.find((p) => p.date === selectedHistoryDate) || pts[pts.length - 1];
+    el.reviewReadout.textContent = formatReviewPointReadout(selPt);
+
+    const judged = (data.onTimeCompleted || 0) + (data.lateCompleted || 0);
+    const onTimeRate = judged > 0 ? `${Math.round((data.onTimeCompleted / judged) * 100)}%` : '--';
+    const friction = (data.lateCompleted || 0) + (data.totalSnoozed || 0);
+    const frictionTip = `超时完成 ${data.lateCompleted || 0} · 提醒延后 ${data.totalSnoozed || 0} · 调整截止 ${data.totalDueShifted || 0}`;
+
+    el.reviewKpiGrid.innerHTML = `
+      <div class="rv-kpi" title="近 ${data.days} 天累计新建 ${data.totalCreated} / 完成 ${data.totalCompleted}">
+        <span class="rv-kpi-val is-done">${pad2(data.totalCompleted || 0)}</span>
+        <span class="rv-kpi-lbl">周期完成</span>
+      </div>
+      <div class="rv-kpi" title="准时完成 ${data.onTimeCompleted || 0} / 超时完成 ${data.lateCompleted || 0}">
+        <span class="rv-kpi-val is-accent">${onTimeRate}</span>
+        <span class="rv-kpi-lbl">准时率</span>
+      </div>
+      <div class="rv-kpi" title="${frictionTip}">
+        <span class="rv-kpi-val ${friction > 0 ? 'is-signal' : ''}">${pad2(friction)}</span>
+        <span class="rv-kpi-lbl">超时/延后</span>
+      </div>
+      <div class="rv-kpi" title="连续每日有任务完成的天数">
+        <span class="rv-kpi-val">${data.currentStreak || 0}天</span>
+        <span class="rv-kpi-lbl">连续完成</span>
+      </div>
+    `;
+  }
+
   function renderHistoryView() {
     const logs = Array.isArray(state.dailyLogs) && state.dailyLogs.length
       ? state.dailyLogs
       : [{ date: todayDateStr(), createdCount: 0, completedCount: 0, carryoverCount: 0, pendingCount: 0 }];
 
-    if (!selectedHistoryDate || !logs.some((l) => l.date === selectedHistoryDate)) {
+    if (!selectedHistoryDate) {
       selectedHistoryDate = logs[0].date;
     }
+
+    renderHistoryReviewChart();
 
     el.historyDaysBadge.textContent = `${logs.length} 天`;
     el.historyDayList.innerHTML = logs
@@ -1402,7 +1568,13 @@
       )
       .join('');
 
-    const curLog = logs.find((l) => l.date === selectedHistoryDate) || logs[0];
+    const curLog = logs.find((l) => l.date === selectedHistoryDate) || {
+      date: selectedHistoryDate,
+      createdCount: 0,
+      completedCount: 0,
+      carryoverCount: 0,
+      pendingCount: 0
+    };
     el.historyDaySummary.innerHTML = `
       <div class="h-stat"><span class="h-stat-num">${pad2(curLog.createdCount)}</span><span class="h-stat-lbl">当日新建</span></div>
       <div class="h-stat"><span class="h-stat-num is-done">${pad2(curLog.completedCount)}</span><span class="h-stat-lbl">当日完成</span></div>
@@ -1583,9 +1755,9 @@
     renderNotesView(true);
   }
 
-  function openHistory() {
-    flushPendingDetailEdit();
-    flushActiveNoteNow();
+  async function openHistory() {
+    await flushPendingDetailEdit();
+    await flushActiveNoteNow();
     cancelQuickAddSession();
     setHotkeyRecordingMode(false);
     historyOpen = true;
@@ -1596,6 +1768,7 @@
     lastRenderedDetailId = null;
     closeLightbox();
     render();
+    await refreshReviewAnalytics(reviewRangeDays);
   }
 
   function closeHistory() {
@@ -1686,7 +1859,9 @@
     searchOpen = detailReturnTarget === 'search';
     closeLightbox();
     render();
-    if (searchOpen) {
+    if (historyOpen) {
+      refreshReviewAnalytics(reviewRangeDays);
+    } else if (searchOpen) {
       requestAnimationFrame(() => el.searchInput.focus());
     }
   }
@@ -2074,6 +2249,33 @@
 
     el.btnOpenHistory.addEventListener('click', openHistory);
     el.btnHistoryBack.addEventListener('click', closeHistory);
+    el.reviewRangeSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-range]');
+      if (!btn) return;
+      const days = Number(btn.dataset.range) || 7;
+      if (days !== reviewRangeDays || !reviewAnalytics) {
+        refreshReviewAnalytics(days);
+      }
+    });
+    el.reviewSvgWrap.addEventListener('click', (e) => {
+      const col = e.target.closest('[data-rdate]');
+      if (!col) return;
+      selectedHistoryDate = col.dataset.rdate;
+      renderHistoryView();
+    });
+    el.reviewSvgWrap.addEventListener('mousemove', (e) => {
+      const col = e.target.closest('[data-rdate]');
+      if (!col || !reviewAnalytics) return;
+      const pt = reviewAnalytics.points.find((p) => p.date === col.dataset.rdate);
+      if (pt) el.reviewReadout.textContent = formatReviewPointReadout(pt);
+    });
+    el.reviewSvgWrap.addEventListener('mouseleave', () => {
+      if (!reviewAnalytics) return;
+      const pt =
+        reviewAnalytics.points.find((p) => p.date === selectedHistoryDate) ||
+        reviewAnalytics.points[reviewAnalytics.points.length - 1];
+      el.reviewReadout.textContent = formatReviewPointReadout(pt);
+    });
     el.historyDayList.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-hdate]');
       if (!btn) return;
@@ -2394,6 +2596,7 @@
 
       if (act === 'toggle') {
         await handleToggleDoneWithFeedback(id);
+        if (historyOpen) refreshReviewAnalytics(reviewRangeDays);
       } else if (act === 'star') {
         state = await store.toggleImportant(id);
         render();
@@ -2401,6 +2604,7 @@
         lastDeletedTagId = null;
         state = await store.remove(id);
         render();
+        if (historyOpen) refreshReviewAnalytics(reviewRangeDays);
         showUndo('已移除待办（历史统计仍留存）');
       } else {
         openDetail(id, fromView);
@@ -2701,6 +2905,7 @@
       const remaining = typeof res.remaining === 'number' ? res.remaining : 0;
       state = nextState;
       render();
+      if (historyOpen) refreshReviewAnalytics(reviewRangeDays);
       if (remaining > 0) {
         showUndo(`已撤销（还可撤销 ${remaining} 步）`, true);
       } else {
