@@ -119,6 +119,10 @@
     btnPickDbDir: $('btnPickDbDir'),
     btnOpenDbDir: $('btnOpenDbDir'),
     btnResetDbDir: $('btnResetDbDir'),
+    btnBackupDbDir: $('btnBackupDbDir'),
+    backupReceipt: $('backupReceipt'),
+    backupReceiptText: $('backupReceiptText'),
+    btnOpenLastBackup: $('btnOpenLastBackup'),
     setDbDefaultNote: $('setDbDefaultNote'),
     setHotkeyStatus: $('setHotkeyStatus'),
     setHotkeyToggle: $('setHotkeyToggle'),
@@ -1874,6 +1878,35 @@
       }
     });
 
+    el.btnBackupDbDir.addEventListener('click', async () => {
+      const origLabel = el.btnBackupDbDir.textContent;
+      el.btnBackupDbDir.disabled = true;
+      el.btnBackupDbDir.textContent = '正在备份数据库与附件...';
+      try {
+        const res = await store.backupDataDir();
+        if (res) {
+          const attTotal = (res.imageCount || 0) + (res.fileCount || 0) + (res.draftCount || 0);
+          el.backupReceiptText.textContent = `已备份 ${res.folderName} · ${formatBytes(res.totalBytes)} (${attTotal} 附件)`;
+          el.backupReceiptText.title = res.backupDir;
+          el.backupReceipt.classList.remove('hidden');
+          showUndo(`已备份至 ${res.folderName}`, false);
+        }
+      } catch (err) {
+        showUndo(String(err.message || err || '备份失败'), false);
+      } finally {
+        el.btnBackupDbDir.disabled = false;
+        el.btnBackupDbDir.textContent = origLabel;
+      }
+    });
+
+    el.btnOpenLastBackup.addEventListener('click', async () => {
+      try {
+        await store.openLastBackupDir();
+      } catch (err) {
+        showUndo(String(err.message || err || '打开备份目录失败'), false);
+      }
+    });
+
     el.setThemeSeg.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-set-theme]');
       if (!btn) return;
@@ -2375,6 +2408,23 @@
       showUndo('已删除图片');
     });
 
+    async function triggerUndoAction() {
+      const res = await store.undo();
+      if (!res) {
+        showUndo('没有可撤销的操作', false);
+        return;
+      }
+      const nextState = res.state || res;
+      const remaining = typeof res.remaining === 'number' ? res.remaining : 0;
+      state = nextState;
+      render();
+      if (remaining > 0) {
+        showUndo(`已撤销（还可撤销 ${remaining} 步）`, true);
+      } else {
+        showUndo('已撤销上一步操作', false);
+      }
+    }
+
     el.btnUndo.addEventListener('click', async () => {
       if (lastDeletedTagId) {
         const rid = lastDeletedTagId;
@@ -2387,12 +2437,7 @@
         } catch (_e) {}
         return;
       }
-      const prev = await store.undo();
-      if (prev) {
-        state = prev;
-        el.undoBar.classList.add('hidden');
-        render();
-      }
+      await triggerUndoAction();
     });
 
     window.addEventListener('blur', () => {
@@ -2483,12 +2528,8 @@
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !editing) {
         e.preventDefault();
-        const prev = await store.undo();
-        if (prev) {
-          state = prev;
-          el.undoBar.classList.add('hidden');
-          render();
-        }
+        lastDeletedTagId = null;
+        await triggerUndoAction();
       }
     });
   }

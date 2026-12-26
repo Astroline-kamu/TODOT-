@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,12 +11,13 @@ use uuid::Uuid;
 
 use crate::clipboard::{guess_mime_from_ext, is_image_mime_or_ext};
 use crate::models::{
-    AppSettings, AppStateData, DailySummary, DraftAttachment, FileAttachment, ImageAttachment,
-    PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult, TagNote, TagNotesPayload,
-    TodoItem, UpdateItemPatch, UpdateSettingsPatch,
+    AppSettings, AppStateData, BackupResult, DailySummary, DraftAttachment, FileAttachment,
+    ImageAttachment, PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult, TagNote,
+    TagNotesPayload, TodoItem, UndoResult, UpdateItemPatch, UpdateSettingsPatch,
 };
 
 const DB_FILENAME: &str = "todot.db";
+const MAX_UNDO_STEPS: usize = 15;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +34,8 @@ pub struct TodoStorage {
     drafts_dir: PathBuf,
     conn: Connection,
     state: AppStateData,
-    undo_snapshot: Option<AppStateData>,
+    undo_stack: VecDeque<AppStateData>,
+    last_backup_dir: Option<PathBuf>,
 }
 
 fn platform_label() -> &'static str {
@@ -957,7 +959,8 @@ impl TodoStorage {
             drafts_dir,
             conn,
             state,
-            undo_snapshot: None,
+            undo_stack: VecDeque::with_capacity(MAX_UNDO_STEPS),
+            last_backup_dir: None,
         };
         storage.cleanup_orphan_attachments();
         Ok(storage)
@@ -1002,7 +1005,10 @@ impl TodoStorage {
     }
 
     fn remember_undo(&mut self) {
-        self.undo_snapshot = Some(self.state.clone());
+        self.undo_stack.push_back(self.state.clone());
+        while self.undo_stack.len() > MAX_UNDO_STEPS {
+            self.undo_stack.pop_front();
+        }
     }
 
     fn persist(&mut self) -> Result<AppStateData, String> {
@@ -1254,7 +1260,7 @@ impl TodoStorage {
         self.drafts_dir = target_drafts_dir;
         self.conn = new_conn;
         self.state = next_state;
-        self.undo_snapshot = None;
+        self.undo_stack.clear();
 
         Ok(SwitchDirResult {
             state: self.state.clone(),
@@ -1270,13 +1276,114 @@ impl TodoStorage {
         self.state.clone()
     }
 
-    pub fn undo(&mut self) -> Result<Option<AppStateData>, String> {
-        if let Some(prev) = self.undo_snapshot.take() {
+    pub fn undo(&mut self) -> Result<Option<UndoResult>, String> {
+        if let Some(prev) = self.undo_stack.pop_back() {
             self.state = prev;
-            Ok(Some(self.persist()?))
+            let state = self.persist()?;
+            Ok(Some(UndoResult {
+                state,
+                remaining: self.undo_stack.len(),
+            }))
         } else {
             Ok(None)
         }
+    }
+
+    pub fn last_backup_dir(&self) -> Option<&PathBuf> {
+        self.last_backup_dir.as_ref()
+    }
+
+    /// 一键备份当前数据目录（使用 SQLite VACUUM INTO 生成事务一致的完整库副本，并打包图片/文件/草稿附件）
+    pub fn backup_data_dir(&mut self, dest_parent: &Path) -> Result<BackupResult, String> {
+        fs::create_dir_all(dest_parent)
+            .map_err(|e| format!("无法创建备份目标目录: {}", e))?;
+
+        let ts_slug = Local::now().format("%Y%m%d_%H%M%S").to_string();
+        let mut folder_name = format!("TODOT_backup_{}", ts_slug);
+        let mut backup_dir = dest_parent.join(&folder_name);
+        let mut seq = 2u32;
+        while backup_dir.exists() {
+            folder_name = format!("TODOT_backup_{}_{}", ts_slug, seq);
+            backup_dir = dest_parent.join(&folder_name);
+            seq += 1;
+        }
+
+        let dst_images = backup_dir.join("images");
+        let dst_files = backup_dir.join("files");
+        let dst_drafts = backup_dir.join("drafts");
+        fs::create_dir_all(&dst_images).map_err(|e| format!("创建备份目录失败: {}", e))?;
+        fs::create_dir_all(&dst_files).map_err(|e| format!("创建备份目录失败: {}", e))?;
+        fs::create_dir_all(&dst_drafts).map_err(|e| format!("创建备份目录失败: {}", e))?;
+
+        // 先将 WAL 刷盘，优先使用 SQLite 原生 VACUUM INTO 导出干净一致的独立库文件
+        self.checkpoint_and_flush();
+        let dst_db = backup_dir.join(DB_FILENAME);
+        let dst_db_str = dst_db.to_string_lossy().to_string();
+        if self.conn.execute("VACUUM INTO ?1", params![dst_db_str]).is_err() {
+            if dst_db.exists() {
+                let _ = fs::remove_file(&dst_db);
+            }
+            fs::copy(&self.db_file, &dst_db)
+                .map_err(|e| format!("复制数据库文件失败: {}", e))?;
+        }
+        let db_size_bytes = fs::metadata(&dst_db).map(|m| m.len()).unwrap_or(0);
+
+        let copy_flat_dir = |src_dir: &Path, dst_dir: &Path| -> Result<(usize, u64), String> {
+            let mut count = 0usize;
+            let mut bytes = 0u64;
+            if let Ok(entries) = fs::read_dir(src_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file() {
+                        if let Some(name) = path.file_name() {
+                            let target = dst_dir.join(name);
+                            let copied = fs::copy(&path, &target)
+                                .map_err(|e| format!("备份附件 {:?} 失败: {}", name, e))?;
+                            count += 1;
+                            bytes += copied;
+                        }
+                    }
+                }
+            }
+            Ok((count, bytes))
+        };
+
+        let (image_count, image_bytes) = copy_flat_dir(&self.images_dir, &dst_images)?;
+        let (file_count, file_bytes) = copy_flat_dir(&self.files_dir, &dst_files)?;
+        let (draft_count, draft_bytes) = copy_flat_dir(&self.drafts_dir, &dst_drafts)?;
+        let created_at = now_local_str();
+
+        let manifest = serde_json::json!({
+            "app": "TODOT",
+            "createdAt": created_at,
+            "sourceDir": self.data_dir.display().to_string(),
+            "dbFile": DB_FILENAME,
+            "dbSizeBytes": db_size_bytes,
+            "imageCount": image_count,
+            "fileCount": file_count,
+            "draftCount": draft_count,
+        });
+        let manifest_path = backup_dir.join("backup_manifest.json");
+        let manifest_bytes = serde_json::to_string_pretty(&manifest)
+            .map(|s| {
+                let _ = fs::write(&manifest_path, &s);
+                s.len() as u64
+            })
+            .unwrap_or(0);
+
+        let total_bytes = db_size_bytes + image_bytes + file_bytes + draft_bytes + manifest_bytes;
+        self.last_backup_dir = Some(backup_dir.clone());
+
+        Ok(BackupResult {
+            backup_dir: backup_dir.display().to_string(),
+            folder_name,
+            db_size_bytes,
+            image_count,
+            file_count,
+            draft_count,
+            total_bytes,
+            created_at,
+        })
     }
 
     /// 通用附件落盘辅助函数（支持零拷贝 sourcePath 或 base64 dataUrl，自动区分图片与普通文件）
@@ -2442,7 +2549,8 @@ mod export_tests {
                 daily_logs: Vec::new(),
                 settings: AppSettings::default(),
             },
-            undo_snapshot: None,
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
         };
 
         let init = storage.get_tag_notes().unwrap();
@@ -2521,7 +2629,8 @@ mod export_tests {
             drafts_dir: tmp.parent().unwrap().to_path_buf(),
             conn,
             state: seed,
-            undo_snapshot: None,
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
         };
 
         storage
@@ -2551,5 +2660,114 @@ mod export_tests {
 
         drop(storage);
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn undo_stack_retains_up_to_15_steps_and_restores_in_order() {
+        let tmp = std::env::temp_dir().join(format!("todot_undo15_{}.db", new_id("db")));
+        let conn = open_and_init_db(&tmp).unwrap();
+        let mut storage = TodoStorage {
+            bootstrap_file: tmp.clone(),
+            data_dir: tmp.parent().unwrap().to_path_buf(),
+            db_file: tmp.clone(),
+            images_dir: tmp.parent().unwrap().to_path_buf(),
+            files_dir: tmp.parent().unwrap().to_path_buf(),
+            drafts_dir: tmp.parent().unwrap().to_path_buf(),
+            conn,
+            state: AppStateData {
+                items: Vec::new(),
+                daily_logs: Vec::new(),
+                settings: AppSettings::default(),
+            },
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
+        };
+
+        // 连续执行 18 次新增操作，栈深度应封顶于 15 步
+        for i in 1..=18 {
+            storage
+                .add_item_with_attachments(
+                    format!("任务 {}", i),
+                    String::new(),
+                    "2026-12-26T17:30".to_string(),
+                    Vec::new(),
+                )
+                .unwrap();
+        }
+        assert_eq!(storage.state.items.len(), 18);
+        assert_eq!(storage.undo_stack.len(), MAX_UNDO_STEPS);
+
+        for step in 1..=MAX_UNDO_STEPS {
+            let res = storage.undo().unwrap().expect("undo step should exist");
+            assert_eq!(res.state.items.len(), 18 - step);
+            assert_eq!(res.remaining, MAX_UNDO_STEPS - step);
+        }
+        assert!(storage.undo().unwrap().is_none());
+
+        drop(storage);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn backup_data_dir_creates_consistent_db_and_attachment_copy() {
+        let root = std::env::temp_dir().join(format!("todot_bk_src_{}", new_id("dir")));
+        let dest = std::env::temp_dir().join(format!("todot_bk_dst_{}", new_id("dir")));
+        let (images_dir, files_dir, drafts_dir) = ensure_subfolders(&root).unwrap();
+        let db_file = root.join(DB_FILENAME);
+        let conn = open_and_init_db(&db_file).unwrap();
+
+        fs::write(images_dir.join("pic1.png"), b"PNGDATA").unwrap();
+        fs::write(files_dir.join("doc1.txt"), b"DOCDATA").unwrap();
+        fs::write(drafts_dir.join("drf1.bin"), b"DRFDATA").unwrap();
+
+        let mut storage = TodoStorage {
+            bootstrap_file: root.join("bootstrap.json"),
+            data_dir: root.clone(),
+            db_file: db_file.clone(),
+            images_dir,
+            files_dir,
+            drafts_dir,
+            conn,
+            state: AppStateData {
+                items: Vec::new(),
+                daily_logs: Vec::new(),
+                settings: AppSettings::default(),
+            },
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
+        };
+        storage
+            .add_item_with_attachments(
+                "备份验证任务".to_string(),
+                "包含完整内容".to_string(),
+                "2026-12-26T17:30".to_string(),
+                Vec::new(),
+            )
+            .unwrap();
+        storage.create_tag_note("备份标签".to_string()).unwrap();
+
+        let res = storage.backup_data_dir(&dest).unwrap();
+        assert_eq!(res.image_count, 1);
+        assert_eq!(res.file_count, 1);
+        assert_eq!(res.draft_count, 1);
+        assert!(res.db_size_bytes > 0);
+
+        let bk_path = PathBuf::from(&res.backup_dir);
+        assert!(bk_path.join("todot.db").is_file());
+        assert!(bk_path.join("backup_manifest.json").is_file());
+        assert_eq!(fs::read(bk_path.join("images/pic1.png")).unwrap(), b"PNGDATA");
+        assert_eq!(fs::read(bk_path.join("files/doc1.txt")).unwrap(), b"DOCDATA");
+        assert_eq!(fs::read(bk_path.join("drafts/drf1.bin")).unwrap(), b"DRFDATA");
+
+        // 打开备份出的独立 SQLite 数据库，校验数据完整可读
+        let bk_conn = open_and_init_db(&bk_path.join("todot.db")).unwrap();
+        let loaded = load_state_from_db(&bk_conn).unwrap();
+        assert_eq!(loaded.items.len(), 1);
+        assert_eq!(loaded.items[0].text, "备份验证任务");
+        drop(bk_conn);
+
+        drop(storage);
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&dest);
     }
 }

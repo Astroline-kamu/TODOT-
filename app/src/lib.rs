@@ -25,9 +25,9 @@ use crate::alert::{ManagedAlert, ALERT_WINDOW_LABEL};
 use crate::dock::{DockEdge, ManagedDock};
 use crate::hotkey::{ManagedHotkey, NativeHotkeyManager, QuickAddSession};
 use crate::models::{
-    AlertPayload, AlertTaskItem, AppSettings, AppStateData, ClipboardStagedItem, HotkeyStatus,
-    HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult,
-    TagNotesPayload, UpdateItemPatch, UpdateSettingsPatch,
+    AlertPayload, AlertTaskItem, AppSettings, AppStateData, BackupResult, ClipboardStagedItem,
+    HotkeyStatus, HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, StorageInfo,
+    SwitchDirResult, TagNotesPayload, UndoResult, UpdateItemPatch, UpdateSettingsPatch,
 };
 use crate::spotlight::{ManagedSpotlight, QUICK_ADD_WINDOW_LABEL};
 use crate::storage::TodoStorage;
@@ -511,35 +511,93 @@ async fn pick_data_dir(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn open_data_dir(store: State<'_, ManagedStore>) -> Result<(), String> {
-    let dir = {
-        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-        guard.current_dir().clone()
-    };
-
+fn open_dir_in_os(dir: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         Command::new("explorer")
-            .arg(&dir)
+            .arg(dir)
             .spawn()
             .map_err(|e| format!("打开资源管理器失败: {}", e))?;
     }
     #[cfg(target_os = "macos")]
     {
         Command::new("open")
-            .arg(&dir)
+            .arg(dir)
             .spawn()
             .map_err(|e| format!("打开访达失败: {}", e))?;
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         Command::new("xdg-open")
-            .arg(&dir)
+            .arg(dir)
             .spawn()
             .map_err(|e| format!("打开目录失败: {}", e))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn open_data_dir(store: State<'_, ManagedStore>) -> Result<(), String> {
+    let dir = {
+        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.current_dir().clone()
+    };
+    open_dir_in_os(&dir)
+}
+
+#[tauri::command]
+async fn backup_data_dir(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+) -> Result<Option<BackupResult>, String> {
+    let start_dir = {
+        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard
+            .current_dir()
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| guard.current_dir().clone())
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("选择 TODOT 备份存放目录（将自动创建带时间戳的备份文件夹）");
+    if start_dir.exists() {
+        builder = builder.set_directory(start_dir);
+    }
+    builder.pick_folder(move |folder| {
+        let picked = folder.and_then(|fp| fp.into_path().ok());
+        let _ = tx.send(picked);
+    });
+
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let Some(dest_parent) = picked else {
+        return Ok(None);
+    };
+
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    let res = guard.backup_data_dir(&dest_parent)?;
+    Ok(Some(res))
+}
+
+#[tauri::command]
+fn open_last_backup_dir(store: State<'_, ManagedStore>) -> Result<(), String> {
+    let dir = {
+        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard
+            .last_backup_dir()
+            .cloned()
+            .ok_or_else(|| "尚未执行备份".to_string())?
+    };
+    if !dir.exists() {
+        return Err("备份目录已不存在".to_string());
+    }
+    open_dir_in_os(&dir)
 }
 
 #[tauri::command]
@@ -686,11 +744,11 @@ fn undo_action(
     window: WebviewWindow,
     store: State<'_, ManagedStore>,
     anim: State<'_, WindowAnimState>,
-) -> Result<Option<AppStateData>, String> {
+) -> Result<Option<UndoResult>, String> {
     let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
     let next = guard.undo()?;
-    if let Some(ref s) = next {
-        apply_all_window_state(&window, Some(&anim), &s.settings, true);
+    if let Some(ref res) = next {
+        apply_all_window_state(&window, Some(&anim), &res.state.settings, true);
     }
     Ok(next)
 }
@@ -1800,6 +1858,8 @@ pub fn run() {
             reset_data_dir,
             pick_data_dir,
             open_data_dir,
+            backup_data_dir,
+            open_last_backup_dir,
             read_clipboard_attachments,
             open_attachment,
             add_item,

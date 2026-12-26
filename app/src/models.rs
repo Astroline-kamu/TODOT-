@@ -181,6 +181,26 @@ pub struct SwitchDirResult {
     pub mode: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UndoResult {
+    pub state: AppStateData,
+    pub remaining: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupResult {
+    pub backup_dir: String,
+    pub folder_name: String,
+    pub db_size_bytes: u64,
+    pub image_count: usize,
+    pub file_count: usize,
+    pub draft_count: usize,
+    pub total_bytes: u64,
+    pub created_at: String,
+}
+
 /// 剪贴板解析结果（用于主页暂存或明细页直接贴入）
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

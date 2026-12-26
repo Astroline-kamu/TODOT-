@@ -68,6 +68,14 @@
       return invoke('open_data_dir');
     }
 
+    async backupDataDir() {
+      return invoke('backup_data_dir');
+    }
+
+    async openLastBackupDir() {
+      return invoke('open_last_backup_dir');
+    }
+
     async readClipboardAttachments() {
       return invoke('read_clipboard_attachments');
     }
