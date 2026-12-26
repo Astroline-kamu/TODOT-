@@ -79,7 +79,7 @@ All changes MUST uphold these three foundational requirements:
   3. Run `cargo test --lib` (must pass with **0 errors and 0 warnings**).
   4. Run `cargo build --release` in `app/` and verify `app/target/release/TODOT.exe`.
 - **Local Git Discipline**:
-  - Repository root is `D:\Backup\Documents\Code\demo\rust-todo` (`main` branch).
+  - Repository root is the project root (`main` branch).
   - Commit each completed feature/optimization as a focused, buildable commit using Conventional Commits (`feat(...)`, `fix(...)`, `perf(...)`, `docs(...)`, `chore(...)`).
   - Never commit `app/target/`, `app/gen/schemas/`, or local `*.db` runtime files.
   - When multiple agents/lines work in parallel in the same workspace, inspect `git status` / `git diff` before editing shared files and stage only your own intended changes.

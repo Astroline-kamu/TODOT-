@@ -1,7 +1,9 @@
 [package]
 name = "todot-desktop"
 version = "0.1.0"
-description = "TODOT — 朴素科幻桌面常驻小清单"
+description = "TODOT — A palindrome for closing the loop. Local-first understated sci-fi desktop todo & notepad."
+license = "MIT"
+repository = "https://github.com/Astroline-kamu/TODOT-"
 edition = "2021"
 rust-version = "1.95"
 

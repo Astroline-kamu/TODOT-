@@ -1,0 +1,128 @@
+<div align="center">
+
+# TODOT
+
+**English** | [简体中文](README.zh-CN.md)
+
+*A palindrome for closing the loop — begin with the end in mind; only what has both a beginning and an end comes to fruition.*
+
+[![Rust](https://img.shields.io/badge/Rust-1.95%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri)](https://v2.tauri.app/)
+[![SQLite](https://img.shields.io/badge/Storage-Local%20SQLite-003B57?style=flat-square&logo=sqlite)](https://www.sqlite.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-7FB2C9?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-555?style=flat-square)](#build-from-source)
+
+</div>
+
+---
+
+## Why `TODOT`?
+
+`T-O-D-O-T` is a **palindrome** — it begins with `TODO` and loops back to a deliberate close.
+
+Its symmetry comes from a quiet conviction: **begin with the end in mind; only endeavors with both a beginning and an end truly succeed.** From the moment an idea is captured, its deadline is already anchored. Unfinished items carry forward across days instead of disappearing overnight, overdue goals trigger unmistakable full-screen feedback, and every finished day leaves a permanent local record you can review and export.
+
+Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-desktop instrument with an understated aerospace sci-fi aesthetic (*"朴素的科幻"*).
+
+---
+
+## Key Features
+
+### Desktop Instrument Aesthetic & Ergonomics
+- **Understated Sci-Fi UI**: Dual themes (**Graphite** dark & **Ceramic** light), `LXGW WenKai` + `LXGW WenKai Mono` typography, corner calibration reticles, optional OS-native frosted glass (Windows 11 Acrylic / macOS `NSVisualEffectView`), and smooth cubic ease-out shade animation (`580 ↔ 90px` compact strip).
+- **1px Spectral Time Light Bars**:
+  - Top full-day progress rail shifting smoothly from teal (`00:00`) → yellow (`12:00`) → orange-red (`17:30`) → crimson (`24:00`).
+  - Per-card `1px` two-stop gradient progress bar tracking elapsed time from creation to deadline.
+- **Screen-Edge Auto-Docking & 4-Corner Resize**: Drag near the left, right, or top screen edge to auto-snap and retract into a `10px` luminous edge handle (hover to glide out). Drag any of the 4 corner brackets to resize freely (`300×320` to `960×1200`), with size and position persisted across restarts.
+
+### Instant Capture & Rich Attachments
+- **`Ctrl + Space` Spotlight Center Popup**: Customizable cross-platform global hotkey (`RegisterHotKey` on Windows, Carbon `RegisterEventHotKey` on macOS) opens a centered quick-input bar on your active monitor. Click outside or press `Esc` to dismiss — unfinished draft text, due time, priority, and pasted attachments persist to SQLite even if you quit the app.
+- **Auto-Expanding Multi-Line Input**: Starts as a sleek single-line bar and expands seamlessly when typing long text or pressing `Shift + Enter` (first line becomes the title, subsequent lines automatically populate item details).
+- **Native Clipboard Images & Files**: Press `Ctrl + V` / `Cmd + V` anywhere (main input, detail view, or Spotlight) to paste screenshots (`PNG` / `CF_DIB`) or local files copied in Windows Explorer / macOS Finder (`CF_HDROP` / `NSPasteboard`, zero-copy disk storage). Click any attached file to open with its system default app.
+
+### Precision Time, Alerts & Closure
+- **Custom 24-Hour Time Picker & Inline Calendar**: Completely replaces native `<input type="datetime-local">` with a keyboard/wheel-friendly `HH:MM` dial (type 4 digits like `1430` or scroll wheel), quick day pills (`Today / Tomorrow / Day After / Next Mon`), inline themed monthly calendar, 2×4 time slots, and relative shortcuts (`+30m / +1h / +2h / ±1d`).
+- **Smart `17:30` Rollover**: New tasks default to `17:30` today and automatically roll forward to **tomorrow `17:30`** once local time reaches `17:30`.
+- **Full-Screen Overdue HUD Alert**: When an unfinished goal reaches its deadline, a transparent full-screen perimeter warning (crimson breathing aura, corner HUD reticles, optional subtle Web Audio telemetry chime) appears on your active monitor with 1-click **Complete**, **Snooze +15m**, **Open Detail**, or **Esc** dismiss.
+- **Recurring Tasks**: Repeat rules (`Daily`, `Weekdays`, `Weekly`) that automatically spawn the next occurrence upon completion.
+
+### Tabbed Tag Notepad, Search, Review & Local-First Data
+- **Tabbed Tag Notepad (`记事`)**: Lightweight notepad view organized by horizontal Tag tabs (`+` inline create, double-click rename, undoable soft-delete, `Tab` indent, debounced SQLite auto-save, 1-click copy, `.txt/.md` export, and snippet-to-todo conversion).
+- **Daily Retention, Review & Export**:
+  - Historical unfinished tasks stay pinned in the top **Carryover** section until closed.
+  - **History (`历史`)** view preserves every recorded day with a **7 / 30-day pure-SVG review trend chart** and 1-click daily `.txt / .md` export or clipboard copy.
+  - **`Ctrl + F` Cross-Day Search**: Filter across titles, notes, and attachment filenames with status/date filters and match highlighting.
+- **Local-First & Resilient**:
+  - Data lives in local SQLite (`WAL` mode + incremental row writes + `WAL checkpoint` on clean exit). Defaults to `D:\TODOT` on Windows (`%APPDATA%\TODOT` fallback) and `~/Documents/TODOT` on macOS, freely switchable in Settings with auto-migration.
+  - Built-in **15-step undo stack**, **one-click directory backup**, **OS single-instance guard**, and **cross-platform login auto-start**.
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Scope | Action |
+| --- | --- | --- |
+| `Ctrl + Space` *(customizable)* | Global | Toggle centered Spotlight quick-input popup |
+| `Enter` / `Shift + Enter` | Quick-Add / Spotlight | Submit task / Insert newline (lines 2+ saved as detail notes) |
+| `Ctrl + V` / `Cmd + V` | Main / Detail / Spotlight | Paste clipboard screenshots or Explorer / Finder files |
+| `Ctrl + F` / `Cmd + F` | Main Window | Open cross-day search & filters |
+| `Alt + ←` / `Alt + →` | Detail View | Switch quickly to previous / next task |
+| `Ctrl + Z` / `Cmd + Z` | Main Window | Undo last action (15-step history) |
+| `Tab` | Tag Notepad | Insert 2-space indentation |
+| `Esc` | Any Subview / Overlay | Close current overlay / drawer / view cleanly |
+
+---
+
+## Project Structure
+
+```text
+.
+├── app/                   # Rust + Tauri v2 desktop application
+│   ├── src/
+│   │   ├── main.rs        # Binary entry point
+│   │   ├── lib.rs         # Tauri setup, tray, window lifecycle & IPC commands
+│   │   ├── instance.rs    # OS-level single-instance guard
+│   │   ├── autostart.rs   # Windows Registry / macOS LaunchAgents auto-start
+│   │   ├── storage.rs     # SQLite WAL persistence, incremental CRUD, backup & export
+│   │   ├── hotkey.rs      # Native Win32 / macOS Carbon global hotkey engine
+│   │   ├── spotlight.rs   # Centered quick-add Spotlight popup controller
+│   │   ├── dock.rs        # Screen-edge auto-snap & retract/hover-expand engine
+│   │   ├── alert.rs       # Overdue watcher & full-screen HUD alert overlay
+│   │   ├── clipboard.rs   # Native clipboard reader (images + file drops)
+│   │   └── models.rs      # Shared Serde IPC data models
+│   └── ui/                # Zero-framework vanilla HTML / CSS / JS frontend
+└── prototype/             # Early standalone HTML prototype (reference)
+```
+
+---
+
+## Build from Source
+
+### Prerequisites
+- **Rust** `1.95+` (keep `app/Cargo.lock` intact for reproducible builds)
+- **Windows**: Visual Studio Build Tools (MSVC) & WebView2 Runtime (pre-installed on Windows 10/11)
+- **macOS**: Xcode Command Line Tools (`xcode-select --install`)
+
+### Run Tests & Build Release Binary
+
+```bash
+cd app
+
+# Run Rust unit tests
+cargo test --lib
+
+# Build optimized release binary
+cargo build --release
+```
+
+Output binary:
+- **Windows**: `app/target/release/TODOT.exe`
+- **macOS**: `app/target/release/TODOT` (or bundle via `cargo tauri build`)
+
+> **Tip**: Install [LXGW WenKai](https://github.com/lxgw/LxgwWenKai) and `LXGW WenKai Mono` for the intended typography (gracefully falls back to system fonts if unavailable).
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

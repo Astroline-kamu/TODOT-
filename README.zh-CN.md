@@ -1,0 +1,128 @@
+<div align="center">
+
+# TODOT
+
+[English](README.md) | **简体中文**
+
+*事有回环，以终为始，有始有终方能成事。*
+
+[![Rust](https://img.shields.io/badge/Rust-1.95%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org/)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri)](https://v2.tauri.app/)
+[![SQLite](https://img.shields.io/badge/Storage-Local%20SQLite-003B57?style=flat-square&logo=sqlite)](https://www.sqlite.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-7FB2C9?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-555?style=flat-square)](#从源码构建)
+
+</div>
+
+---
+
+## 为什么叫 `TODOT`？
+
+`T-O-D-O-T` 是一个**回文（Palindrome）**——前起 `TODO`（起念、记录），后以 `T` 收束成环。
+
+取此回环，源于一个简单的愿景：**以终为始，事情有始有终，才能成事。** 记下一件事的那一刻，它的截止刻度与终局便已锚定；没做完的事不会随日落悄悄消失，而是跨天留在顶部「遗留未完成」；到期必有提醒，落幕必留归档。
+
+**TODOT** 基于 **Rust + Tauri v2 + SQLite** 构建，是一款本地优先、常驻桌面的轻量待办与标签记事本，采用冷静克制的「**朴素的科幻**」航天仪器视觉语言。
+
+---
+
+## 核心特性
+
+### 桌面常驻美学与顺手交互
+- **朴素的科幻视觉**：深空石墨 / 月面浅瓷双主题，搭配霞鹜文楷（`LXGW WenKai`）与等宽字体、四角微校准刻线、Windows 11 亚克力 / macOS 毛玻璃与实底自由切换、丝滑的收起单行条动画（`580 ↔ 90px`）。
+- **1px 光谱时间光条**：
+  - 顶部全天进度光条随时间从蓝绿（`00:00`）→ 黄色（`12:00`）→ 橙红（`17:30`）→ 红色（`24:00`）平滑演进。
+  - 每张任务卡片底部配有 `1px` 双节点渐变进度条，直观映射从创建到截止的消耗比例。
+- **屏幕边缘自动吸附收起 & 四角自由缩放**：拖到任意屏幕的左 / 右 / 上边缘自动贴边吸附，移开鼠标平滑收进屏边仅留 `10px` 青色光学句柄，鼠标轻触即滑出；按住四角校准标即可自由拖大/拖小并持久化记忆尺寸。
+
+### 瞬时记录与原生剪贴板附件
+- **`Ctrl + Space` 类 macOS Spotlight 屏幕中心弹窗**：跨平台原生全局快捷键（Windows `RegisterHotKey` / macOS Carbon，可在设置页自定义录制），在当前工作的显示器屏幕中心上方瞬时弹出。点空白处或按 `Esc` 收起，未提交的文字、时间、重点标记与粘贴的附件全部持久化落盘，关闭软件重启仍完整保留。
+- **智能自适应大输入框**：短文字保持 `36px` 单行紧凑条，输入变长或 `Shift + Enter` 换行时自动平滑展开为全宽多行框（不打断中文输入法，且自动将首行存为标题、后续行写入明细）。
+- **剪贴板图片与文件直粘**：在主界面、明细页或 Spotlight 弹窗直接 `Ctrl + V` / `Cmd + V`，即可粘贴截图（`PNG` / `CF_DIB`）或资源管理器 / Finder 复制的单个/多个本地文件（零拷贝落盘），支持拖拽上传与点击调用系统默认程序打开。
+
+### 精准时间管理、全屏警示与闭环
+- **自研 24 小时制时间选择器 + 内置月历**：彻底告别难用的浏览器原生 `datetime-local`，提供支持鼠标滚轮与 4 位数字盲打自动跳格的 `HH:MM` 拨盘、高频日期胶囊（今天 / 明天 / 后天 / 下周一）、主题自适应内置月历、`2×4` 常用时刻矩阵以及相对此刻快捷项（`30分后 / 1小时后 / 2小时后 / ±1天`）。
+- **过 `17:30` 自动顺延**：新建任务默认截止 `17:30`，当前时间超过 `17:30` 自动顺延至**明天 `17:30`**。
+- **全局到期全屏特效警告**：任务到期未完成时，在当前工作屏幕弹出透明全屏边缘红光警戒框、扫描光带、四角 HUD 准星与克制的双音遥测提示音，支持一键**标记完成**、**延后 15 分钟**、**打开清单**或按 `Esc` 消除并返回原窗口。
+- **周期重复任务**：支持按「每日 / 工作日 / 每周」重复，勾选完成时自动生成下一期。
+
+### 标签页记事本、跨天检索与数据复盘
+- **Tag 标签页记事本（`记事`）**：横向 Tag 页签形态（默认 `随记`，点 `+` 新建、双击改名、点 `×` 软删可撤销），铺满全高的无干扰记事区支持 `Tab` 缩进、自动防抖增量保存、一键复制全文、导出 `.txt/.md`，以及选中内容一键「转待办」。
+- **每日留存、趋势复盘与导出**：
+  - 跨天未完成任务常驻顶部「遗留未完成」区块，直到闭环完成。
+  - **历史视图（`历史`）**完整保留每日数据，内置 **7 天 / 30 天纯 SVG 复盘趋势图**，支持按任意日期一键导出 `.txt / .md` 或复制当日文本（适合直接贴进日报）。
+  - **`Ctrl + F` 跨天全局检索**：按标题、明细、附件文件名实时筛选并高亮匹配项。
+- **本地优先与工程基线**：
+  - 数据全部保存在本地 SQLite（WAL 模式 + 单条增量写入 + 退出自动 `WAL checkpoint`），Windows 默认 `D:\TODOT`（不可用时回退 `%APPDATA%\TODOT`），macOS 默认 `~/Documents/TODOT`，支持在设置页随时切换目录并自动迁移数据与附件。
+  - 内置 **15 步撤销栈**、**一键完整备份**、**系统级防双开单实例保护**与**跨平台开机自启**。
+
+---
+
+## 常用快捷键
+
+| 快捷键 | 生效范围 | 功能说明 |
+| --- | --- | --- |
+| `Ctrl + Space` *（可自定义）* | 全局任意软件 | 唤起 / 收起屏幕中心 Spotlight 快速输入弹窗 |
+| `Enter` / `Shift + Enter` | 主输入框 / Spotlight | 提交创建 / 换行（首行存标题，次行起自动写入明细） |
+| `Ctrl + V` / `Cmd + V` | 主界面 / 明细页 / Spotlight | 直接粘贴剪贴板截图或资源管理器 / Finder 复制的文件 |
+| `Ctrl + F` / `Cmd + F` | 主窗口 | 打开跨天全局搜索与筛选 |
+| `Alt + ←` / `Alt + →` | 明细页 | 快速切换上一条 / 下一条待办 |
+| `Ctrl + Z` / `Cmd + Z` | 主窗口 | 撤销操作（最多 15 步） |
+| `Tab` | 标签页记事本 | 插入两空格缩进 |
+| `Esc` | 各弹窗 / 子视图 | 逐层收起选择器、预览层或返回主清单 |
+
+---
+
+## 目录结构
+
+```text
+.
+├── app/                   # Rust + Tauri v2 桌面端主工程
+│   ├── src/
+│   │   ├── main.rs        # 程序入口
+│   │   ├── lib.rs         # 窗口生命周期、托盘菜单与 IPC 命令注册
+│   │   ├── instance.rs    # 跨平台防双开单实例锁与已有窗口唤起
+│   │   ├── autostart.rs   # Windows 注册表 / macOS LaunchAgents 开机自启
+│   │   ├── storage.rs     # SQLite WAL 存储、增量读写、备份、导出与 Tag 记事
+│   │   ├── hotkey.rs      # 原生 Win32 / macOS Carbon 全局快捷键监听
+│   │   ├── spotlight.rs   # 屏幕中心 Spotlight 快速输入弹窗调度
+│   │   ├── dock.rs        # 屏幕边缘自动吸附与悬停划出引擎
+│   │   ├── alert.rs       # 后台到期巡检与全屏透明 HUD 警告层
+│   │   ├── clipboard.rs   # 原生剪贴板图片与文件列表读取
+│   │   └── models.rs      # 前后端通信数据结构
+│   └── ui/                # 零框架原生 HTML / CSS / JS 界面
+└── prototype/             # 早期独立 HTML 原型（参考留档）
+```
+
+---
+
+## 从源码构建
+
+### 环境要求
+- **Rust** `1.95+`（请保留 `app/Cargo.lock` 以确保依赖版本可复现）
+- **Windows**：Visual Studio Build Tools（MSVC）与 WebView2 Runtime（Win10/11 默认内置）
+- **macOS**：Xcode Command Line Tools（`xcode-select --install`）
+
+### 测试与发布编译
+
+```bash
+cd app
+
+# 运行单元测试
+cargo test --lib
+
+# 编译优化后的发布版程序
+cargo build --release
+```
+
+产物位置：
+- **Windows**：`app/target/release/TODOT.exe`
+- **macOS**：`app/target/release/TODOT`（或使用 `cargo tauri build` 打包 `.app / .dmg`）
+
+> **字体建议**：推荐在系统安装 [霞鹜文楷 (LXGW WenKai)](https://github.com/lxgw/LxgwWenKai) 及 `LXGW WenKai Mono` 以获得最佳排版观感（未安装时会自动优雅回退系统字体）。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
