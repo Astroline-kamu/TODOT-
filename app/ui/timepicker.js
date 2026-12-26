@@ -114,7 +114,6 @@
             <button type="button" class="tp-pill" data-tp-day="tomorrow">明天</button>
             <button type="button" class="tp-pill" data-tp-day="after">后天</button>
             <button type="button" class="tp-pill" data-tp-day="nextmon">下周一</button>
-            <button type="button" class="tp-pill tp-cal-btn" data-tp-act="toggle-cal">日历</button>
           </div>
 
           <!-- 内置可折叠月历 -->
@@ -155,7 +154,6 @@
         dateReadout: q('.tp-date-readout'),
         dateText: q('.tp-date-text'),
         calCaret: q('.tp-cal-caret'),
-        calBtn: q('.tp-cal-btn'),
         hourInput: q('[data-tp-hm="h"]'),
         minInput: q('[data-tp-hm="m"]'),
         calPanel: q('.tp-cal-panel'),
@@ -402,8 +400,8 @@
 
       this.el.dateText.textContent = formatReadableDate(dt, now);
       this.el.dateReadout.classList.toggle('is-overdue', dt.getTime() < now.getTime());
+      this.el.dateReadout.classList.toggle('cal-open', this.calendarOpen);
       this.el.calCaret.textContent = this.calendarOpen ? '▴' : '▾';
-      this.el.calBtn.classList.toggle('active', this.calendarOpen);
 
       if (document.activeElement !== this.el.hourInput) {
         this.el.hourInput.value = pad2(dt.getHours());

@@ -810,7 +810,9 @@ html[data-theme="ceramic"] .day-tick {
   transition: border-color 0.12s, color 0.12s;
 }
 
-.tp-date-readout:hover { border-color: var(--accent); }
+.tp-date-readout:hover,
+.tp-date-readout.cal-open { border-color: var(--accent); }
+.tp-date-readout.cal-open .tp-cal-caret { color: var(--accent); }
 .tp-date-readout.is-overdue { border-color: rgba(217, 130, 69, 0.5); color: var(--signal); }
 
 .tp-date-text {
@@ -894,7 +896,7 @@ html[data-theme="ceramic"] .day-tick {
 
 .tp-day-row {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
 }
 
