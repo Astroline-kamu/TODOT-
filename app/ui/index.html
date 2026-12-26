@@ -30,6 +30,13 @@
       </div>
 
       <div class="header-actions">
+        <button type="button" class="hdr-btn" id="btnSearch" title="全局搜索 (Ctrl+F)">
+          <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="20" y1="20" x2="16.5" y2="16.5"></line>
+          </svg>
+        </button>
+
         <button type="button" class="hdr-btn active" id="btnPin" title="窗口置顶">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="17" x2="12" y2="22"></line>
@@ -72,6 +79,35 @@
 
     <!-- ==================== 视图一：极简清单主视图 ==================== -->
     <div class="widget-body" id="listView">
+      <!-- 全局跨天检索栏（Ctrl+F 唤起，搜索全部历史标题、明细、附件文件名） -->
+      <div class="search-bar hidden" id="searchBar">
+        <div class="search-input-row">
+          <svg class="search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="20" y1="20" x2="16.5" y2="16.5"></line>
+          </svg>
+          <input
+            type="text"
+            id="searchInput"
+            class="search-input"
+            placeholder="跨天搜标题、明细、附件文件名..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="button" class="search-clear-btn hidden" id="btnSearchClear" title="清空关键词">×</button>
+          <button type="button" class="search-close-btn" id="btnSearchClose" title="关闭搜索 (Esc)">Esc</button>
+        </div>
+        <div class="search-filter-row">
+          <div class="search-scope-seg" id="searchScopeSeg">
+            <button type="button" class="search-scope-btn active" data-scope="all">全部</button>
+            <button type="button" class="search-scope-btn" data-scope="active">未完成</button>
+            <button type="button" class="search-scope-btn" data-scope="done">已完成</button>
+            <button type="button" class="search-scope-btn" data-scope="attach">含附件</button>
+          </div>
+          <span class="search-count" id="searchCount">00 条</span>
+        </div>
+      </div>
+
       <form class="add-wrap" id="addForm">
         <div class="add-row">
           <span class="input-prefix" aria-hidden="true">+</span>
@@ -118,6 +154,16 @@
       </form>
 
       <div class="list-scroll" id="listScroll">
+        <!-- 全局搜索结果区块（搜索开启时替代常规分栏） -->
+        <div class="search-results-section hidden" id="searchResultsSection">
+          <ul class="todo-list" id="searchResultList"></ul>
+          <div class="empty-tip hidden" id="searchEmptyTip">
+            <span class="empty-dot"></span>
+            <p class="empty-title">没有找到匹配的待办</p>
+            <p class="empty-sub">NO MATCHING RECORDS</p>
+          </div>
+        </div>
+
         <!-- 历史遗留未完成区块（跨天未做完的任务常驻提醒） -->
         <div class="carryover-section hidden" id="carryoverSection">
           <div class="section-head carryover-head">

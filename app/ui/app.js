@@ -27,7 +27,10 @@
   let noteDirty = false;
   let lastDeletedTagId = null;
   let selectedHistoryDate = '';
-  let detailReturnTarget = 'list'; // 'list' | 'history'
+  let searchOpen = false;
+  let searchQuery = '';
+  let searchScope = 'all'; // 'all' | 'active' | 'done' | 'attach'
+  let detailReturnTarget = 'list'; // 'list' | 'history' | 'search'
   let activeDetailId = null;
   let lastRenderedDetailId = null;
   let activeLightboxImageId = null;
@@ -52,6 +55,7 @@
     dayLightRail: $('dayLightRail'),
     dayLightFill: $('dayLightFill'),
     dayLightTip: $('dayLightTip'),
+    btnSearch: $('btnSearch'),
     btnPin: $('btnPin'),
     btnShade: $('btnShade'),
     btnTheme: $('btnTheme'),
@@ -59,6 +63,15 @@
     shadeBar: $('shadeBar'),
 
     listView: $('listView'),
+    searchBar: $('searchBar'),
+    searchInput: $('searchInput'),
+    btnSearchClear: $('btnSearchClear'),
+    btnSearchClose: $('btnSearchClose'),
+    searchScopeSeg: $('searchScopeSeg'),
+    searchCount: $('searchCount'),
+    searchResultsSection: $('searchResultsSection'),
+    searchResultList: $('searchResultList'),
+    searchEmptyTip: $('searchEmptyTip'),
     addForm: $('addForm'),
     addInput: $('addInput'),
     qaAttachBar: $('qaAttachBar'),
@@ -594,6 +607,13 @@
     const imgCount = Array.isArray(item.images) ? item.images.length : 0;
     const fileCount = Array.isArray(item.files) ? item.files.length : 0;
     const recurLbl = recurrenceLabel(item.recurrence);
+    const titleHtml = options.highlightTerms && options.highlightTerms.length
+      ? highlightText(item.text, options.highlightTerms)
+      : escapeHtml(item.text);
+    const snippetHtml = options.snippetHtml || '';
+    const dateBadge = options.showDateBadge && cDate
+      ? `<span class="search-date-tag" title="创建日期 ${escapeHtml(cDate)}">${escapeHtml(cDate === today ? '今天' : cDate.slice(5).replace('-', '.'))}</span>`
+      : '';
 
     return `
       <li class="todo-item ${item.done ? 'is-done' : ''} ${item.important && !item.done ? 'is-important' : ''} ${carry ? 'is-carryover' : ''}" data-id="${item.id}" draggable="${!item.done && options.draggable !== false}">
@@ -605,8 +625,10 @@
         </button>
 
         <div class="todo-main">
-          <span class="todo-text">${escapeHtml(item.text)}</span>
+          <span class="todo-text">${titleHtml}</span>
+          ${snippetHtml}
           <div class="todo-subline">
+            ${dateBadge}
             ${carry ? `<span class="sub-carry-tag">遗留${carryDays}天</span>` : ''}
             ${recurLbl ? `<span class="sub-recur-tag" title="周期重复：${recurLbl}（完成后自动生成下一期）">↻ ${recurLbl}</span>` : ''}
             <span class="sub-time" title="创建时间">${escapeHtml(ti.createdShort)}</span>
@@ -810,12 +832,141 @@
       .join('');
   }
 
+  function escapeRegExp(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function parseSearchTerms(q) {
+    return String(q || '')
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+  }
+
+  function highlightText(raw, terms) {
+    const safe = escapeHtml(raw);
+    if (!terms || !terms.length) return safe;
+    const pat = terms.map((t) => escapeRegExp(escapeHtml(t))).join('|');
+    if (!pat) return safe;
+    return safe.replace(new RegExp(`(${pat})`, 'gi'), '<mark class="search-hit">$1</mark>');
+  }
+
+  function buildSearchSnippet(item, terms) {
+    if (!terms.length) return '';
+    // 优先展示命中的附件文件名，再展示命中的明细片段
+    const attNames = [
+      ...(item.images || []).map((x) => x.name || ''),
+      ...(item.files || []).map((x) => x.name || '')
+    ].filter(Boolean);
+    const matchedAtts = attNames.filter((name) => {
+      const low = name.toLowerCase();
+      return terms.some((t) => low.includes(t));
+    });
+    if (matchedAtts.length) {
+      return `<div class="search-snippet"><span class="search-snippet-kind">附件</span>${highlightText(matchedAtts.slice(0, 2).join(' · '), terms)}</div>`;
+    }
+    const notes = String(item.notes || '').replace(/\s+/g, ' ').trim();
+    if (notes) {
+      const low = notes.toLowerCase();
+      let firstIdx = -1;
+      for (const t of terms) {
+        const idx = low.indexOf(t);
+        if (idx !== -1 && (firstIdx === -1 || idx < firstIdx)) firstIdx = idx;
+      }
+      if (firstIdx !== -1) {
+        const start = Math.max(0, firstIdx - 14);
+        const end = Math.min(notes.length, start + 52);
+        const excerpt = `${start > 0 ? '…' : ''}${notes.slice(start, end)}${end < notes.length ? '…' : ''}`;
+        return `<div class="search-snippet"><span class="search-snippet-kind">明细</span>${highlightText(excerpt, terms)}</div>`;
+      }
+    }
+    return '';
+  }
+
+  function computeSearchMatches() {
+    if (!state || !Array.isArray(state.items)) return [];
+    const terms = parseSearchTerms(searchQuery);
+    const filtered = state.items.filter((item) => {
+      if (searchScope === 'active' && item.done) return false;
+      if (searchScope === 'done' && !item.done) return false;
+      if (searchScope === 'attach') {
+        const cnt = (item.images ? item.images.length : 0) + (item.files ? item.files.length : 0);
+        if (cnt === 0) return false;
+      }
+      if (!terms.length) return true;
+      const haystack = [
+        item.text || '',
+        item.notes || '',
+        item.createdDate || '',
+        item.dueAt || '',
+        item.completedDate || '',
+        ...(item.images || []).map((x) => x.name || ''),
+        ...(item.files || []).map((x) => x.name || '')
+      ]
+        .join('\n')
+        .toLowerCase();
+      return terms.every((t) => haystack.includes(t));
+    });
+
+    // 排序：未完成优先（重点在前，按创建时间倒序），已完成按完成时间倒序
+    return filtered.sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      if (!a.done && a.important !== b.important) return a.important ? -1 : 1;
+      const keyA = a.done ? a.completedAt || a.createdAt || '' : a.createdAt || '';
+      const keyB = b.done ? b.completedAt || b.createdAt || '' : b.createdAt || '';
+      return keyB.localeCompare(keyA);
+    });
+  }
+
+  function renderSearchPanel() {
+    const terms = parseSearchTerms(searchQuery);
+    el.searchBar.classList.toggle('hidden', !searchOpen);
+    el.addForm.classList.toggle('hidden', searchOpen);
+    el.searchResultsSection.classList.toggle('hidden', !searchOpen);
+    el.btnSearch.classList.toggle('active', searchOpen);
+    if (!searchOpen) return;
+
+    if (document.activeElement !== el.searchInput && el.searchInput.value !== searchQuery) {
+      el.searchInput.value = searchQuery;
+    }
+    el.btnSearchClear.classList.toggle('hidden', !searchQuery);
+    el.searchScopeSeg.querySelectorAll('[data-scope]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.scope === searchScope);
+    });
+
+    const matches = computeSearchMatches();
+    el.searchCount.textContent = `${pad2(matches.length)} 条`;
+    el.searchResultList.innerHTML = matches
+      .map((it, idx) =>
+        itemHtml(it, idx, {
+          showIndex: false,
+          draggable: false,
+          showDateBadge: true,
+          highlightTerms: terms,
+          snippetHtml: buildSearchSnippet(it, terms)
+        })
+      )
+      .join('');
+    el.searchEmptyTip.classList.toggle('hidden', matches.length > 0);
+
+    el.carryoverSection.classList.add('hidden');
+    el.todayHead.classList.add('hidden');
+    el.activeList.innerHTML = '';
+    el.doneSection.classList.add('hidden');
+    el.emptyTip.classList.add('hidden');
+    el.footerCount.textContent = terms.length
+      ? `匹配 ${pad2(matches.length)} / 共 ${pad2(state.items.length)} 条`
+      : `全部留存 ${pad2(matches.length)} 条`;
+  }
+
   function render() {
     if (!state) return;
     const s = state.settings;
 
     document.documentElement.setAttribute('data-theme', s.theme === 'ceramic' ? 'ceramic' : 'graphite');
     el.btnPin.classList.toggle('active', Boolean(s.alwaysOnTop));
+    el.btnSearch.classList.toggle('active', Boolean(searchOpen && !s.shaded && !settingsOpen && !historyOpen && !notesOpen && !activeDetailId));
     el.widget.classList.toggle('is-translucent', Boolean(s.translucent));
     el.widget.classList.toggle('is-shaded', Boolean(s.shaded));
     el.shadeBar.classList.toggle('hidden', !s.shaded);
@@ -895,6 +1046,14 @@
 
     el.historyView.classList.add('hidden');
     el.listView.classList.remove('hidden');
+
+    if (searchOpen) {
+      renderSearchPanel();
+      return;
+    }
+    el.searchBar.classList.add('hidden');
+    el.addForm.classList.remove('hidden');
+    el.searchResultsSection.classList.add('hidden');
 
     if (s.hotkeyEnabled && s.quickAddHotkey) {
       el.addInput.placeholder = `记录待办 (${formatHotkeyShort(s.quickAddHotkey)})...`;
@@ -1397,6 +1556,7 @@
     notesOpen = true;
     historyOpen = false;
     settingsOpen = false;
+    searchOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
     renamingTagId = null;
@@ -1431,6 +1591,7 @@
     historyOpen = true;
     notesOpen = false;
     settingsOpen = false;
+    searchOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
     closeLightbox();
@@ -1450,6 +1611,7 @@
     settingsOpen = true;
     historyOpen = false;
     notesOpen = false;
+    searchOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
     closeLightbox();
@@ -1477,6 +1639,37 @@
       showUndo(String(err.message || err || '切换目录失败'), false);
     }
   }
+  async function openSearch() {
+    await flushPendingDetailEdit();
+    await flushActiveNoteNow();
+    cancelQuickAddSession();
+    setHotkeyRecordingMode(false);
+    if (state && state.settings && state.settings.shaded) {
+      state = await store.updateSettings({ shaded: false });
+    }
+    settingsOpen = false;
+    historyOpen = false;
+    notesOpen = false;
+    activeDetailId = null;
+    lastRenderedDetailId = null;
+    closeLightbox();
+    searchOpen = true;
+    render();
+    requestAnimationFrame(() => {
+      el.searchInput.focus();
+      el.searchInput.select();
+    });
+  }
+
+  function closeSearch() {
+    if (!searchOpen) return;
+    searchOpen = false;
+    searchQuery = '';
+    searchScope = 'all';
+    el.searchInput.value = '';
+    render();
+  }
+
   function openDetail(id, fromView = 'list') {
     cancelQuickAddSession();
     detailReturnTarget = fromView;
@@ -1490,8 +1683,12 @@
     activeDetailId = null;
     lastRenderedDetailId = null;
     historyOpen = detailReturnTarget === 'history';
+    searchOpen = detailReturnTarget === 'search';
     closeLightbox();
     render();
+    if (searchOpen) {
+      requestAnimationFrame(() => el.searchInput.focus());
+    }
   }
 
   async function openLightbox(imageId) {
@@ -1552,6 +1749,46 @@
     });
     document.documentElement.addEventListener('mouseleave', () => {
       store.setDockHover(false).catch(() => {});
+    });
+
+    el.btnSearch.addEventListener('click', () => {
+      if (searchOpen && !settingsOpen && !historyOpen && !notesOpen && !activeDetailId) {
+        closeSearch();
+      } else {
+        openSearch();
+      }
+    });
+
+    el.searchInput.addEventListener('input', () => {
+      searchQuery = el.searchInput.value;
+      renderSearchPanel();
+    });
+
+    el.searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        const firstLi = el.searchResultList.querySelector('.todo-item');
+        if (firstLi) {
+          e.preventDefault();
+          openDetail(firstLi.dataset.id, 'search');
+        }
+      }
+    });
+
+    el.btnSearchClear.addEventListener('click', () => {
+      searchQuery = '';
+      el.searchInput.value = '';
+      renderSearchPanel();
+      el.searchInput.focus();
+    });
+
+    el.btnSearchClose.addEventListener('click', closeSearch);
+
+    el.searchScopeSeg.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-scope]');
+      if (!btn) return;
+      searchScope = btn.dataset.scope || 'all';
+      renderSearchPanel();
+      el.searchInput.focus();
     });
 
     el.btnPin.addEventListener('click', async () => {
@@ -2174,6 +2411,7 @@
     el.carryoverList.addEventListener('click', listClick);
     el.activeList.addEventListener('click', listClick);
     el.doneList.addEventListener('click', listClick);
+    el.searchResultList.addEventListener('click', makeListClickHandler('search'));
     el.historyItemList.addEventListener('click', makeListClickHandler('history'));
 
     const bindReorder = (listEl) => {
@@ -2327,7 +2565,7 @@
 
     document.addEventListener('paste', async (e) => {
       if (settingsOpen || notesOpen) return;
-      if (document.activeElement === el.setDbDirInput) return;
+      if (document.activeElement === el.setDbDirInput || document.activeElement === el.searchInput) return;
 
       const cd = e.clipboardData;
       const dtFiles = [];
@@ -2509,6 +2747,12 @@
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        await openSearch();
+        return;
+      }
+
       if (e.key === 'Escape') {
         if (!el.imageLightbox.classList.contains('hidden')) {
           closeLightbox();
@@ -2520,6 +2764,8 @@
           closeNotes();
         } else if (historyOpen) {
           closeHistory();
+        } else if (searchOpen) {
+          closeSearch();
         } else if (!el.qaTimeBar.classList.contains('hidden')) {
           el.qaTimeBar.classList.add('hidden');
         } else if (quickAddSessionActive && !el.addInput.value.trim() && qaStagedAttachments.length === 0) {
