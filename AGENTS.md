@@ -1,0 +1,85 @@
+# AGENTS.md — TODOT Engineering Guide & Mandatory Baselines
+
+This document defines the architecture, conventions, and **non-negotiable engineering baselines** for **TODOT** (`rust-todo`), a cross-platform always-on-desktop Todo application built with Rust (Tauri v2) + SQLite. Every agent or developer adding features or refactors to this repository MUST follow these rules.
+
+---
+
+## 1. Repository Layout
+
+- `app/` — Primary Rust + Tauri v2 desktop application (`TODOT.exe` on Windows, `TODOT.app` on macOS).
+  - `src/main.rs` — Binary entry point (`todot_desktop_lib::run()`).
+  - `src/lib.rs` — Tauri app builder, window lifecycle, system tray, and IPC command registration.
+  - `src/instance.rs` — OS-level single-instance lock & existing-window activation (**P0 baseline**).
+  - `src/autostart.rs` — Cross-platform login auto-start (`HKCU\...\Run` on Windows, `LaunchAgents` on macOS) (**P0 baseline**).
+  - `src/models.rs` — Serde data models (`camelCase` JSON over Tauri IPC).
+  - `src/storage.rs` — SQLite WAL database, migrations, incremental CRUD, daily retention (`daily_logs`, `item_events`), draft/attachment storage, daily `.txt` export.
+  - `src/hotkey.rs` — Native global hotkey listener (Win32 `RegisterHotKey`, macOS Carbon `RegisterEventHotKey`, default `Ctrl+Space`).
+  - `src/spotlight.rs` — Centered quick-add Spotlight popup (`quick-add` window, solid high-contrast surface, persistent drafts).
+  - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
+  - `src/alert.rs` — Background overdue watcher and full-screen transparent HUD warning overlay (`alert-overlay` window).
+  - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
+  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `backend.js`, `app.js`, `timepicker.js`, `spotlight.*`, `alert.*`).
+- `prototype/` — Legacy standalone HTML prototype (keep intact as reference; active product work targets `app/`).
+
+---
+
+## 2. Mandatory P0 Engineering Baselines (基本要求)
+
+All changes MUST uphold these three foundational requirements:
+
+### 2.1 Single-Instance Protection (防双开)
+- Before opening SQLite (`TodoStorage::init()`), registering global hotkeys, or building Tauri windows, `run()` MUST acquire the OS single-instance lock (`instance::acquire_single_instance()`).
+- If another TODOT instance is already running:
+  - Signal the existing instance to restore, un-dock (if retracted at a screen edge), show (if hidden in system tray), and focus its `"main"` window.
+  - Exit cleanly (`return`) immediately without touching `todot.db` or competing for `Ctrl+Space`.
+- The single-instance guard MUST remain alive for the entire lifetime of `app.run(...)`.
+
+### 2.2 Cross-Platform Login Auto-Start (开机自启动)
+- TODOT is an always-on-desktop utility and MUST provide a real OS-backed `开机自动启动` toggle in Settings (`get_autostart_status` / `set_autostart`).
+  - **Windows**: `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` value `TODOT` pointing to the quoted `current_exe()` path (direct `advapi32.dll` FFI, zero extra crates).
+  - **macOS**: `~/Library/LaunchAgents/com.todot.desktop.plist` (`RunAtLoad = true`).
+- Always read truth directly from the OS registry/LaunchAgent so UI stays consistent if the user toggles startup in Task Manager / Login Items.
+- If auto-start is enabled at launch (outside `cargo test`), silently refresh the stored executable path if the binary was moved.
+
+### 2.3 Debounced Editing & Incremental SQLite Writes (编辑防抖与增量持久化)
+- **Frontend Debounce + Guaranteed Flush**:
+  - Every high-frequency text input (`detailTitle`, `detailNotes`, `mainDraft`, `spotlight` draft, `tag_notes` editor, or any future inline editor) MUST debounce backend IPC writes (`140–250ms`) rather than firing on every keystroke.
+  - Pending debounced edits MUST flush immediately on `blur`, switching items/tabs/views, submitting/deleting the active item, `visibilitychange (hidden)`, and `beforeunload`.
+- **Backend Incremental SQLite Mutations**:
+  - Single-record edits (`update_item`, `toggle_done`, `toggle_important`, `snooze_item`, `tag_notes`, single settings keys) MUST execute targeted SQL (`UPDATE ... WHERE id = ?`) instead of calling full-database rewrite `save_state_to_db()`.
+  - Only recompute `daily_logs` when date/completion/due state actually changes (`done` or `due_at` mutated), NOT on title/notes/important edits.
+  - Reserve full-state rewrite `save_state_to_db()` strictly for initial seeding, directory migration, and full-snapshot `undo()`.
+  - Never lose data on shutdown: keep SQLite WAL enabled, preserve soft-deleted rows (`deleted_at`) & event telemetry (`item_events`), and execute `PRAGMA wal_checkpoint(TRUNCATE)` on clean exit (`RunEvent::Exit` and tray Quit).
+
+---
+
+## 3. Aesthetic, UX & Cross-Platform Conventions
+
+- **Design Language**: "朴素的科幻" (understated aerospace-instrument aesthetic) — calm, compact, zero visual bloat.
+- **Typography**: `LXGW WenKai` (`霞鹜文楷`) for UI/body text, `LXGW WenKai Mono` (`霞鹜文楷等宽`) for timestamps, counters, and telemetry.
+- **Themes**: Dual theme (`graphite` dark / `ceramic` light) via `html[data-theme]`. Every new view or component MUST support both themes cleanly.
+- **Time UX**:
+  - Always use the built-in 24-hour `TodotTimePicker` (`ui/timepicker.js`) — **NEVER** reintroduce native `<input type="datetime-local">`.
+  - Default due time is `17:30` today, automatically rolling to **tomorrow `17:30`** once local time reaches or passes `17:30`.
+- **Cross-Platform Hygiene**:
+  - Gate all Win32 / macOS APIs cleanly behind `#[cfg(target_os = "windows")]` and `#[cfg(target_os = "macos")]` with safe fallbacks for non-Windows/macOS targets.
+  - Prefer lightweight OS FFI / `std` over adding heavy Cargo crates.
+  - Any new secondary Tauri window MUST be added to `app/capabilities/default.json` `"windows"` and handled explicitly in `on_window_event` (never let secondary window `Moved`/`Resized`/`CloseRequested` interfere with `"main"`).
+
+---
+
+## 4. Build, Test & Git Workflow
+
+- **Rust MSRV / Lockfile Constraint**:
+  - Local toolchain is `rustc 1.95.0` (`rust-version = "1.95"` in `app/Cargo.toml`).
+  - **NEVER delete `app/Cargo.lock`** or upgrade `cargo-platform` to `0.3.5` (requires `rustc 1.97`; `Cargo.lock` pins `0.3.2`).
+- **Pre-Build Checklist on Windows**:
+  1. Validate modified JS files (`node --check`) and verify every `$('id')` matches an `id="..."` in its HTML file.
+  2. Stop any running `TODOT.exe` before building release (`Stop-Process -Name 'TODOT' -Force -ErrorAction SilentlyContinue`) to avoid MSVC linker `Access is denied (os error 5)`.
+  3. Run `cargo test --lib` (must pass with **0 errors and 0 warnings**).
+  4. Run `cargo build --release` in `app/` and verify `app/target/release/TODOT.exe`.
+- **Local Git Discipline**:
+  - Repository root is `D:\Backup\Documents\Code\demo\rust-todo` (`main` branch).
+  - Commit each completed feature/optimization as a focused, buildable commit using Conventional Commits (`feat(...)`, `fix(...)`, `perf(...)`, `docs(...)`, `chore(...)`).
+  - Never commit `app/target/`, `app/gen/schemas/`, or local `*.db` runtime files.
+  - When multiple agents/lines work in parallel in the same workspace, inspect `git status` / `git diff` before editing shared files and stage only your own intended changes.
