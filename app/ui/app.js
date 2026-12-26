@@ -12,6 +12,9 @@
   let state = null;
   let storageInfo = null;
   let hotkeyInfo = null;
+  let autostartEnabled = false;
+  let detailSaveTimer = null;
+  let pendingDetailPatch = null; // { id, text?, notes? }
   let hotkeyRecording = false;
   let quickAddSessionActive = false;
   let settingsOpen = false;
@@ -133,6 +136,7 @@
     setPinToggle: $('setPinToggle'),
     setTransToggle: $('setTransToggle'),
     setDockToggle: $('setDockToggle'),
+    setAutostartToggle: $('setAutostartToggle'),
     btnResetWinSize: $('btnResetWinSize'),
     statDays: $('statDays'),
     statActive: $('statActive'),
@@ -679,6 +683,7 @@
 
   function stepDetail(delta) {
     if (!activeDetailId || !state) return;
+    flushPendingDetailEdit();
     const ordered = getOrderedAll();
     if (ordered.length <= 1) return;
     const idx = ordered.findIndex((x) => x.id === activeDetailId);
@@ -929,6 +934,53 @@
     } catch (_e) {}
   }
 
+  async function refreshAutostartInfo() {
+    try {
+      autostartEnabled = Boolean(await store.getAutostartStatus());
+    } catch (_e) {}
+  }
+
+  function scheduleDetailEdit(itemId, patch) {
+    if (!itemId) return;
+    if (pendingDetailPatch && pendingDetailPatch.id !== itemId) {
+      flushPendingDetailEdit();
+    }
+    pendingDetailPatch = Object.assign(pendingDetailPatch || { id: itemId }, patch);
+    if (detailSaveTimer) clearTimeout(detailSaveTimer);
+    detailSaveTimer = setTimeout(() => {
+      detailSaveTimer = null;
+      flushPendingDetailEdit();
+    }, 250);
+  }
+
+  async function flushPendingDetailEdit() {
+    if (detailSaveTimer) {
+      clearTimeout(detailSaveTimer);
+      detailSaveTimer = null;
+    }
+    if (!pendingDetailPatch) return;
+    const payload = pendingDetailPatch;
+    pendingDetailPatch = null;
+    const patch = {};
+    if (typeof payload.text === 'string') patch.text = payload.text;
+    if (typeof payload.notes === 'string') patch.notes = payload.notes;
+    if (!Object.keys(patch).length) return;
+    try {
+      const next = await store.update(payload.id, patch, false);
+      // 若写入途中用户又继续输入，保留新输入态不回滚内存文本
+      if (next) {
+        if (pendingDetailPatch && pendingDetailPatch.id === payload.id) {
+          const cur = next.items.find((x) => x.id === payload.id);
+          if (cur) {
+            if (typeof pendingDetailPatch.text === 'string') cur.text = pendingDetailPatch.text;
+            if (typeof pendingDetailPatch.notes === 'string') cur.notes = pendingDetailPatch.notes;
+          }
+        }
+        state = next;
+      }
+    } catch (_e) {}
+  }
+
   function isMacPlatform() {
     return (storageInfo && storageInfo.platform === 'macOS') || /Mac/i.test(navigator.platform || '');
   }
@@ -1119,6 +1171,9 @@
     const dockOn = s.edgeDockEnabled !== false;
     el.setDockToggle.classList.toggle('active', dockOn);
     el.setDockToggle.textContent = dockOn ? '已开启' : '已关闭';
+
+    el.setAutostartToggle.classList.toggle('active', Boolean(autostartEnabled));
+    el.setAutostartToggle.textContent = autostartEnabled ? '已开启' : '未开启';
 
     const ww = Math.round(s.windowWidth || 340);
     const wh = Math.round(s.windowHeight || 580);
@@ -1317,6 +1372,7 @@
   }
 
   async function openNotes() {
+    await flushPendingDetailEdit();
     cancelQuickAddSession();
     setHotkeyRecordingMode(false);
     notesOpen = true;
@@ -1349,6 +1405,7 @@
   }
 
   function openHistory() {
+    flushPendingDetailEdit();
     flushActiveNoteNow();
     cancelQuickAddSession();
     setHotkeyRecordingMode(false);
@@ -1367,6 +1424,7 @@
   }
 
   async function openSettings() {
+    await flushPendingDetailEdit();
     flushActiveNoteNow();
     cancelQuickAddSession();
     setHotkeyRecordingMode(false);
@@ -1376,7 +1434,7 @@
     activeDetailId = null;
     lastRenderedDetailId = null;
     closeLightbox();
-    await Promise.all([refreshStorageInfo(), refreshHotkeyInfo()]);
+    await Promise.all([refreshStorageInfo(), refreshHotkeyInfo(), refreshAutostartInfo()]);
     render();
   }
 
@@ -1409,6 +1467,7 @@
   }
 
   function closeDetail() {
+    flushPendingDetailEdit();
     activeDetailId = null;
     lastRenderedDetailId = null;
     historyOpen = detailReturnTarget === 'history';
@@ -1838,6 +1897,16 @@
       render();
     });
 
+    el.setAutostartToggle.addEventListener('click', async () => {
+      try {
+        autostartEnabled = Boolean(await store.setAutostart(!autostartEnabled));
+        renderSettingsView();
+        showUndo(autostartEnabled ? '已开启开机自动启动' : '已关闭开机自动启动', false);
+      } catch (err) {
+        showUndo(String(err.message || err || '切换开机自启失败'), false);
+      }
+    });
+
     el.btnResetWinSize.addEventListener('click', async () => {
       state = await store.resetWindowSize();
       render();
@@ -2087,18 +2156,26 @@
 
     el.btnDetailDone.addEventListener('click', async () => {
       if (!activeDetailId) return;
+      await flushPendingDetailEdit();
       state = await store.toggleDone(activeDetailId);
       render();
     });
 
     el.btnDetailStar.addEventListener('click', async () => {
       if (!activeDetailId) return;
+      await flushPendingDetailEdit();
       state = await store.toggleImportant(activeDetailId);
       render();
     });
 
     el.btnDetailDel.addEventListener('click', async () => {
       if (!activeDetailId) return;
+      // 丢弃针对即将删除条目的未落盘防抖补丁，避免删后再触发多余更新
+      if (detailSaveTimer) {
+        clearTimeout(detailSaveTimer);
+        detailSaveTimer = null;
+      }
+      pendingDetailPatch = null;
       const targetId = activeDetailId;
       activeDetailId = null;
       lastRenderedDetailId = null;
@@ -2107,19 +2184,40 @@
       showUndo('已删除一条待办');
     });
 
-    el.detailTitle.addEventListener('input', async () => {
+    el.detailTitle.addEventListener('input', () => {
       autoResizeTitle();
       if (!activeDetailId) return;
       const val = el.detailTitle.value.trim();
       if (!val) return;
-      state = await store.update(activeDetailId, { text: val });
+      const cur = state && state.items.find((x) => x.id === activeDetailId);
+      if (cur) cur.text = val;
+      scheduleDetailEdit(activeDetailId, { text: val });
     });
 
-    el.detailNotes.addEventListener('input', async () => {
+    el.detailTitle.addEventListener('blur', () => {
+      flushPendingDetailEdit();
+    });
+
+    el.detailNotes.addEventListener('input', () => {
       if (!activeDetailId) return;
       const val = el.detailNotes.value;
       el.detailNotesLen.textContent = `${val.length} 字`;
-      state = await store.update(activeDetailId, { notes: val });
+      const cur = state && state.items.find((x) => x.id === activeDetailId);
+      if (cur) cur.notes = val;
+      scheduleDetailEdit(activeDetailId, { notes: val });
+    });
+
+    el.detailNotes.addEventListener('blur', () => {
+      flushPendingDetailEdit();
+    });
+
+    window.addEventListener('beforeunload', () => {
+      flushPendingDetailEdit();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingDetailEdit();
+      }
     });
 
     // 附件上传 / 拖拽 / 剪贴板粘贴（支持图片 + 任意文件，主列表与明细页均可直接 Ctrl+V）
@@ -2437,6 +2535,7 @@
   // 供全屏警告浮窗点击"打开清单"后直达对应任务明细
   window.__todotOpenItem = function (itemId) {
     if (!state) return;
+    flushPendingDetailEdit();
     cancelQuickAddSession();
     setHotkeyRecordingMode(false);
     settingsOpen = false;
@@ -2509,7 +2608,7 @@
 
   async function init() {
     state = await store.getState();
-    await Promise.all([refreshStorageInfo(), refreshHotkeyInfo()]);
+    await Promise.all([refreshStorageInfo(), refreshHotkeyInfo(), refreshAutostartInfo()]);
     updateClock();
     setInterval(() => {
       updateClock();

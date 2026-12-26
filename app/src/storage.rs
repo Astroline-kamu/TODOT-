@@ -1010,6 +1010,74 @@ impl TodoStorage {
         Ok(self.state.clone())
     }
 
+    /// 增量更新单条待办主字段（O(1) 主键更新，不重写其他条目、图片表和文件表）
+    fn persist_single_item_by_id(
+        &mut self,
+        id: &str,
+        refresh_daily_logs: bool,
+    ) -> Result<AppStateData, String> {
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
+            if item.created_date.is_empty() {
+                item.created_date = date_part(&item.created_at);
+            }
+            if item.done && item.completed_at.is_empty() {
+                item.completed_at = now_local_str();
+            }
+            if !item.done {
+                item.completed_at.clear();
+                item.completed_date.clear();
+            } else if item.completed_date.is_empty() {
+                item.completed_date = date_part(&item.completed_at);
+            }
+
+            self.conn
+                .execute(
+                    "UPDATE items SET
+                       text = ?1,
+                       notes = ?2,
+                       due_at = ?3,
+                       created_at = ?4,
+                       created_date = ?5,
+                       completed_at = ?6,
+                       completed_date = ?7,
+                       done = ?8,
+                       important = ?9,
+                       sort_order = ?10
+                     WHERE id = ?11 AND deleted_at = ''",
+                    params![
+                        item.text,
+                        item.notes,
+                        item.due_at,
+                        item.created_at,
+                        item.created_date,
+                        item.completed_at,
+                        item.completed_date,
+                        if item.done { 1 } else { 0 },
+                        if item.important { 1 } else { 0 },
+                        item.order,
+                        item.id,
+                    ],
+                )
+                .map_err(|e| format!("增量更新待办失败: {}", e))?;
+        }
+        if refresh_daily_logs {
+            self.state.daily_logs = sync_daily_logs(&self.conn, &self.state.items)?;
+        }
+        Ok(self.state.clone())
+    }
+
+    /// 增量保存设置表（避免切换主题/置顶/折叠时整库重写全部待办与附件）
+    fn persist_settings_only(&mut self) -> Result<AppStateData, String> {
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| format!("开启设置事务失败: {}", e))?;
+        save_settings_in_tx(&tx, &self.state.settings)?;
+        tx.commit()
+            .map_err(|e| format!("提交设置事务失败: {}", e))?;
+        Ok(self.state.clone())
+    }
+
     pub fn current_dir(&self) -> &PathBuf {
         &self.data_dir
     }
@@ -1377,10 +1445,55 @@ impl TodoStorage {
 
         self.remember_undo();
         if let Some(item) = self.state.items.iter_mut().find(|x| x.id == item_id) {
+            let tx = self
+                .conn
+                .transaction()
+                .map_err(|e| format!("开启附件事务失败: {}", e))?;
+            {
+                let mut img_stmt = tx
+                    .prepare(
+                        "INSERT INTO item_images (id, item_id, name, file_name, mime, added_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    )
+                    .map_err(|e| e.to_string())?;
+                for img in &new_imgs {
+                    img_stmt
+                        .execute(params![
+                            img.id,
+                            item.id,
+                            img.name,
+                            img.file_name,
+                            img.mime,
+                            img.added_at,
+                        ])
+                        .map_err(|e| e.to_string())?;
+                }
+                let mut file_stmt = tx
+                    .prepare(
+                        "INSERT INTO item_files (id, item_id, name, file_name, mime, size_bytes, added_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    )
+                    .map_err(|e| e.to_string())?;
+                for f in &new_files {
+                    file_stmt
+                        .execute(params![
+                            f.id,
+                            item.id,
+                            f.name,
+                            f.file_name,
+                            f.mime,
+                            f.size_bytes as i64,
+                            f.added_at,
+                        ])
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            tx.commit()
+                .map_err(|e| format!("提交附件事务失败: {}", e))?;
             item.images.extend(new_imgs);
             item.files.extend(new_files);
         }
-        self.persist()
+        Ok(self.state.clone())
     }
 
     pub fn update_item(
@@ -1394,21 +1507,27 @@ impl TodoStorage {
         }
         let mut due_changed_to: Option<String> = None;
         let mut done_event: Option<&'static str> = None;
+        let mut mutated = false;
         if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
             if let Some(text) = patch.text {
                 let clean = text.trim().to_string();
-                if !clean.is_empty() {
+                if !clean.is_empty() && item.text != clean {
                     item.text = clean;
+                    mutated = true;
                 }
             }
             if let Some(notes) = patch.notes {
-                item.notes = notes;
+                if item.notes != notes {
+                    item.notes = notes;
+                    mutated = true;
+                }
             }
             if let Some(due_at) = patch.due_at {
                 if item.due_at != due_at {
                     due_changed_to = Some(due_at.clone());
+                    item.due_at = due_at;
+                    mutated = true;
                 }
-                item.due_at = due_at;
             }
             if let Some(done) = patch.done {
                 if item.done != done {
@@ -1423,13 +1542,21 @@ impl TodoStorage {
                         item.completed_date.clear();
                         done_event = Some("reopened");
                     }
+                    mutated = true;
                 }
             }
             if let Some(important) = patch.important {
-                item.important = important;
+                if item.important != important {
+                    item.important = important;
+                    mutated = true;
+                }
             }
         }
-        let res = self.persist()?;
+        if !mutated {
+            return Ok(self.state.clone());
+        }
+        let need_daily_refresh = due_changed_to.is_some() || done_event.is_some();
+        let res = self.persist_single_item_by_id(id, need_daily_refresh)?;
         if let Some(new_due) = due_changed_to {
             append_event(&self.conn, id, "due_changed", &new_due);
         }
@@ -1455,7 +1582,7 @@ impl TodoStorage {
                 ev = Some("reopened");
             }
         }
-        let res = self.persist()?;
+        let res = self.persist_single_item_by_id(id, true)?;
         if let Some(event_type) = ev {
             append_event(&self.conn, id, event_type, "");
         }
@@ -1467,16 +1594,23 @@ impl TodoStorage {
         if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
             item.important = !item.important;
         }
-        self.persist()
+        self.persist_single_item_by_id(id, false)
     }
 
     pub fn remove_item(&mut self, id: &str) -> Result<AppStateData, String> {
         if let Some(idx) = self.state.items.iter().position(|x| x.id == id) {
             self.remember_undo();
             self.state.items.remove(idx);
-            let res = self.persist()?;
+            let now_str = now_local_str();
+            self.conn
+                .execute(
+                    "UPDATE items SET deleted_at = ?1 WHERE id = ?2",
+                    params![now_str, id],
+                )
+                .map_err(|e| format!("软删除待办失败: {}", e))?;
+            self.state.daily_logs = sync_daily_logs(&self.conn, &self.state.items)?;
             append_event(&self.conn, id, "deleted", "");
-            return Ok(res);
+            return Ok(self.state.clone());
         }
         Ok(self.state.clone())
     }
@@ -1493,11 +1627,24 @@ impl TodoStorage {
             self.remember_undo();
             let moved = sorted.remove(f);
             sorted.insert(t, moved);
-            for (idx, item) in sorted.iter_mut().enumerate() {
-                item.order = idx as i32;
+            let tx = self
+                .conn
+                .transaction()
+                .map_err(|e| format!("开启排序事务失败: {}", e))?;
+            {
+                let mut stmt = tx
+                    .prepare("UPDATE items SET sort_order = ?1 WHERE id = ?2")
+                    .map_err(|e| e.to_string())?;
+                for (idx, item) in sorted.iter_mut().enumerate() {
+                    item.order = idx as i32;
+                    stmt.execute(params![item.order, item.id])
+                        .map_err(|e| e.to_string())?;
+                }
             }
+            tx.commit()
+                .map_err(|e| format!("提交排序事务失败: {}", e))?;
             self.state.items = sorted;
-            return self.persist();
+            return Ok(self.state.clone());
         }
         Ok(self.state.clone())
     }
@@ -1507,7 +1654,13 @@ impl TodoStorage {
         if let Some(item) = self.state.items.iter_mut().find(|x| x.id == item_id) {
             item.images.retain(|img| img.id != image_id);
         }
-        self.persist()
+        self.conn
+            .execute(
+                "DELETE FROM item_images WHERE id = ?1 AND item_id = ?2",
+                params![image_id, item_id],
+            )
+            .map_err(|e| format!("移除图片记录失败: {}", e))?;
+        Ok(self.state.clone())
     }
 
     pub fn remove_file(&mut self, item_id: &str, file_id: &str) -> Result<AppStateData, String> {
@@ -1515,7 +1668,13 @@ impl TodoStorage {
         if let Some(item) = self.state.items.iter_mut().find(|x| x.id == item_id) {
             item.files.retain(|f| f.id != file_id);
         }
-        self.persist()
+        self.conn
+            .execute(
+                "DELETE FROM item_files WHERE id = ?1 AND item_id = ?2",
+                params![file_id, item_id],
+            )
+            .map_err(|e| format!("移除文件记录失败: {}", e))?;
+        Ok(self.state.clone())
     }
 
     pub fn read_image_data_url(&self, file_name: &str, mime: &str) -> Result<String, String> {
@@ -1578,7 +1737,7 @@ impl TodoStorage {
         if let Some(draft) = patch.main_draft_text {
             self.state.settings.main_draft_text = draft;
         }
-        self.persist()
+        self.persist_settings_only()
     }
 
     /// 延后某条待办的截止时间（以当前时间与原截止时间中较晚者为基准向后推迟 minutes 分钟）
@@ -1598,7 +1757,7 @@ impl TodoStorage {
             item.due_at = next_str.clone();
             new_due_for_event = Some(next_str);
         }
-        let res = self.persist()?;
+        let res = self.persist_single_item_by_id(id, true)?;
         if let Some(d) = new_due_for_event {
             append_event(&self.conn, id, "snoozed", &d);
         }
@@ -2309,6 +2468,86 @@ mod export_tests {
         assert_eq!(restored.notes.len(), 2);
         assert_eq!(restored.active_id, new_id_str);
         assert_eq!(restored.notes.iter().find(|n| n.id == new_id_str).unwrap().content, "第一行\n第二行");
+
+        drop(storage);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn incremental_item_update_preserves_attachments_and_persists() {
+        let tmp = std::env::temp_dir().join(format!("todot_inc_test_{}.db", new_id("db")));
+        let mut conn = open_and_init_db(&tmp).unwrap();
+        let mut seed = AppStateData {
+            items: vec![TodoItem {
+                id: "t_inc_1".to_string(),
+                text: "原标题".to_string(),
+                notes: "原明细".to_string(),
+                created_at: "2026-12-26T09:00".to_string(),
+                created_date: "2026-12-26".to_string(),
+                due_at: "2026-12-26T17:30".to_string(),
+                completed_at: String::new(),
+                completed_date: String::new(),
+                deleted_at: String::new(),
+                images: vec![ImageAttachment {
+                    id: "img_keep".to_string(),
+                    name: "demo.png".to_string(),
+                    file_name: "img_keep.png".to_string(),
+                    mime: "image/png".to_string(),
+                    added_at: "2026-12-26T09:01".to_string(),
+                }],
+                files: vec![FileAttachment {
+                    id: "fil_keep".to_string(),
+                    name: "spec.pdf".to_string(),
+                    file_name: "fil_keep.pdf".to_string(),
+                    mime: "application/pdf".to_string(),
+                    size_bytes: 1234,
+                    added_at: "2026-12-26T09:01".to_string(),
+                }],
+                done: false,
+                important: false,
+                order: 0,
+            }],
+            daily_logs: Vec::new(),
+            settings: AppSettings::default(),
+        };
+        save_state_to_db(&mut conn, &mut seed).unwrap();
+
+        let mut storage = TodoStorage {
+            bootstrap_file: tmp.clone(),
+            data_dir: tmp.parent().unwrap().to_path_buf(),
+            db_file: tmp.clone(),
+            images_dir: tmp.parent().unwrap().to_path_buf(),
+            files_dir: tmp.parent().unwrap().to_path_buf(),
+            drafts_dir: tmp.parent().unwrap().to_path_buf(),
+            conn,
+            state: seed,
+            undo_snapshot: None,
+        };
+
+        storage
+            .update_item(
+                "t_inc_1",
+                UpdateItemPatch {
+                    text: Some("增量新标题".to_string()),
+                    notes: Some("增量新明细\n第二行".to_string()),
+                    due_at: None,
+                    done: None,
+                    important: Some(true),
+                },
+                false,
+            )
+            .unwrap();
+
+        // 重新从磁盘数据库加载，校验增量更新落盘且原有图片/文件记录完好保留
+        let reloaded = load_state_from_db(&storage.conn).unwrap();
+        assert_eq!(reloaded.items.len(), 1);
+        assert_eq!(reloaded.items[0].text, "增量新标题");
+        assert_eq!(reloaded.items[0].notes, "增量新明细\n第二行");
+        assert!(reloaded.items[0].important);
+        assert_eq!(reloaded.items[0].images.len(), 1);
+        assert_eq!(reloaded.items[0].images[0].id, "img_keep");
+        assert_eq!(reloaded.items[0].files.len(), 1);
+        assert_eq!(reloaded.items[0].files[0].id, "fil_keep");
 
         drop(storage);
         let _ = fs::remove_file(&tmp);

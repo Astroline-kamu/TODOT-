@@ -1,7 +1,9 @@
 mod alert;
+mod autostart;
 mod clipboard;
 mod dock;
 mod hotkey;
+mod instance;
 mod models;
 mod spotlight;
 mod storage;
@@ -1076,6 +1078,16 @@ async fn export_tag_note_text(
 }
 
 #[tauri::command]
+fn get_autostart_status() -> bool {
+    autostart::is_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<bool, String> {
+    autostart::set_enabled(enabled)
+}
+
+#[tauri::command]
 fn open_spotlight(app: tauri::AppHandle) {
     trigger_spotlight(&app);
 }
@@ -1551,6 +1563,12 @@ fn is_position_on_any_monitor(window: &WebviewWindow, x: i32, y: i32) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // P0 基线：先获取跨平台单实例锁，二次启动直接唤醒已有窗口并安全退出，绝不触碰数据库或热键
+    let Some(single_instance) = instance::acquire_single_instance() else {
+        return;
+    };
+    autostart::sync_path_if_enabled();
+
     let mut storage = TodoStorage::init().expect("初始化 TODOT 本地 SQLite 数据库失败");
     let initial_state = storage.get_state();
     let initial_settings = initial_state.settings.clone();
@@ -1570,6 +1588,21 @@ pub fn run() {
         .manage(dock_state)
         .manage(spotlight_state)
         .setup(move |app| {
+            let app_for_activate = app.handle().clone();
+            single_instance.listen_activations(move || {
+                let h = app_for_activate.clone();
+                let _ = app_for_activate.run_on_main_thread(move || {
+                    dock::expand_if_retracted(&h);
+                    if let Some(win) = h.get_webview_window("main") {
+                        let _ = win.show();
+                        let _ = win.unminimize();
+                        hotkey::force_foreground_hwnd(window_hwnd(&win));
+                        let _ = win.set_focus();
+                    }
+                });
+            });
+            app.manage(single_instance);
+
             if let Some(win) = app.get_webview_window("main") {
                 let anim = app.state::<WindowAnimState>();
                 apply_all_window_state(&win, Some(&anim), &initial_settings, false);
@@ -1806,6 +1839,8 @@ pub fn run() {
             hide_spotlight,
             resize_spotlight,
             open_spotlight,
+            get_autostart_status,
+            set_autostart,
             get_daily_export_text,
             export_daily_text,
             get_tag_notes,

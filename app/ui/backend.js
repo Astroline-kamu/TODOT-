@@ -202,6 +202,14 @@
       return invoke('open_spotlight');
     }
 
+    async getAutostartStatus() {
+      return invoke('get_autostart_status');
+    }
+
+    async setAutostart(enabled) {
+      return invoke('set_autostart', { enabled });
+    }
+
     async getDailyExportText(date = '') {
       return invoke('get_daily_export_text', { date: date || null });
     }
