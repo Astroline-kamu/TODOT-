@@ -50,6 +50,10 @@ pub struct TodoItem {
     pub important: bool,
     #[serde(default)]
     pub order: i32,
+    #[serde(default)]
+    pub recurrence: String,
+    #[serde(default)]
+    pub recurrence_spawned_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,6 +237,7 @@ pub struct UpdateItemPatch {
     pub due_at: Option<String>,
     pub done: Option<bool>,
     pub important: Option<bool>,
+    pub recurrence: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

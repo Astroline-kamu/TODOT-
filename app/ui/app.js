@@ -159,6 +159,7 @@
     detailTitle: $('detailTitle'),
     detailCarryTag: $('detailCarryTag'),
     detailTimePickerMount: $('detailTimePickerMount'),
+    detailRecurrenceSeg: $('detailRecurrenceSeg'),
     detailCreatedText: $('detailCreatedText'),
     detailDueFullText: $('detailDueFullText'),
     detailCompletedText: $('detailCompletedText'),
@@ -255,6 +256,13 @@
 
   function sameDay(a, b) {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  }
+
+  function recurrenceLabel(rec) {
+    if (rec === 'daily') return '每日';
+    if (rec === 'weekdays') return '工作日';
+    if (rec === 'weekly') return '每周';
+    return '';
   }
 
   function formatCompactDateTime(str) {
@@ -585,6 +593,7 @@
     const hasNotes = Boolean(item.notes && item.notes.trim());
     const imgCount = Array.isArray(item.images) ? item.images.length : 0;
     const fileCount = Array.isArray(item.files) ? item.files.length : 0;
+    const recurLbl = recurrenceLabel(item.recurrence);
 
     return `
       <li class="todo-item ${item.done ? 'is-done' : ''} ${item.important && !item.done ? 'is-important' : ''} ${carry ? 'is-carryover' : ''}" data-id="${item.id}" draggable="${!item.done && options.draggable !== false}">
@@ -599,6 +608,7 @@
           <span class="todo-text">${escapeHtml(item.text)}</span>
           <div class="todo-subline">
             ${carry ? `<span class="sub-carry-tag">遗留${carryDays}天</span>` : ''}
+            ${recurLbl ? `<span class="sub-recur-tag" title="周期重复：${recurLbl}（完成后自动生成下一期）">↻ ${recurLbl}</span>` : ''}
             <span class="sub-time" title="创建时间">${escapeHtml(ti.createdShort)}</span>
             ${item.dueAt ? `<span class="sub-sep">→</span><span class="sub-time ${ti.overdue ? 'is-overdue' : 'is-scheduled'}" title="预计截止">${escapeHtml(ti.dueShort)}</span>` : ''}
             ${ti.completedShort ? `<span class="sub-time is-completed" title="完成时间">✓ ${escapeHtml(ti.completedShort)}</span>` : ''}
@@ -758,6 +768,11 @@
     if (detailTimePicker) {
       detailTimePicker.setValue(effectiveDue, { resetCalendar: switchedItem });
     }
+
+    const curRec = item.recurrence || '';
+    el.detailRecurrenceSeg.querySelectorAll('[data-recur]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.recur === curRec);
+    });
 
     el.detailCreatedText.textContent = formatFullStamp(item.createdAt);
     el.detailDueFullText.textContent = item.dueAt ? formatFullStamp(item.dueAt) : '未设定';
@@ -1982,12 +1997,33 @@
       }
     });
 
+    async function handleToggleDoneWithFeedback(id, defaultToast = '') {
+      const prev = state && state.items.find((x) => x.id === id);
+      const prevSpawnedId = prev ? prev.recurrenceSpawnedId || '' : '';
+      const wasUndone = Boolean(prev && !prev.done);
+      state = await store.toggleDone(id);
+      render();
+      if (wasUndone && prev && prev.recurrence) {
+        const updated = state.items.find((x) => x.id === id);
+        const newSpawnId = updated ? updated.recurrenceSpawnedId || '' : '';
+        if (newSpawnId && newSpawnId !== prevSpawnedId) {
+          const spawned = state.items.find((x) => x.id === newSpawnId);
+          const dueLabel = spawned && spawned.dueAt ? formatCompactDateTime(spawned.dueAt) : '下一期';
+          lastDeletedTagId = null;
+          showUndo(`已完成 · 已自动生成下一期（${dueLabel}）`);
+          return;
+        }
+      }
+      if (defaultToast) {
+        lastDeletedTagId = null;
+        showUndo(defaultToast);
+      }
+    }
+
     el.shadeBar.addEventListener('click', async (e) => {
       const doneBtn = e.target.closest('[data-shade-done]');
       if (doneBtn) {
-        state = await store.toggleDone(doneBtn.dataset.shadeDone);
-        render();
-        showUndo('已完成');
+        await handleToggleDoneWithFeedback(doneBtn.dataset.shadeDone, '已完成');
         return;
       }
       if (e.target.closest('[data-expand]')) {
@@ -2120,8 +2156,7 @@
       const act = e.target.closest('[data-act]')?.dataset.act;
 
       if (act === 'toggle') {
-        state = await store.toggleDone(id);
-        render();
+        await handleToggleDoneWithFeedback(id);
       } else if (act === 'star') {
         state = await store.toggleImportant(id);
         render();
@@ -2190,8 +2225,18 @@
     el.btnDetailDone.addEventListener('click', async () => {
       if (!activeDetailId) return;
       await flushPendingDetailEdit();
-      state = await store.toggleDone(activeDetailId);
+      await handleToggleDoneWithFeedback(activeDetailId);
+    });
+
+    el.detailRecurrenceSeg.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-recur]');
+      if (!btn || !activeDetailId) return;
+      await flushPendingDetailEdit();
+      const rec = btn.dataset.recur || '';
+      state = await store.update(activeDetailId, { recurrence: rec }, true);
       render();
+      const lbl = recurrenceLabel(rec);
+      showUndo(lbl ? `已设为「${lbl}」重复，完成后自动生成下一期` : '已取消周期重复', false);
     });
 
     el.btnDetailStar.addEventListener('click', async () => {

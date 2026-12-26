@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chrono::{Duration, Local, NaiveDateTime, Timelike};
+use chrono::{Datelike, Duration, Local, NaiveDateTime, Timelike, Weekday};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -160,6 +160,59 @@ fn default_due_str() -> String {
     default_due_for_datetime(Local::now().naive_local())
 }
 
+fn normalize_recurrence(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "daily" => "daily",
+        "weekdays" => "weekdays",
+        "weekly" => "weekly",
+        _ => "",
+    }
+}
+
+fn compute_next_recurrence_due(
+    current_due: &str,
+    recurrence: &str,
+    now: NaiveDateTime,
+) -> Option<String> {
+    let rec = normalize_recurrence(recurrence);
+    if rec.is_empty() {
+        return None;
+    }
+    let due_dt = NaiveDateTime::parse_from_str(current_due.trim(), "%Y-%m-%dT%H:%M")
+        .ok()
+        .unwrap_or_else(|| {
+            now.date()
+                .and_hms_opt(17, 30, 0)
+                .unwrap_or(now)
+        });
+    let hh = due_dt.hour();
+    let mm = due_dt.minute();
+
+    let next_date = match rec {
+        "daily" => std::cmp::max(due_dt.date(), now.date()) + Duration::days(1),
+        "weekdays" => {
+            let mut d = std::cmp::max(due_dt.date(), now.date()) + Duration::days(1);
+            while matches!(d.weekday(), Weekday::Sat | Weekday::Sun) {
+                d += Duration::days(1);
+            }
+            d
+        }
+        "weekly" => {
+            let mut d = due_dt.date() + Duration::days(7);
+            while d <= now.date() {
+                d += Duration::days(7);
+            }
+            d
+        }
+        _ => return None,
+    };
+
+    let next_dt = next_date
+        .and_hms_opt(hh, mm, 0)
+        .unwrap_or_else(|| next_date.and_hms_opt(17, 30, 0).unwrap());
+    Some(next_dt.format("%Y-%m-%dT%H:%M").to_string())
+}
+
 fn new_id(prefix: &str) -> String {
     let raw = Uuid::new_v4().simple().to_string();
     format!("{}_{}", prefix, &raw[..10])
@@ -216,6 +269,8 @@ fn create_seed_state() -> AppStateData {
             done: false,
             important: true,
             order: 0,
+            recurrence: String::new(),
+            recurrence_spawned_id: String::new(),
         },
         TodoItem {
             id: new_id("t"),
@@ -232,6 +287,8 @@ fn create_seed_state() -> AppStateData {
             done: false,
             important: false,
             order: 1,
+            recurrence: String::new(),
+            recurrence_spawned_id: String::new(),
         },
         TodoItem {
             id: new_id("t"),
@@ -248,6 +305,8 @@ fn create_seed_state() -> AppStateData {
             done: false,
             important: false,
             order: 2,
+            recurrence: String::new(),
+            recurrence_spawned_id: String::new(),
         },
         TodoItem {
             id: new_id("t"),
@@ -264,6 +323,8 @@ fn create_seed_state() -> AppStateData {
             done: true,
             important: false,
             order: 3,
+            recurrence: String::new(),
+            recurrence_spawned_id: String::new(),
         },
     ];
 
@@ -299,18 +360,20 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
         PRAGMA foreign_keys = ON;
 
         CREATE TABLE IF NOT EXISTS items (
-            id             TEXT PRIMARY KEY,
-            text           TEXT NOT NULL,
-            notes          TEXT NOT NULL DEFAULT '',
-            due_at         TEXT NOT NULL DEFAULT '',
-            created_at     TEXT NOT NULL,
-            created_date   TEXT NOT NULL DEFAULT '',
-            completed_at   TEXT NOT NULL DEFAULT '',
-            completed_date TEXT NOT NULL DEFAULT '',
-            deleted_at     TEXT NOT NULL DEFAULT '',
-            done           INTEGER NOT NULL DEFAULT 0,
-            important      INTEGER NOT NULL DEFAULT 0,
-            sort_order     INTEGER NOT NULL DEFAULT 0
+            id                    TEXT PRIMARY KEY,
+            text                  TEXT NOT NULL,
+            notes                 TEXT NOT NULL DEFAULT '',
+            due_at                TEXT NOT NULL DEFAULT '',
+            created_at            TEXT NOT NULL,
+            created_date          TEXT NOT NULL DEFAULT '',
+            completed_at          TEXT NOT NULL DEFAULT '',
+            completed_date        TEXT NOT NULL DEFAULT '',
+            deleted_at            TEXT NOT NULL DEFAULT '',
+            done                  INTEGER NOT NULL DEFAULT 0,
+            important             INTEGER NOT NULL DEFAULT 0,
+            sort_order            INTEGER NOT NULL DEFAULT 0,
+            recurrence            TEXT NOT NULL DEFAULT '',
+            recurrence_spawned_id TEXT NOT NULL DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS item_images (
@@ -387,6 +450,14 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
         (
             "deleted_at",
             "ALTER TABLE items ADD COLUMN deleted_at TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "recurrence",
+            "ALTER TABLE items ADD COLUMN recurrence TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "recurrence_spawned_id",
+            "ALTER TABLE items ADD COLUMN recurrence_spawned_id TEXT NOT NULL DEFAULT ''",
         ),
     ] {
         if !table_has_column(&conn, "items", col)? {
@@ -596,7 +667,7 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
     {
         let mut stmt = conn
             .prepare(
-                "SELECT id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order
+                "SELECT id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id
                  FROM items
                  WHERE deleted_at = ''
                  ORDER BY sort_order ASC",
@@ -609,6 +680,7 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                 let created_date_raw: String = row.get(5)?;
                 let completed_at: String = row.get(6)?;
                 let completed_date_raw: String = row.get(7)?;
+                let rec_raw: String = row.get(12)?;
                 Ok(TodoItem {
                     id,
                     text: row.get(1)?,
@@ -632,6 +704,8 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                     done: row.get::<_, i64>(9)? != 0,
                     important: row.get::<_, i64>(10)? != 0,
                     order: row.get(11)?,
+                    recurrence: normalize_recurrence(&rec_raw).to_string(),
+                    recurrence_spawned_id: row.get(13)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -755,8 +829,8 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
     {
         let mut item_stmt = tx
             .prepare(
-                "INSERT INTO items (id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9, ?10, ?11)
+                "INSERT INTO items (id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT(id) DO UPDATE SET
                    text = excluded.text,
                    notes = excluded.notes,
@@ -768,7 +842,9 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
                    deleted_at = '',
                    done = excluded.done,
                    important = excluded.important,
-                   sort_order = excluded.sort_order",
+                   sort_order = excluded.sort_order,
+                   recurrence = excluded.recurrence,
+                   recurrence_spawned_id = excluded.recurrence_spawned_id",
             )
             .map_err(|e| e.to_string())?;
 
@@ -819,6 +895,8 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
                     if item.done { 1 } else { 0 },
                     if item.important { 1 } else { 0 },
                     item.order,
+                    normalize_recurrence(&item.recurrence),
+                    item.recurrence_spawned_id,
                 ])
                 .map_err(|e| e.to_string())?;
 
@@ -1048,8 +1126,10 @@ impl TodoStorage {
                        completed_date = ?7,
                        done = ?8,
                        important = ?9,
-                       sort_order = ?10
-                     WHERE id = ?11 AND deleted_at = ''",
+                       sort_order = ?10,
+                       recurrence = ?11,
+                       recurrence_spawned_id = ?12
+                     WHERE id = ?13 AND deleted_at = ''",
                     params![
                         item.text,
                         item.notes,
@@ -1061,6 +1141,8 @@ impl TodoStorage {
                         if item.done { 1 } else { 0 },
                         if item.important { 1 } else { 0 },
                         item.order,
+                        normalize_recurrence(&item.recurrence),
+                        item.recurrence_spawned_id,
                         item.id,
                     ],
                 )
@@ -1523,6 +1605,8 @@ impl TodoStorage {
             done: false,
             important: false,
             order: min_order - 1,
+            recurrence: String::new(),
+            recurrence_spawned_id: String::new(),
         };
         self.state.items.insert(0, item);
         let res = self.persist()?;
@@ -1658,19 +1742,112 @@ impl TodoStorage {
                     mutated = true;
                 }
             }
+            if let Some(recurrence) = patch.recurrence {
+                let norm = normalize_recurrence(&recurrence).to_string();
+                if item.recurrence != norm {
+                    item.recurrence = norm;
+                    mutated = true;
+                }
+            }
         }
         if !mutated {
             return Ok(self.state.clone());
         }
         let need_daily_refresh = due_changed_to.is_some() || done_event.is_some();
-        let res = self.persist_single_item_by_id(id, need_daily_refresh)?;
+        let mut res = self.persist_single_item_by_id(id, need_daily_refresh)?;
         if let Some(new_due) = due_changed_to {
             append_event(&self.conn, id, "due_changed", &new_due);
         }
         if let Some(ev) = done_event {
             append_event(&self.conn, id, ev, "");
+            if ev == "completed" && self.spawn_next_recurrence_if_needed(id)?.is_some() {
+                res = self.state.clone();
+            }
         }
         Ok(res)
+    }
+
+    /// 勾选完成周期任务时增量生成下一期任务（含防重检查：反复勾选/取消不会无限复制）
+    fn spawn_next_recurrence_if_needed(&mut self, source_id: &str) -> Result<Option<String>, String> {
+        let Some(src) = self.state.items.iter().find(|x| x.id == source_id).cloned() else {
+            return Ok(None);
+        };
+        if !src.done {
+            return Ok(None);
+        }
+        let rec = normalize_recurrence(&src.recurrence);
+        if rec.is_empty() {
+            return Ok(None);
+        }
+        if !src.recurrence_spawned_id.is_empty()
+            && self
+                .state
+                .items
+                .iter()
+                .any(|x| x.id == src.recurrence_spawned_id)
+        {
+            return Ok(None);
+        }
+        let Some(next_due) =
+            compute_next_recurrence_due(&src.due_at, rec, Local::now().naive_local())
+        else {
+            return Ok(None);
+        };
+
+        let now_str = now_local_str();
+        let next_id = new_id("t");
+        let min_order = self.state.items.iter().map(|i| i.order).min().unwrap_or(0);
+        let next_item = TodoItem {
+            id: next_id.clone(),
+            text: src.text,
+            notes: src.notes,
+            created_date: date_part(&now_str),
+            created_at: now_str,
+            due_at: next_due.clone(),
+            completed_at: String::new(),
+            completed_date: String::new(),
+            deleted_at: String::new(),
+            images: Vec::new(),
+            files: Vec::new(),
+            done: false,
+            important: src.important,
+            order: min_order - 1,
+            recurrence: rec.to_string(),
+            recurrence_spawned_id: String::new(),
+        };
+
+        self.conn
+            .execute(
+                "INSERT INTO items (id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', '', '', 0, ?7, ?8, ?9, '')",
+                params![
+                    next_item.id,
+                    next_item.text,
+                    next_item.notes,
+                    next_item.due_at,
+                    next_item.created_at,
+                    next_item.created_date,
+                    if next_item.important { 1 } else { 0 },
+                    next_item.order,
+                    next_item.recurrence,
+                ],
+            )
+            .map_err(|e| format!("生成下一期周期任务失败: {}", e))?;
+
+        self.conn
+            .execute(
+                "UPDATE items SET recurrence_spawned_id = ?1 WHERE id = ?2",
+                params![next_id, source_id],
+            )
+            .map_err(|e| format!("关联周期任务记录失败: {}", e))?;
+
+        if let Some(orig) = self.state.items.iter_mut().find(|x| x.id == source_id) {
+            orig.recurrence_spawned_id = next_id.clone();
+        }
+        self.state.items.insert(0, next_item);
+        self.state.daily_logs = sync_daily_logs(&self.conn, &self.state.items)?;
+        append_event(&self.conn, &next_id, "recurrence_spawned", &next_due);
+        Ok(Some(next_id))
     }
 
     pub fn toggle_done(&mut self, id: &str) -> Result<AppStateData, String> {
@@ -1689,9 +1866,12 @@ impl TodoStorage {
                 ev = Some("reopened");
             }
         }
-        let res = self.persist_single_item_by_id(id, true)?;
+        let mut res = self.persist_single_item_by_id(id, true)?;
         if let Some(event_type) = ev {
             append_event(&self.conn, id, event_type, "");
+            if event_type == "completed" && self.spawn_next_recurrence_if_needed(id)?.is_some() {
+                res = self.state.clone();
+            }
         }
         Ok(res)
     }
@@ -2502,6 +2682,8 @@ mod export_tests {
             done,
             important: imp,
             order: 0,
+            recurrence: String::new(),
+            recurrence_spawned_id: String::new(),
         }
     }
 
@@ -2614,6 +2796,8 @@ mod export_tests {
                 done: false,
                 important: false,
                 order: 0,
+                recurrence: String::new(),
+                recurrence_spawned_id: String::new(),
             }],
             daily_logs: Vec::new(),
             settings: AppSettings::default(),
@@ -2642,6 +2826,7 @@ mod export_tests {
                     due_at: None,
                     done: None,
                     important: Some(true),
+                    recurrence: None,
                 },
                 false,
             )
@@ -2769,5 +2954,107 @@ mod export_tests {
         drop(storage);
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn recurrence_next_due_handles_daily_weekdays_and_weekly_overdue() {
+        // 2026-12-25 是周五
+        let fri = NaiveDateTime::parse_from_str("2026-12-25T16:00", "%Y-%m-%dT%H:%M").unwrap();
+        assert_eq!(
+            compute_next_recurrence_due("2026-12-25T17:30", "daily", fri).as_deref(),
+            Some("2026-12-26T17:30")
+        );
+        // 工作日：周五完成后自动跳过周六周日到下周一 2026-12-28
+        assert_eq!(
+            compute_next_recurrence_due("2026-12-25T17:30", "weekdays", fri).as_deref(),
+            Some("2026-12-28T17:30")
+        );
+        // 每周：即使原截止日是周二 12-15（严重过期），在周五 12-25 完成仍保留周二并跳到下周二 12-29
+        assert_eq!(
+            compute_next_recurrence_due("2026-12-15T10:00", "weekly", fri).as_deref(),
+            Some("2026-12-29T10:00")
+        );
+        assert_eq!(
+            compute_next_recurrence_due("2026-12-25T17:30", "none", fri),
+            None
+        );
+    }
+
+    #[test]
+    fn completing_recurring_item_spawns_next_once_and_undo_reverts_both() {
+        let tmp = std::env::temp_dir().join(format!("todot_recur_{}.db", new_id("db")));
+        let conn = open_and_init_db(&tmp).unwrap();
+        let mut storage = TodoStorage {
+            bootstrap_file: tmp.clone(),
+            data_dir: tmp.parent().unwrap().to_path_buf(),
+            db_file: tmp.clone(),
+            images_dir: tmp.parent().unwrap().to_path_buf(),
+            files_dir: tmp.parent().unwrap().to_path_buf(),
+            drafts_dir: tmp.parent().unwrap().to_path_buf(),
+            conn,
+            state: AppStateData {
+                items: Vec::new(),
+                daily_logs: Vec::new(),
+                settings: AppSettings::default(),
+            },
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
+        };
+
+        let st = storage
+            .add_item_with_attachments(
+                "每日站会复盘".to_string(),
+                "核对阻塞项".to_string(),
+                "2026-12-26T17:30".to_string(),
+                Vec::new(),
+            )
+            .unwrap();
+        let orig_id = st.items[0].id.clone();
+        storage
+            .update_item(
+                &orig_id,
+                UpdateItemPatch {
+                    text: None,
+                    notes: None,
+                    due_at: None,
+                    done: None,
+                    important: Some(true),
+                    recurrence: Some("daily".to_string()),
+                },
+                true,
+            )
+            .unwrap();
+
+        // 勾选完成 -> 自动生成下一期
+        let after_done = storage.toggle_done(&orig_id).unwrap();
+        assert_eq!(after_done.items.len(), 2);
+        let orig = after_done.items.iter().find(|x| x.id == orig_id).unwrap();
+        assert!(orig.done);
+        assert!(!orig.recurrence_spawned_id.is_empty());
+        let spawned = after_done
+            .items
+            .iter()
+            .find(|x| x.id == orig.recurrence_spawned_id)
+            .unwrap();
+        assert!(!spawned.done);
+        assert_eq!(spawned.text, "每日站会复盘");
+        assert_eq!(spawned.notes, "核对阻塞项");
+        assert_eq!(spawned.recurrence, "daily");
+        assert!(spawned.important);
+
+        // 反复取消勾选并再次完成，不应重复生成第 3 条
+        storage.toggle_done(&orig_id).unwrap();
+        let after_redone = storage.toggle_done(&orig_id).unwrap();
+        assert_eq!(after_redone.items.len(), 2);
+
+        // 撤销 3 步（重勾 -> 取消勾 -> 首次勾选），恢复到未完成且仅 1 条状态
+        storage.undo().unwrap();
+        storage.undo().unwrap();
+        let reverted = storage.undo().unwrap().unwrap().state;
+        assert_eq!(reverted.items.len(), 1);
+        assert!(!reverted.items[0].done);
+
+        drop(storage);
+        let _ = fs::remove_file(&tmp);
     }
 }

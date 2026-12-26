@@ -337,6 +337,8 @@ mod tests {
             done,
             important: false,
             order: 0,
+            recurrence: String::new(),
+            recurrence_spawned_id: String::new(),
         }
     }
 
