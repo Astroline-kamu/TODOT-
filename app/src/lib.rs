@@ -25,7 +25,7 @@ use crate::hotkey::{ManagedHotkey, NativeHotkeyManager, QuickAddSession};
 use crate::models::{
     AlertPayload, AlertTaskItem, AppSettings, AppStateData, ClipboardStagedItem, HotkeyStatus,
     HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult,
-    UpdateItemPatch, UpdateSettingsPatch,
+    TagNotesPayload, UpdateItemPatch, UpdateSettingsPatch,
 };
 use crate::spotlight::{ManagedSpotlight, QUICK_ADD_WINDOW_LABEL};
 use crate::storage::TodoStorage;
@@ -955,6 +955,127 @@ async fn export_daily_text(
 }
 
 #[tauri::command]
+fn get_tag_notes(store: State<'_, ManagedStore>) -> Result<TagNotesPayload, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.get_tag_notes()
+}
+
+#[tauri::command]
+fn set_active_tag_note(store: State<'_, ManagedStore>, id: String) -> Result<(), String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.set_active_tag_note(&id)
+}
+
+#[tauri::command]
+fn create_tag_note(
+    store: State<'_, ManagedStore>,
+    name: String,
+) -> Result<TagNotesPayload, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.create_tag_note(name)
+}
+
+#[tauri::command]
+fn update_tag_note_content(
+    store: State<'_, ManagedStore>,
+    id: String,
+    content: String,
+) -> Result<String, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.update_tag_note_content(&id, content)
+}
+
+#[tauri::command]
+fn rename_tag_note(
+    store: State<'_, ManagedStore>,
+    id: String,
+    name: String,
+) -> Result<TagNotesPayload, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.rename_tag_note(&id, name)
+}
+
+#[tauri::command]
+fn delete_tag_note(
+    store: State<'_, ManagedStore>,
+    id: String,
+) -> Result<TagNotesPayload, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.delete_tag_note(&id)
+}
+
+#[tauri::command]
+fn restore_tag_note(
+    store: State<'_, ManagedStore>,
+    id: String,
+) -> Result<TagNotesPayload, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.restore_tag_note(&id)
+}
+
+#[tauri::command]
+async fn export_tag_note_text(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let (note, default_dir) = {
+        let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        let n = guard
+            .get_tag_note_by_id(&id)
+            .ok_or_else(|| "未找到该标签记事".to_string())?;
+        let dir = dirs::desktop_dir().unwrap_or_else(|| guard.current_dir().clone());
+        (n, dir)
+    };
+
+    let safe_name: String = note
+        .name
+        .chars()
+        .map(|c| {
+            if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let file_name = format!("TODOT-{}.txt", if safe_name.is_empty() { "记事" } else { &safe_name });
+    let header = format!(
+        "# {}\n更新于：{}\n========================================\n\n{}",
+        note.name,
+        note.updated_at.replace('T', " "),
+        note.content
+    );
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title("导出标签记事")
+        .set_file_name(&file_name)
+        .add_filter("文本文件 (*.txt)", &["txt"])
+        .add_filter("Markdown (*.md)", &["md"]);
+    if default_dir.exists() {
+        builder = builder.set_directory(default_dir);
+    }
+    builder.save_file(move |fp| {
+        let path = fp.and_then(|p| p.into_path().ok());
+        let _ = tx.send(path);
+    });
+
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if let Some(path) = picked {
+        std::fs::write(&path, header.as_bytes())
+            .map_err(|e| format!("写入导出文件失败: {}", e))?;
+        return Ok(Some(path.display().to_string()));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
 fn open_spotlight(app: tauri::AppHandle) {
     trigger_spotlight(&app);
 }
@@ -1687,6 +1808,14 @@ pub fn run() {
             open_spotlight,
             get_daily_export_text,
             export_daily_text,
+            get_tag_notes,
+            set_active_tag_note,
+            create_tag_note,
+            update_tag_note_content,
+            rename_tag_note,
+            delete_tag_note,
+            restore_tag_note,
+            export_tag_note_text,
             hide_to_tray,
         ])
         .build(tauri::generate_context!())

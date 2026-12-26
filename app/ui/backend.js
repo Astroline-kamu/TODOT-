@@ -210,6 +210,38 @@
       return invoke('export_daily_text', { date: date || null });
     }
 
+    async getTagNotes() {
+      return invoke('get_tag_notes');
+    }
+
+    async setActiveTagNote(id) {
+      return invoke('set_active_tag_note', { id });
+    }
+
+    async createTagNote(name) {
+      return invoke('create_tag_note', { name });
+    }
+
+    async updateTagNoteContent(id, content) {
+      return invoke('update_tag_note_content', { id, content });
+    }
+
+    async renameTagNote(id, name) {
+      return invoke('rename_tag_note', { id, name });
+    }
+
+    async deleteTagNote(id) {
+      return invoke('delete_tag_note', { id });
+    }
+
+    async restoreTagNote(id) {
+      return invoke('restore_tag_note', { id });
+    }
+
+    async exportTagNoteText(id) {
+      return invoke('export_tag_note_text', { id });
+    }
+
     async hideToTray() {
       return invoke('hide_to_tray');
     }

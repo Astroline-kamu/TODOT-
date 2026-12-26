@@ -12,8 +12,8 @@ use uuid::Uuid;
 use crate::clipboard::{guess_mime_from_ext, is_image_mime_or_ext};
 use crate::models::{
     AppSettings, AppStateData, DailySummary, DraftAttachment, FileAttachment, ImageAttachment,
-    PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult, TodoItem, UpdateItemPatch,
-    UpdateSettingsPatch,
+    PendingAttachmentInput, QuickDraft, StorageInfo, SwitchDirResult, TagNote, TagNotesPayload,
+    TodoItem, UpdateItemPatch, UpdateSettingsPatch,
 };
 
 const DB_FILENAME: &str = "todot.db";
@@ -354,6 +354,16 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
             event_date TEXT NOT NULL,
             event_at   TEXT NOT NULL,
             payload    TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE TABLE IF NOT EXISTS tag_notes (
+            id         TEXT PRIMARY KEY,
+            name       TEXT NOT NULL,
+            content    TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT NOT NULL DEFAULT ''
         );
         ",
     )
@@ -1126,6 +1136,39 @@ impl TodoStorage {
                     params![raw_draft],
                 );
             }
+            if let Ok(mut stmt) = self.conn.prepare(
+                "SELECT id, name, content, sort_order, created_at, updated_at, deleted_at FROM tag_notes",
+            ) {
+                if let Ok(rows) = stmt.query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i32>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                    ))
+                }) {
+                    for r in rows.flatten() {
+                        let _ = new_conn.execute(
+                            "INSERT OR REPLACE INTO tag_notes (id, name, content, sort_order, created_at, updated_at, deleted_at)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                            params![r.0, r.1, r.2, r.3, r.4, r.5, r.6],
+                        );
+                    }
+                }
+            }
+            if let Ok(active_tag) = self.conn.query_row(
+                "SELECT value FROM settings WHERE key = 'activeNoteTagId'",
+                [],
+                |row| row.get::<_, String>(0),
+            ) {
+                let _ = new_conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('activeNoteTagId', ?1)",
+                    params![active_tag],
+                );
+            }
             (migrating, "migrated".to_string())
         };
 
@@ -1835,6 +1878,206 @@ impl TodoStorage {
         let state = self.get_state();
         format_daily_text_from_items(&state.items, &target_date, &now_local_str())
     }
+
+    // ==================== 标签页记事本（tag_notes 增量读写） ====================
+
+    fn ensure_default_tag_note(&self) -> Result<(), String> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM tag_notes WHERE deleted_at = ''",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if count == 0 {
+            let now_str = now_local_str();
+            let id = new_id("tag");
+            self.conn
+                .execute(
+                    "INSERT INTO tag_notes (id, name, content, sort_order, created_at, updated_at, deleted_at)
+                     VALUES (?1, '随记', '', 0, ?2, ?2, '')",
+                    params![id, now_str],
+                )
+                .map_err(|e| format!("初始化默认记事标签失败: {}", e))?;
+        }
+        Ok(())
+    }
+
+    fn load_active_tag_notes(&self) -> Result<Vec<TagNote>, String> {
+        self.ensure_default_tag_note()?;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, name, content, sort_order, created_at, updated_at
+                 FROM tag_notes
+                 WHERE deleted_at = ''
+                 ORDER BY sort_order ASC, created_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(TagNote {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    content: row.get(2)?,
+                    order: row.get(3)?,
+                    created_at: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut notes = Vec::new();
+        for r in rows {
+            notes.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(notes)
+    }
+
+    fn read_saved_active_tag_id(&self) -> String {
+        self.conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'activeNoteTagId'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap_or_default()
+    }
+
+    fn write_saved_active_tag_id(&self, id: &str) {
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('activeNoteTagId', ?1)",
+            params![id],
+        );
+    }
+
+    fn build_tag_notes_payload(&self, preferred_active: Option<&str>) -> Result<TagNotesPayload, String> {
+        let notes = self.load_active_tag_notes()?;
+        let saved = preferred_active
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| self.read_saved_active_tag_id());
+        let active_id = if notes.iter().any(|n| n.id == saved) {
+            saved
+        } else {
+            notes.first().map(|n| n.id.clone()).unwrap_or_default()
+        };
+        if !active_id.is_empty() {
+            self.write_saved_active_tag_id(&active_id);
+        }
+        Ok(TagNotesPayload { notes, active_id })
+    }
+
+    pub fn get_tag_notes(&self) -> Result<TagNotesPayload, String> {
+        self.build_tag_notes_payload(None)
+    }
+
+    pub fn set_active_tag_note(&self, id: &str) -> Result<(), String> {
+        self.write_saved_active_tag_id(id);
+        Ok(())
+    }
+
+    pub fn create_tag_note(&self, raw_name: String) -> Result<TagNotesPayload, String> {
+        let clean = raw_name.trim().trim_start_matches('#').trim().to_string();
+        if clean.is_empty() {
+            return Err("标签名不能为空".to_string());
+        }
+        let existing = self.load_active_tag_notes()?;
+        if let Some(found) = existing.iter().find(|n| n.name == clean) {
+            return self.build_tag_notes_payload(Some(&found.id));
+        }
+
+        let max_order = existing.iter().map(|n| n.order).max().unwrap_or(-1);
+        let now_str = now_local_str();
+        let id = new_id("tag");
+        self.conn
+            .execute(
+                "INSERT INTO tag_notes (id, name, content, sort_order, created_at, updated_at, deleted_at)
+                 VALUES (?1, ?2, '', ?3, ?4, ?4, '')",
+                params![id, clean, max_order + 1, now_str],
+            )
+            .map_err(|e| format!("创建标签失败: {}", e))?;
+        self.build_tag_notes_payload(Some(&id))
+    }
+
+    pub fn update_tag_note_content(&self, id: &str, content: String) -> Result<String, String> {
+        let now_str = now_local_str();
+        self.conn
+            .execute(
+                "UPDATE tag_notes SET content = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at = ''",
+                params![content, now_str, id],
+            )
+            .map_err(|e| format!("保存记事内容失败: {}", e))?;
+        Ok(now_str)
+    }
+
+    pub fn rename_tag_note(&self, id: &str, raw_name: String) -> Result<TagNotesPayload, String> {
+        let clean = raw_name.trim().trim_start_matches('#').trim().to_string();
+        if clean.is_empty() {
+            return Err("标签名不能为空".to_string());
+        }
+        let now_str = now_local_str();
+        self.conn
+            .execute(
+                "UPDATE tag_notes SET name = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at = ''",
+                params![clean, now_str, id],
+            )
+            .map_err(|e| format!("重命名标签失败: {}", e))?;
+        self.build_tag_notes_payload(Some(id))
+    }
+
+    pub fn delete_tag_note(&self, id: &str) -> Result<TagNotesPayload, String> {
+        let existing = self.load_active_tag_notes()?;
+        let next_active = existing
+            .iter()
+            .position(|n| n.id == id)
+            .and_then(|idx| {
+                if idx + 1 < existing.len() {
+                    Some(existing[idx + 1].id.clone())
+                } else if idx > 0 {
+                    Some(existing[idx - 1].id.clone())
+                } else {
+                    None
+                }
+            });
+        let now_str = now_local_str();
+        self.conn
+            .execute(
+                "UPDATE tag_notes SET deleted_at = ?1 WHERE id = ?2",
+                params![now_str, id],
+            )
+            .map_err(|e| format!("删除标签失败: {}", e))?;
+        self.build_tag_notes_payload(next_active.as_deref())
+    }
+
+    pub fn restore_tag_note(&self, id: &str) -> Result<TagNotesPayload, String> {
+        self.conn
+            .execute(
+                "UPDATE tag_notes SET deleted_at = '' WHERE id = ?1",
+                params![id],
+            )
+            .map_err(|e| format!("恢复标签失败: {}", e))?;
+        self.build_tag_notes_payload(Some(id))
+    }
+
+    pub fn get_tag_note_by_id(&self, id: &str) -> Option<TagNote> {
+        self.conn
+            .query_row(
+                "SELECT id, name, content, sort_order, created_at, updated_at
+                 FROM tag_notes WHERE id = ?1 AND deleted_at = ''",
+                params![id],
+                |row| {
+                    Ok(TagNote {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        content: row.get(2)?,
+                        order: row.get(3)?,
+                        created_at: row.get(4)?,
+                        updated_at: row.get(5)?,
+                    })
+                },
+            )
+            .ok()
+    }
 }
 
 fn format_compact_stamp_for_export(dt: &str, ref_date: &str) -> String {
@@ -2021,5 +2264,53 @@ mod export_tests {
         assert_eq!(default_due_for_datetime(before), "2026-12-25T17:30");
         assert_eq!(default_due_for_datetime(exact), "2026-12-26T17:30");
         assert_eq!(default_due_for_datetime(late), "2026-12-26T17:30");
+    }
+
+    #[test]
+    fn tag_notes_table_crud_and_soft_delete_work() {
+        let tmp = std::env::temp_dir().join(format!("todot_tag_test_{}.db", new_id("db")));
+        let conn = open_and_init_db(&tmp).unwrap();
+        let storage = TodoStorage {
+            bootstrap_file: tmp.clone(),
+            data_dir: tmp.parent().unwrap().to_path_buf(),
+            db_file: tmp.clone(),
+            images_dir: tmp.parent().unwrap().to_path_buf(),
+            files_dir: tmp.parent().unwrap().to_path_buf(),
+            drafts_dir: tmp.parent().unwrap().to_path_buf(),
+            conn,
+            state: AppStateData {
+                items: Vec::new(),
+                daily_logs: Vec::new(),
+                settings: AppSettings::default(),
+            },
+            undo_snapshot: None,
+        };
+
+        let init = storage.get_tag_notes().unwrap();
+        assert_eq!(init.notes.len(), 1);
+        assert_eq!(init.notes[0].name, "随记");
+
+        let created = storage.create_tag_note("#私有化".to_string()).unwrap();
+        assert_eq!(created.notes.len(), 2);
+        let new_id_str = created.active_id.clone();
+        assert_eq!(created.notes.iter().find(|n| n.id == new_id_str).unwrap().name, "私有化");
+
+        storage.update_tag_note_content(&new_id_str, "第一行\n第二行".to_string()).unwrap();
+        let after_edit = storage.get_tag_note_by_id(&new_id_str).unwrap();
+        assert_eq!(after_edit.content, "第一行\n第二行");
+
+        let renamed = storage.rename_tag_note(&new_id_str, "部署记录".to_string()).unwrap();
+        assert_eq!(renamed.notes.iter().find(|n| n.id == new_id_str).unwrap().name, "部署记录");
+
+        let after_del = storage.delete_tag_note(&new_id_str).unwrap();
+        assert_eq!(after_del.notes.len(), 1);
+
+        let restored = storage.restore_tag_note(&new_id_str).unwrap();
+        assert_eq!(restored.notes.len(), 2);
+        assert_eq!(restored.active_id, new_id_str);
+        assert_eq!(restored.notes.iter().find(|n| n.id == new_id_str).unwrap().content, "第一行\n第二行");
+
+        drop(storage);
+        let _ = fs::remove_file(&tmp);
     }
 }

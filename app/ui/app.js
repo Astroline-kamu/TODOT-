@@ -16,6 +16,13 @@
   let quickAddSessionActive = false;
   let settingsOpen = false;
   let historyOpen = false;
+  let notesOpen = false;
+  let tagNotes = [];
+  let activeNoteTagId = '';
+  let renamingTagId = null;
+  let noteSaveTimer = null;
+  let noteDirty = false;
+  let lastDeletedTagId = null;
   let selectedHistoryDate = '';
   let detailReturnTarget = 'list'; // 'list' | 'history'
   let activeDetailId = null;
@@ -73,9 +80,22 @@
     doneList: $('doneList'),
     emptyTip: $('emptyTip'),
     footerCount: $('footerCount'),
+    btnOpenNotes: $('btnOpenNotes'),
     btnExportToday: $('btnExportToday'),
     btnOpenHistory: $('btnOpenHistory'),
     btnOpenSettings: $('btnOpenSettings'),
+
+    notesView: $('notesView'),
+    btnNotesBack: $('btnNotesBack'),
+    btnNoteCopy: $('btnNoteCopy'),
+    btnNoteExport: $('btnNoteExport'),
+    notesTagStrip: $('notesTagStrip'),
+    notesNewTagWrap: $('notesNewTagWrap'),
+    notesNewTagInput: $('notesNewTagInput'),
+    btnAddNoteTag: $('btnAddNoteTag'),
+    notesEditor: $('notesEditor'),
+    notesStatusText: $('notesStatusText'),
+    btnNoteToTodo: $('btnNoteToTodo'),
 
     historyView: $('historyView'),
     btnHistoryBack: $('btnHistoryBack'),
@@ -793,6 +813,7 @@
       el.detailView.classList.add('hidden');
       el.settingsView.classList.add('hidden');
       el.historyView.classList.add('hidden');
+      el.notesView.classList.add('hidden');
       const top = allActive[0];
       if (!top) {
         el.shadeBar.innerHTML = `<span class="shade-text" data-expand="1">今日全部完成</span><span class="shade-count" data-expand="1">展开</span>`;
@@ -814,6 +835,7 @@
       el.listView.classList.add('hidden');
       el.detailView.classList.add('hidden');
       el.historyView.classList.add('hidden');
+      el.notesView.classList.add('hidden');
       el.settingsView.classList.remove('hidden');
       renderSettingsView();
       return;
@@ -824,12 +846,22 @@
     if (inDetail) {
       el.listView.classList.add('hidden');
       el.historyView.classList.add('hidden');
+      el.notesView.classList.add('hidden');
       el.detailView.classList.remove('hidden');
       renderDetailView();
       return;
     }
 
     el.detailView.classList.add('hidden');
+    if (notesOpen) {
+      el.listView.classList.add('hidden');
+      el.historyView.classList.add('hidden');
+      el.notesView.classList.remove('hidden');
+      renderNotesView();
+      return;
+    }
+
+    el.notesView.classList.add('hidden');
     if (historyOpen) {
       el.listView.classList.add('hidden');
       el.historyView.classList.remove('hidden');
@@ -1165,10 +1197,163 @@
       : `<div class="empty-tip" style="padding:36px 12px"><p class="empty-title">当日暂无任务记录</p></div>`;
   }
 
-  function openHistory() {
+  /* ========================================================================
+     视图五：Tag 标签页记事本
+     ======================================================================== */
+  function getActiveTagNote() {
+    return tagNotes.find((n) => n.id === activeNoteTagId) || tagNotes[0] || null;
+  }
+
+  function updateNotesStatus(savingState = '') {
+    const text = el.notesEditor.value || '';
+    const chars = text.length;
+    const lines = text ? text.split('\n').length : 1;
+    const cur = getActiveTagNote();
+    let suffix = '';
+    if (savingState === 'saving') {
+      suffix = ' · 保存中...';
+    } else if (cur && cur.updatedAt) {
+      const hm = cur.updatedAt.split('T')[1] || '';
+      if (hm) suffix = ` · 已保存 ${hm}`;
+    }
+    el.notesStatusText.textContent = `${chars} 字 · ${lines} 行${suffix}`;
+  }
+
+  async function flushActiveNoteNow() {
+    if (noteSaveTimer) {
+      clearTimeout(noteSaveTimer);
+      noteSaveTimer = null;
+    }
+    if (!noteDirty || !activeNoteTagId) return;
+    const targetId = activeNoteTagId;
+    const content = el.notesEditor.value || '';
+    noteDirty = false;
+    try {
+      const updatedAt = await store.updateTagNoteContent(targetId, content);
+      const item = tagNotes.find((n) => n.id === targetId);
+      if (item) {
+        item.content = content;
+        if (updatedAt) item.updatedAt = updatedAt;
+      }
+      if (notesOpen && activeNoteTagId === targetId) {
+        updateNotesStatus();
+      }
+    } catch (_e) {}
+  }
+
+  function scheduleNoteSave() {
+    noteDirty = true;
+    const cur = getActiveTagNote();
+    if (cur) cur.content = el.notesEditor.value || '';
+    updateNotesStatus('saving');
+    if (noteSaveTimer) clearTimeout(noteSaveTimer);
+    noteSaveTimer = setTimeout(() => {
+      noteSaveTimer = null;
+      flushActiveNoteNow();
+    }, 240);
+  }
+
+  function applyTagNotesPayload(payload) {
+    if (!payload) return;
+    tagNotes = Array.isArray(payload.notes) ? payload.notes : [];
+    activeNoteTagId = payload.activeId || (tagNotes[0] ? tagNotes[0].id : '');
+  }
+
+  async function refreshTagNotes() {
+    try {
+      const payload = await store.getTagNotes();
+      applyTagNotesPayload(payload);
+    } catch (_e) {}
+  }
+
+  function renderNotesView(focusEditor = false) {
+    const cur = getActiveTagNote();
+    if (cur && cur.id !== activeNoteTagId) {
+      activeNoteTagId = cur.id;
+    }
+
+    el.notesTagStrip.innerHTML = tagNotes
+      .map((n) => {
+        const isAct = n.id === activeNoteTagId;
+        if (renamingTagId === n.id) {
+          return `<input type="text" class="notes-inline-input" data-rename-input="${n.id}" value="${escapeHtml(n.name)}" maxlength="24" autocomplete="off" />`;
+        }
+        return `
+          <div class="note-tab ${isAct ? 'active' : ''}" data-note-tab="${n.id}" title="单击切换 · 双击重命名">
+            ${isAct ? '<span class="note-tab-dot"></span>' : ''}
+            <span class="note-tab-name">${escapeHtml(n.name)}</span>
+            ${tagNotes.length > 1 ? `<button type="button" class="note-tab-del" data-del-tag="${n.id}" title="删除此标签页">×</button>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    if (renamingTagId) {
+      const inp = el.notesTagStrip.querySelector(`[data-rename-input="${renamingTagId}"]`);
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+    }
+
+    const activeContent = cur ? cur.content || '' : '';
+    if (el.notesEditor.dataset.boundTagId !== activeNoteTagId || document.activeElement !== el.notesEditor) {
+      el.notesEditor.value = activeContent;
+      el.notesEditor.dataset.boundTagId = activeNoteTagId;
+    }
+    el.notesEditor.placeholder = cur
+      ? `在「${cur.name}」中直接记录……（支持 Tab 缩进，输入即自动保存）`
+      : '直接开始记录……';
+
+    updateNotesStatus();
+
+    const activeTabEl = el.notesTagStrip.querySelector('.note-tab.active');
+    if (activeTabEl) {
+      activeTabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (focusEditor && !renamingTagId) {
+      requestAnimationFrame(() => el.notesEditor.focus());
+    }
+  }
+
+  async function openNotes() {
     cancelQuickAddSession();
-    hotkeyRecording = false;
+    setHotkeyRecordingMode(false);
+    notesOpen = true;
+    historyOpen = false;
+    settingsOpen = false;
+    activeDetailId = null;
+    lastRenderedDetailId = null;
+    renamingTagId = null;
+    closeLightbox();
+    await refreshTagNotes();
+    render();
+    requestAnimationFrame(() => el.notesEditor.focus());
+  }
+
+  async function closeNotes() {
+    await flushActiveNoteNow();
+    renamingTagId = null;
+    el.notesNewTagWrap.classList.add('hidden');
+    notesOpen = false;
+    render();
+  }
+
+  async function switchNoteTab(nextId) {
+    if (!nextId || nextId === activeNoteTagId) return;
+    await flushActiveNoteNow();
+    renamingTagId = null;
+    activeNoteTagId = nextId;
+    store.setActiveTagNote(nextId).catch(() => {});
+    renderNotesView(true);
+  }
+
+  function openHistory() {
+    flushActiveNoteNow();
+    cancelQuickAddSession();
+    setHotkeyRecordingMode(false);
     historyOpen = true;
+    notesOpen = false;
     settingsOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
@@ -1182,10 +1367,12 @@
   }
 
   async function openSettings() {
+    flushActiveNoteNow();
     cancelQuickAddSession();
-    hotkeyRecording = false;
+    setHotkeyRecordingMode(false);
     settingsOpen = true;
     historyOpen = false;
+    notesOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
     closeLightbox();
@@ -1204,7 +1391,7 @@
       const res = await store.setDataDir(rawDir);
       state = res.state;
       storageInfo = res.storage;
-      await refreshHotkeyInfo();
+      await Promise.all([refreshHotkeyInfo(), refreshTagNotes()]);
       render();
       if (res.mode === 'loaded') showUndo('已加载目标目录的本地数据库', false);
       else if (res.mode === 'migrated') showUndo('已将数据与图片迁移至新目录', false);
@@ -1342,6 +1529,229 @@
         showUndo(String(err.message || err || '复制失败'), false);
       }
     }
+
+    el.btnOpenNotes.addEventListener('click', openNotes);
+    el.btnNotesBack.addEventListener('click', closeNotes);
+
+    // Tag 标签页条交互：切换、双击改名、删除、滚轮横滑
+    el.notesTagStrip.addEventListener(
+      'wheel',
+      (e) => {
+        if (Math.abs(e.deltaY) > 0) {
+          e.preventDefault();
+          el.notesTagStrip.scrollLeft += e.deltaY;
+        }
+      },
+      { passive: false }
+    );
+
+    el.notesTagStrip.addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-del-tag]');
+      if (delBtn) {
+        e.stopPropagation();
+        const delId = delBtn.dataset.delTag;
+        const targetNote = tagNotes.find((n) => n.id === delId);
+        await flushActiveNoteNow();
+        try {
+          const payload = await store.deleteTagNote(delId);
+          applyTagNotesPayload(payload);
+          lastDeletedTagId = delId;
+          renderNotesView(true);
+          showUndo(`已移除标签「${targetNote ? targetNote.name : ''}」`);
+        } catch (err) {
+          showUndo(String(err.message || err || '删除标签失败'), false);
+        }
+        return;
+      }
+      const tab = e.target.closest('[data-note-tab]');
+      if (tab) {
+        await switchNoteTab(tab.dataset.noteTab);
+      }
+    });
+
+    el.notesTagStrip.addEventListener('dblclick', (e) => {
+      const tab = e.target.closest('[data-note-tab]');
+      if (!tab || e.target.closest('[data-del-tag]')) return;
+      renamingTagId = tab.dataset.noteTab;
+      renderNotesView(false);
+    });
+
+    const commitTagRename = async (inp) => {
+      if (!inp || !renamingTagId) return;
+      const targetId = renamingTagId;
+      const nextName = inp.value.trim();
+      renamingTagId = null;
+      if (!nextName) {
+        renderNotesView(true);
+        return;
+      }
+      try {
+        const payload = await store.renameTagNote(targetId, nextName);
+        applyTagNotesPayload(payload);
+      } catch (err) {
+        showUndo(String(err.message || err || '重命名失败'), false);
+      }
+      renderNotesView(true);
+    };
+
+    el.notesTagStrip.addEventListener('keydown', (e) => {
+      const inp = e.target.closest('[data-rename-input]');
+      if (!inp) return;
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        commitTagRename(inp);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        renamingTagId = null;
+        renderNotesView(true);
+      }
+    });
+
+    el.notesTagStrip.addEventListener('focusout', (e) => {
+      const inp = e.target.closest('[data-rename-input]');
+      if (inp && renamingTagId) {
+        commitTagRename(inp);
+      }
+    });
+
+    const openNewTagInput = () => {
+      el.notesNewTagWrap.classList.remove('hidden');
+      el.notesNewTagInput.value = '';
+      el.notesNewTagInput.focus();
+    };
+
+    const commitNewTag = async () => {
+      if (el.notesNewTagWrap.classList.contains('hidden')) return;
+      const name = el.notesNewTagInput.value.trim();
+      el.notesNewTagWrap.classList.add('hidden');
+      el.notesNewTagInput.value = '';
+      if (!name) {
+        el.notesEditor.focus();
+        return;
+      }
+      await flushActiveNoteNow();
+      try {
+        const payload = await store.createTagNote(name);
+        applyTagNotesPayload(payload);
+        lastDeletedTagId = null;
+        renderNotesView(true);
+      } catch (err) {
+        showUndo(String(err.message || err || '创建标签失败'), false);
+      }
+    };
+
+    el.btnAddNoteTag.addEventListener('click', () => {
+      if (el.notesNewTagWrap.classList.contains('hidden')) {
+        openNewTagInput();
+      } else {
+        commitNewTag();
+      }
+    });
+
+    el.notesNewTagInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        commitNewTag();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        el.notesNewTagWrap.classList.add('hidden');
+        el.notesNewTagInput.value = '';
+        el.notesEditor.focus();
+      }
+    });
+
+    el.notesNewTagInput.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (!el.notesNewTagWrap.classList.contains('hidden') && document.activeElement !== el.btnAddNoteTag) {
+          commitNewTag();
+        }
+      }, 60);
+    });
+
+    // 记事本正文区：实时防抖自动保存 + Tab 缩进支持
+    el.notesEditor.addEventListener('input', scheduleNoteSave);
+    el.notesEditor.addEventListener('blur', () => {
+      flushActiveNoteNow();
+    });
+    el.notesEditor.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const start = el.notesEditor.selectionStart;
+        const end = el.notesEditor.selectionEnd;
+        el.notesEditor.setRangeText('  ', start, end, 'end');
+        scheduleNoteSave();
+      }
+    });
+
+    el.btnNoteCopy.addEventListener('click', async () => {
+      await flushActiveNoteNow();
+      const cur = getActiveTagNote();
+      const txt = el.notesEditor.value || '';
+      if (!txt) {
+        showUndo('当前标签页还没有内容', false);
+        return;
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(txt);
+        } else {
+          el.notesEditor.select();
+          document.execCommand('copy');
+        }
+        showUndo(`已复制「${cur ? cur.name : '记事'}」全文`, false);
+      } catch (_e) {
+        showUndo('复制失败', false);
+      }
+    });
+
+    el.btnNoteExport.addEventListener('click', async () => {
+      await flushActiveNoteNow();
+      const cur = getActiveTagNote();
+      if (!cur) return;
+      try {
+        const saved = await store.exportTagNoteText(cur.id);
+        if (saved) {
+          const shortName = saved.split(/[/\\]/).pop() || saved;
+          showUndo(`已导出至 ${shortName}`, false);
+        }
+      } catch (err) {
+        showUndo(String(err.message || err || '导出失败'), false);
+      }
+    });
+
+    el.btnNoteToTodo.addEventListener('click', async () => {
+      await flushActiveNoteNow();
+      const full = el.notesEditor.value || '';
+      const start = el.notesEditor.selectionStart || 0;
+      const end = el.notesEditor.selectionEnd || 0;
+      let snippet = '';
+      if (end > start) {
+        snippet = full.slice(start, end).trim();
+      } else {
+        // 未选中时提取光标所在行
+        const before = full.lastIndexOf('\n', Math.max(0, start - 1));
+        const after = full.indexOf('\n', start);
+        snippet = full.slice(before + 1, after === -1 ? full.length : after).trim();
+      }
+      if (!snippet) {
+        showUndo('请先选中文字或把光标放在有内容的行上', false);
+        return;
+      }
+      const lines = snippet.replace(/\r\n/g, '\n').split('\n');
+      const title = (lines[0] || '').trim();
+      const notes = lines.slice(1).join('\n').trim();
+      try {
+        state = await store.add({
+          text: title,
+          notes,
+          dueAt: defaultDueValue(),
+          attachments: []
+        });
+        showUndo(`已转为待办：${title.slice(0, 18)}${title.length > 18 ? '…' : ''}`, false);
+      } catch (err) {
+        showUndo(String(err.message || err || '转待办失败'), false);
+      }
+    });
 
     el.btnExportToday.addEventListener('click', () => triggerExportDay(todayDateStr()));
     el.btnHistoryExportText.addEventListener('click', () => triggerExportDay(selectedHistoryDate || todayDateStr()));
@@ -1614,6 +2024,7 @@
         state = await store.toggleImportant(id);
         render();
       } else if (act === 'del') {
+        lastDeletedTagId = null;
         state = await store.remove(id);
         render();
         showUndo('已移除待办（历史统计仍留存）');
@@ -1739,7 +2150,7 @@
     });
 
     document.addEventListener('paste', async (e) => {
-      if (settingsOpen) return;
+      if (settingsOpen || notesOpen) return;
       if (document.activeElement === el.setDbDirInput) return;
 
       const cd = e.clipboardData;
@@ -1867,12 +2278,27 @@
     });
 
     el.btnUndo.addEventListener('click', async () => {
+      if (lastDeletedTagId) {
+        const rid = lastDeletedTagId;
+        lastDeletedTagId = null;
+        try {
+          const payload = await store.restoreTagNote(rid);
+          applyTagNotesPayload(payload);
+          el.undoBar.classList.add('hidden');
+          if (notesOpen) renderNotesView(true);
+        } catch (_e) {}
+        return;
+      }
       const prev = await store.undo();
       if (prev) {
         state = prev;
         el.undoBar.classList.add('hidden');
         render();
       }
+    });
+
+    window.addEventListener('blur', () => {
+      flushActiveNoteNow();
     });
 
     document.addEventListener('keydown', async (e) => {
@@ -1902,6 +2328,8 @@
           closeDetail();
         } else if (settingsOpen) {
           closeSettings();
+        } else if (notesOpen) {
+          closeNotes();
         } else if (historyOpen) {
           closeHistory();
         } else if (!el.qaTimeBar.classList.contains('hidden')) {
@@ -1933,6 +2361,7 @@
         e.key.toLowerCase() === 'v' &&
         !editing &&
         !settingsOpen &&
+        !notesOpen &&
         store.isNative()
       ) {
         e.preventDefault();
@@ -2009,9 +2438,10 @@
   window.__todotOpenItem = function (itemId) {
     if (!state) return;
     cancelQuickAddSession();
-    hotkeyRecording = false;
+    setHotkeyRecordingMode(false);
     settingsOpen = false;
     historyOpen = false;
+    notesOpen = false;
     closeLightbox();
     if (itemId && state.items.some((x) => x.id === itemId)) {
       activeDetailId = itemId;

@@ -1638,6 +1638,214 @@ html[data-theme="ceramic"] .card-time-rail {
 .life-val.is-overdue { color: var(--signal); }
 
 /* ==========================================================================
+   视图五：Tag 标签页记事本
+   ========================================================================== */
+.notes-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: fadeSlide 0.14s ease;
+}
+
+.notes-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.notes-mini-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 11px;
+  color: var(--text-sub);
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.notes-mini-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.notes-tag-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+  flex-shrink: 0;
+}
+
+.notes-tag-strip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.notes-tag-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.note-tab {
+  flex-shrink: 0;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  color: var(--text-sub);
+  font-size: 11.8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+  max-width: 150px;
+}
+
+.note-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.note-tab.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.note-tab-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.note-tab-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-tab-del {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity 0.12s, color 0.12s, background 0.12s;
+}
+
+.note-tab:hover .note-tab-del,
+.note-tab.active .note-tab-del {
+  opacity: 0.78;
+}
+
+.note-tab-del:hover {
+  opacity: 1 !important;
+  color: var(--danger);
+  background: rgba(217, 107, 107, 0.14);
+}
+
+.notes-new-tag-wrap {
+  flex-shrink: 0;
+}
+
+.notes-inline-input {
+  width: 88px;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 3px;
+  border: 1px solid var(--accent);
+  background: var(--surface-input);
+  color: var(--text);
+  font-size: 11.8px;
+  outline: none;
+}
+
+.notes-add-tag-btn {
+  width: 25px;
+  height: 25px;
+  border-radius: 3px;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-sub);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.notes-add-tag-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.notes-editor {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 13px 15px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.68;
+  overflow-y: auto;
+  tab-size: 2;
+}
+
+.notes-editor::placeholder {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.notes-footer {
+  height: 32px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.notes-status {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==========================================================================
    视图四：每日历史留存视图
    ========================================================================== */
 .history-view {
