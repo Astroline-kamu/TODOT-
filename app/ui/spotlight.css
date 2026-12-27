@@ -1,8 +1,13 @@
 /* 快速输入弹窗：一张裁下来的纸条。色值与 styles.css 里的宣纸 / 夜墨保持一致 */
 :root {
+  --brush-bold: 0.2px;                     /* 系统楷体笔画细，描粗一点才读得清 */
   --font-sans: "LXGW WenKai", "霞鹜文楷", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Consolas, monospace;
+  --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei UI", monospace;
   --font-brush: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "Palatino", "Palatino Linotype", "Kaiti SC", "STKaiti", "KaiTi", serif;
+}
+
+@media (-webkit-max-device-pixel-ratio: 1.5) {
+  :root { --brush-bold: 0.35px; }
 }
 
 /* 夜墨 */
@@ -16,13 +21,14 @@ html[data-theme="graphite"] {
   --border-strong: rgba(226, 228, 224, 0.24);
 
   --text: #E4E4DF;
-  --text-sub: #A6AAAC;
-  --text-muted: #8E9397;
+  --text-sub: #D2D5D4;
+  --text-muted: #BEC3C5;
 
-  --accent: #9DB7C4;
+  --accent: #B0C8D4;
   --accent-soft: rgba(157, 183, 196, 0.14);
   --on-accent: #15171A;
   --signal: #D9694F;
+  --signal-ink: #F6A089;                    /* 写成字的朱砂，比色块亮一档 */
   --signal-soft: rgba(217, 105, 79, 0.13);
   --signal-line: rgba(217, 105, 79, 0.42);
   --danger: #D9694F;
@@ -43,13 +49,14 @@ html[data-theme="ceramic"] {
   --border-strong: rgba(28, 30, 33, 0.26);
 
   --text: #1B1D20;
-  --text-sub: #4A4E54;
-  --text-muted: #62666B;
+  --text-sub: #2F3338;
+  --text-muted: #3F4348;
 
-  --accent: #35556A;
+  --accent: #2B485B;
   --accent-soft: rgba(53, 85, 106, 0.12);
   --on-accent: #F3F2EE;
   --signal: #A93A26;
+  --signal-ink: #7F2415;                    /* 写成字的朱砂，比色块深一档 */
   --signal-soft: rgba(169, 58, 38, 0.10);
   --signal-line: rgba(169, 58, 38, 0.38);
   --danger: #A93A26;
@@ -74,7 +81,6 @@ body {
   background: var(--surface);
   font-family: var(--font-sans);
   color: var(--text);
-  -webkit-font-smoothing: antialiased;
 }
 
 .hidden {
@@ -253,6 +259,7 @@ button {
   resize: none;
   background: transparent;
   font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
   font-size: 16px;
   line-height: 1.55;
   color: var(--text);
@@ -261,7 +268,7 @@ button {
 
 .spot-input::placeholder {
   color: var(--text-muted);
-  font-size: 14.8px;
+  font-size: 16px;
 }
 
 .spot-input::-webkit-scrollbar { width: 3px; }
@@ -269,7 +276,7 @@ button {
 
 .spot-draft-tag {
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
   flex-shrink: 0;
   white-space: nowrap;
@@ -292,14 +299,14 @@ button {
   align-items: center;
   gap: 3px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--accent);
   white-space: nowrap;
 }
 
 .spot-parse-chip.is-important {
   background: var(--signal-soft);
-  color: var(--signal);
+  color: var(--signal-ink);
 }
 
 .spot-parse-rm {
@@ -307,7 +314,7 @@ button {
   height: 18px;
   padding: 0;
   border-radius: 2px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
   color: inherit;
   opacity: 0.6;
@@ -334,7 +341,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--text-sub);
 }
 
@@ -348,7 +355,7 @@ button {
 
 .spot-att-ext {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
   padding: 1px 4px;
   border-radius: 2px;
   background: var(--accent-soft);
@@ -365,7 +372,7 @@ button {
 }
 
 .spot-att-rm {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
   padding: 0 2px;
   flex-shrink: 0;
@@ -430,7 +437,7 @@ button {
   background: var(--accent-soft);
   border: 1px solid transparent;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--accent);
   display: inline-flex;
   align-items: center;
@@ -450,7 +457,7 @@ button {
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-sub);
   display: inline-flex;
   align-items: center;
@@ -461,7 +468,7 @@ button {
 
 .spot-imp-btn {
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: 13.5px;
   padding: 0 10px;
   color: var(--text);
 }
@@ -480,11 +487,11 @@ button {
 .spot-imp-btn.active {
   border-color: var(--signal);
   background: var(--signal-soft);
-  color: var(--signal);
+  color: var(--signal-ink);
 }
 
 .spot-text-btn {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-sub);
   padding: 3px 7px;
   border-radius: 3px;
@@ -499,7 +506,7 @@ button {
   background: var(--accent-soft);
   color: var(--accent);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   white-space: nowrap;
   transition: background 0.12s, color 0.12s;
@@ -534,17 +541,17 @@ button {
   flex: 1; height: 28px; padding: 0 9px; border-radius: 3px;
   border: 1px solid var(--border); background: var(--surface-subtle);
   display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
-  font-family: var(--font-mono); font-size: 12px; color: var(--text);
+  font-family: var(--font-mono); font-size: 13px; color: var(--text);
 }
 .tp-date-readout:hover,
 .tp-date-readout.cal-open { border-color: var(--accent); }
 .tp-date-readout.cal-open .tp-cal-caret { color: var(--accent); }
-.tp-date-readout.is-overdue { border-color: var(--signal-line); color: var(--signal); }
-.tp-cal-caret { font-size: 10px; color: var(--text-muted); }
+.tp-date-readout.is-overdue { border-color: var(--signal-line); color: var(--signal-ink); }
+.tp-cal-caret { font-size: 11.5px; color: var(--text-muted); }
 .tp-dial { display: inline-flex; align-items: center; gap: 3px; }
 .tp-nudge {
   width: 24px; height: 28px; border-radius: 3px; border: 1px solid var(--border);
-  background: var(--surface-subtle); font-family: var(--font-mono); font-size: 13px; color: var(--text-sub);
+  background: var(--surface-subtle); font-family: var(--font-mono); font-size: 14px; color: var(--text-sub);
   display: inline-flex; align-items: center; justify-content: center;
 }
 .tp-nudge:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -554,14 +561,14 @@ button {
 }
 .tp-hm-input {
   width: 24px; height: 22px; padding: 0; border: none; outline: none; background: transparent;
-  text-align: center; font-family: var(--font-mono); font-size: 13.5px; font-weight: 700; color: var(--accent);
+  text-align: center; font-family: var(--font-mono); font-size: 14.5px; font-weight: 700; color: var(--accent);
 }
 .tp-hm-input:focus { background: var(--surface); color: var(--text); border-radius: 2px; }
-.tp-hm-colon { font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--accent); }
+.tp-hm-colon { font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--accent); }
 .tp-day-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
 .tp-pill {
   height: 25px; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle);
-  font-size: 11.5px; color: var(--text-sub);
+  font-size: 12.5px; color: var(--text-sub);
 }
 .tp-pill:hover { border-color: var(--accent); color: var(--text); }
 .tp-pill.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
@@ -570,17 +577,17 @@ button {
   display: flex; flex-direction: column; gap: 4px;
 }
 .tp-cal-nav { display: flex; align-items: center; justify-content: space-between; }
-.tp-cal-title { font-family: var(--font-mono); font-size: 12px; font-weight: 600; color: var(--text); }
+.tp-cal-title { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text); }
 .tp-cal-nav-right { display: inline-flex; gap: 4px; }
 .tp-cal-arrow, .tp-cal-today {
   height: 22px; min-width: 22px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--border);
-  background: var(--surface-subtle); font-family: var(--font-mono); font-size: 11px; color: var(--text-sub);
+  background: var(--surface-subtle); font-family: var(--font-mono); font-size: 12px; color: var(--text-sub);
 }
 .tp-cal-arrow:hover, .tp-cal-today:hover { border-color: var(--accent); color: var(--accent); }
 .tp-cal-weekdays, .tp-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.tp-cal-weekdays span { text-align: center; font-size: 10.5px; color: var(--text-muted); padding: 1px 0; }
+.tp-cal-weekdays span { text-align: center; font-size: 12px; color: var(--text-muted); padding: 1px 0; }
 .tp-cal-cell {
-  height: 23px; border-radius: 3px; font-family: var(--font-mono); font-size: 11px; color: var(--text);
+  height: 23px; border-radius: 3px; font-family: var(--font-mono); font-size: 12px; color: var(--text);
   border: 1px solid transparent; display: inline-flex; align-items: center; justify-content: center;
 }
 .tp-cal-cell:hover { background: var(--surface-hover); border-color: var(--border-strong); }
@@ -590,14 +597,14 @@ button {
 .tp-slot-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
 .tp-slot {
   height: 25px; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle);
-  font-family: var(--font-mono); font-size: 11.5px; color: var(--text-sub);
+  font-family: var(--font-mono); font-size: 12.5px; color: var(--text-sub);
 }
 .tp-slot:hover { border-color: var(--accent); color: var(--text); }
 .tp-slot.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .tp-rel-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
 .tp-rel-btn {
   height: 24px; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle);
-  font-family: var(--font-mono); font-size: 11px; color: var(--text-sub);
+  font-family: var(--font-mono); font-size: 12px; color: var(--text-sub);
 }
 .tp-rel-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 

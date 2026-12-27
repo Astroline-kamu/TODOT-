@@ -1098,9 +1098,9 @@
     el.searchResultsSection.classList.add('hidden');
 
     if (s.hotkeyEnabled && s.quickAddHotkey) {
-      el.addInput.placeholder = `记录待办 (${formatHotkeyShort(s.quickAddHotkey)})...`;
+      el.addInput.placeholder = `记录待办 ${formatHotkeyShort(s.quickAddHotkey)}`;
     } else {
-      el.addInput.placeholder = '记录待办，可贴图和文件...';
+      el.addInput.placeholder = '记录待办，可贴图';
     }
 
     renderQaTimeIndicator();

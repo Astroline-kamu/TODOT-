@@ -60,7 +60,8 @@ All changes MUST uphold these three foundational requirements:
 
 - **Design Language**: 水墨 (ink wash on paper) — calm, compact, zero visual bloat.
   - 墨分五色: each region gets its own frosting, wetter = blurrier and lighter, drier = crisper and darker — 清 (header, done) → 淡 (normal items) → 重 (important, carried over) → 浓 (input box) → 焦 (footer, text, lines). Use the `--mist-*` / `--wash-*` tokens in `styles.css`, never one-off blur or colour values.
-  - Cinnabar (`--signal`) is reserved for important, overdue and the seal in the header.
+  - Text must stay readable on an ordinary 1x screen: nothing below 11px, brush text (`--font-brush`) not below 14px and thickened with `--brush-bold`, small text at least 4.5:1 against its wash. Do not set `-webkit-font-smoothing: antialiased`; it thins the strokes.
+  - Cinnabar (`--signal`) is reserved for important, overdue and the seal in the header. Use `--signal-ink` when it colours text; `--signal` is for shapes.
   - Motion answers what the user did (drop = new, stroke = done, seal = important, wash = deleted) and must respect `prefers-reduced-motion`.
   - Only the scene moves by itself (`ink-live.js`: the hills swaying a few pixels, nearer layers further; two layers of ripples on the water; mist; the rower on each item's time line; passing geese), drawn at 8 frames a second, 4 when nobody is at the window, and stopped whenever the list is not visible. Measure CPU before adding anything that moves continuously. The hill images carry 1/12 extra on each side so the sway never shows an edge; `spotlight.css` and `alert.css` crop back to the middle.
 - **Typography**: `LXGW WenKai` (`霞鹜文楷`) for UI/body text, `LXGW WenKai Mono` (`霞鹜文楷等宽`) for timestamps, counters, and telemetry.

@@ -11,9 +11,10 @@
    ========================================================================== */
 
 :root {
+  --brush-bold: 0.2px;                     /* 系统楷体笔画细，描粗一点才读得清 */
   --font-ui: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "LXGW WenKai", "Cascadia Mono", "Consolas", monospace;
-  /* 毛笔字只给正文用；小号说明字仍走 --font-ui，系统楷体缩到 11px 会糊 */
+  --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "LXGW WenKai", "Cascadia Mono", "Consolas", Menlo, "PingFang SC", "Microsoft YaHei UI", monospace;
+  /* 毛笔字只给正文用，不小于 14px；小号说明字仍走 --font-ui。所有字都不小于 11px，普通屏上再小就糊了 */
   --font-brush: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "Palatino", "Palatino Linotype", "Kaiti SC", "STKaiti", "KaiTi", serif;
 
   --mist-qing: 18px;
@@ -22,11 +23,15 @@
   --mist-nong: 2px;
 }
 
+@media (-webkit-max-device-pixel-ratio: 1.5) {
+  :root { --brush-bold: 0.35px; }
+}
+
 /* 夜墨：反过来，像拓片，山是白的 */
 :root,
 html[data-theme="graphite"] {
   --surface: #15171A;
-  --surface-translucent: rgba(14, 16, 19, 0.44);
+  --surface-translucent: rgba(14, 16, 19, 0.60);
   --surface-subtle: rgba(226, 228, 224, 0.06);
   --surface-hover: rgba(226, 228, 224, 0.10);
   --surface-input: rgba(226, 228, 224, 0.10);
@@ -35,13 +40,14 @@ html[data-theme="graphite"] {
   --border-strong: rgba(226, 228, 224, 0.24);
 
   --text: #E4E4DF;
-  --text-sub: #A6AAAC;
-  --text-muted: #8E9397;
+  --text-sub: #D2D5D4;
+  --text-muted: #BEC3C5;
 
-  --accent: #9DB7C4;                       /* 花青 */
+  --accent: #B0C8D4;                       /* 花青 */
   --accent-soft: rgba(157, 183, 196, 0.14);
   --on-accent: #15171A;
   --signal: #D9694F;                       /* 朱砂 */
+  --signal-ink: #F6A089;                    /* 写成字的朱砂，比色块亮一档 */
   --signal-soft: rgba(217, 105, 79, 0.13);
   --signal-line: rgba(217, 105, 79, 0.42);
   --done: #86AC9A;                         /* 石绿 */
@@ -53,14 +59,14 @@ html[data-theme="graphite"] {
   --ink-hills: 0.30;
   --ink-glint: 0.34;                      /* 水面上的细波 */
   --on-bank: #E4E4DF;                      /* 压在近岸墨色上的字 */
-  --on-bank-dim: rgba(228, 228, 223, 0.66);
+  --on-bank-dim: rgba(228, 228, 223, 0.80);
   --wash-qing: rgba(20, 22, 26, 0.10);
-  --wash-dan: rgba(210, 214, 212, 0.055);
-  --wash-zhong: rgba(210, 214, 212, 0.125);
+  --wash-dan: rgba(210, 214, 212, 0.045);
+  --wash-zhong: rgba(210, 214, 212, 0.085);
   --wash-nong: rgba(5, 6, 8, 0.70);
   --wash-fog: rgba(16, 18, 21, 0.46);
-  --on-zhong-sub: #C2C5C6;                 /* 重墨底上的小字要再深一档才读得清 */
-  --on-zhong-dim: #A9ADB0;
+  --on-zhong-sub: #D8DAD9;                 /* 重墨底上的小字要再深一档才读得清 */
+  --on-zhong-dim: #C6CACB;
   --on-nong: #E4E4DF;
   --on-nong-dim: rgba(228, 228, 223, 0.58);
   --glint: rgba(255, 255, 255, 0.06);
@@ -80,13 +86,14 @@ html[data-theme="ceramic"] {
   --border-strong: rgba(28, 30, 33, 0.26);
 
   --text: #1B1D20;
-  --text-sub: #4A4E54;
-  --text-muted: #62666B;
+  --text-sub: #2F3338;
+  --text-muted: #3F4348;
 
-  --accent: #35556A;
+  --accent: #2B485B;
   --accent-soft: rgba(53, 85, 106, 0.12);
   --on-accent: #F3F2EE;
   --signal: #A93A26;
+  --signal-ink: #7F2415;                    /* 写成字的朱砂，比色块深一档 */
   --signal-soft: rgba(169, 58, 38, 0.10);
   --signal-line: rgba(169, 58, 38, 0.38);
   --done: #4F7466;
@@ -98,14 +105,14 @@ html[data-theme="ceramic"] {
   --ink-hills: 0.86;
   --ink-glint: 0.30;                      /* 水面上的细波 */
   --on-bank: #E9E8E3;
-  --on-bank-dim: rgba(233, 232, 227, 0.68);
+  --on-bank-dim: rgba(233, 232, 227, 0.84);
   --wash-qing: rgba(240, 239, 235, 0.10);
   --wash-dan: rgba(244, 243, 239, 0.34);
-  --wash-zhong: rgba(58, 61, 66, 0.13);
+  --wash-zhong: rgba(58, 61, 66, 0.10);
   --wash-nong: rgba(30, 33, 38, 0.78);
   --wash-fog: rgba(238, 237, 233, 0.52);
-  --on-zhong-sub: #3D4146;
-  --on-zhong-dim: #505459;
+  --on-zhong-sub: #2B2F33;
+  --on-zhong-dim: #3A3E43;
   --on-nong: #ECEBE6;
   --on-nong-dim: rgba(236, 235, 230, 0.66);
   --glint: rgba(255, 255, 255, 0.42);
@@ -124,12 +131,11 @@ html, body {
   height: 100vh;
   overflow: hidden;
   font-family: var(--font-ui);
-  font-size: 13.8px;
+  font-size: 14.5px;
   line-height: 1.48;
   color: var(--text);
   background: transparent;
   color-scheme: var(--color-scheme);
-  -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
@@ -181,7 +187,7 @@ input, textarea {
 
 /* macOS 的系统毛玻璃不带底色，这里补足到与 Windows 亚克力（自带 tint）相同的浓度，保证小灰字可读 */
 html[data-platform="mac"] {
-  --surface-translucent: rgba(14, 16, 19, 0.74);
+  --surface-translucent: rgba(14, 16, 19, 0.85);
 }
 
 html[data-platform="mac"][data-theme="ceramic"] {
@@ -308,7 +314,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .app-title {
   margin: 0;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.14em;
 }
@@ -316,12 +322,12 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .meta-divider {
   color: var(--border-strong);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .meta-readout {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.04em;
   color: var(--text-sub);
 }
@@ -344,13 +350,13 @@ html[data-platform="mac"][data-theme="ceramic"] {
   justify-content: center;
   color: var(--text-sub);
   border: 1px solid transparent;
-  font-size: 12px;
+  font-size: 13px;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 
 .hdr-btn:hover { background: var(--surface-hover); color: var(--text); }
 .hdr-btn.active { background: var(--accent-soft); color: var(--accent); }
-.hdr-btn.signal-on { color: var(--signal); background: var(--signal-soft); border-color: var(--signal-line); }
+.hdr-btn.signal-on { color: var(--signal-ink); background: var(--signal-soft); border-color: var(--signal-line); }
 .hdr-btn.done-on { color: var(--done); background: var(--done-soft); border-color: transparent; }
 .hdr-btn-danger:hover { color: var(--danger); background: var(--danger-soft); }
 
@@ -445,24 +451,25 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .shade-text {
   flex: 1;
   min-width: 0;
-  font-size: 14.5px;
+  font-size: 15.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
   font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
 }
 
 .shade-time {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--accent);
   flex-shrink: 0;
 }
 
 .shade-count {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
   flex-shrink: 0;
   cursor: pointer;
@@ -498,7 +505,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border: none;
   background: transparent;
   outline: none;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--text);
 }
 
@@ -511,7 +518,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   height: 18px;
   border-radius: 3px;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -530,7 +537,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border: 1px solid var(--border);
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 
@@ -559,7 +566,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   padding: 0 6px;
   border-radius: 2px;
   border: 1px solid transparent;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
   transition: all 0.12s;
 }
@@ -577,7 +584,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .search-count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -590,7 +597,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .search-snippet {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.38;
   color: var(--text-sub);
   white-space: nowrap;
@@ -600,7 +607,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .search-snippet-kind {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--text-muted);
   margin-right: 4px;
 }
@@ -610,7 +617,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border-radius: 2px;
   background: var(--surface-hover);
   color: var(--text-sub);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .search-hit {
@@ -683,14 +690,14 @@ html[data-platform="mac"][data-theme="ceramic"] {
   align-items: center;
   gap: 2px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--accent);
   white-space: nowrap;
 }
 
 .qa-parse-chip.is-important {
   background: var(--signal-soft);
-  color: var(--signal);
+  color: var(--signal-ink);
 }
 
 .qa-parse-rm {
@@ -698,7 +705,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   height: 17px;
   padding: 0;
   border-radius: 2px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
   color: inherit;
   opacity: 0.6;
@@ -731,7 +738,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-sub);
 }
 
@@ -745,7 +752,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .qa-attach-ext {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
   padding: 1px 3px;
   border-radius: 2px;
   background: var(--accent-soft);
@@ -762,7 +769,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 }
 
 .qa-attach-rm {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-muted);
   padding: 0 2px;
   flex-shrink: 0;
@@ -777,7 +784,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   background: var(--accent-soft);
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 .qa-commit-btn:hover { background: var(--accent); color: var(--on-accent); }
@@ -794,7 +801,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .input-prefix {
   font-family: var(--font-mono);
   color: var(--accent);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1;
   flex-shrink: 0;
   transition: margin-top 0.16s ease;
@@ -810,10 +817,11 @@ html[data-platform="mac"][data-theme="ceramic"] {
   resize: none;
   overflow: hidden;
   background: transparent;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 22px;
   white-space: nowrap;
   font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
 }
 
 .add-input::placeholder { color: var(--text-muted); }
@@ -869,13 +877,13 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .qa-char-count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-sub);
 }
 
 .qa-key-hint {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -892,7 +900,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   gap: 4px;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -936,7 +944,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   justify-content: space-between;
   gap: 5px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--text);
   transition: border-color 0.12s, color 0.12s;
 }
@@ -944,7 +952,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .tp-date-readout:hover,
 .tp-date-readout.cal-open { border-color: var(--accent); }
 .tp-date-readout.cal-open .tp-cal-caret { color: var(--accent); }
-.tp-date-readout.is-overdue { border-color: var(--signal-line); color: var(--signal); }
+.tp-date-readout.is-overdue { border-color: var(--signal-line); color: var(--signal-ink); }
 
 .tp-date-text {
   white-space: nowrap;
@@ -953,7 +961,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 }
 
 .tp-cal-caret {
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -972,7 +980,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border: 1px solid var(--border);
   background: var(--surface-input);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-sub);
   display: inline-flex;
   align-items: center;
@@ -1006,7 +1014,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   background: transparent;
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 700;
   color: var(--accent);
   border-radius: 2px;
@@ -1019,7 +1027,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .tp-hm-colon {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--accent);
   opacity: 0.8;
@@ -1037,7 +1045,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border-radius: 3px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-sub);
   transition: border-color 0.12s, background 0.12s, color 0.12s;
   white-space: nowrap;
@@ -1066,7 +1074,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .tp-cal-title {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text);
 }
@@ -1086,7 +1094,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-sub);
   display: inline-flex;
   align-items: center;
@@ -1105,7 +1113,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .tp-cal-weekdays span {
   text-align: center;
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
   padding: 2px 0;
 }
@@ -1114,7 +1122,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   height: 24px;
   border-radius: 3px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text);
   display: inline-flex;
   align-items: center;
@@ -1141,7 +1149,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border: 1px solid var(--border);
   background: var(--surface-input);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-sub);
   transition: border-color 0.12s, background 0.12s, color 0.12s;
 }
@@ -1161,7 +1169,8 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  white-space: nowrap;
   color: var(--text-muted);
   transition: border-color 0.12s, color 0.12s, background 0.12s;
 }
@@ -1175,7 +1184,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   background: var(--surface-subtle);
   color: var(--text-sub);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   transition: all 0.12s;
 }
 
@@ -1199,7 +1208,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   border: 1px solid var(--border);
   background: var(--surface-input);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   outline: none;
 }
 
@@ -1317,7 +1326,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .item-index {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
   width: 16px;
   margin-top: 2px;
@@ -1326,7 +1335,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   font-variant-numeric: tabular-nums;
 }
 
-.todo-item.is-important .item-index { color: var(--signal); }
+.todo-item.is-important .item-index { color: var(--signal-ink); }
 
 .check-btn {
   width: 15px;
@@ -1355,10 +1364,11 @@ html[data-platform="mac"][data-theme="ceramic"] {
 }
 
 .todo-text {
-  font-size: 14.5px;
+  font-size: 15.5px;
   line-height: 1.38;
   word-break: break-word;
   font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
 }
 
 .todo-item.is-done .todo-text {
@@ -1378,7 +1388,7 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   gap: 6px;
   padding: 4px 4px 6px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.05em;
   color: var(--text-muted);
 }
@@ -1401,7 +1411,7 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
 }
 
 .carryover-head {
-  color: var(--signal);
+  color: var(--signal-ink);
 }
 
 .carryover-dot {
@@ -1410,9 +1420,8 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
 
 .done-keep-hint {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
-  opacity: 0.7;
 }
 
 .todo-subline {
@@ -1420,21 +1429,21 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
   flex-wrap: wrap;
 }
 
 .sub-time.is-scheduled { color: var(--accent); }
-.sub-time.is-overdue { color: var(--signal); font-weight: 600; }
+.sub-time.is-overdue { color: var(--signal-ink); font-weight: 600; }
 .sub-time.is-completed { color: var(--done); }
 
 .sub-carry-tag {
   padding: 0 4px;
   border-radius: 2px;
   background: var(--signal-soft);
-  color: var(--signal);
-  font-size: 9.5px;
+  color: var(--signal-ink);
+  font-size: 11px;
 }
 
 .sub-recur-tag {
@@ -1442,7 +1451,7 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   border-radius: 2px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 9.5px;
+  font-size: 11px;
 }
 
 .sub-badge {
@@ -1474,11 +1483,11 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .act-btn:hover { background: var(--surface-hover); color: var(--text); }
-.act-btn.star-on { color: var(--signal); }
+.act-btn.star-on { color: var(--signal-ink); }
 .act-btn.del-btn:hover { color: var(--danger); }
 
 .done-section {
@@ -1499,13 +1508,13 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   align-items: center;
   gap: 5px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 .done-toggle:hover { color: var(--text-sub); }
 
 .clear-done-btn {
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--text-muted);
   padding: 2px 6px;
   border-radius: 3px;
@@ -1526,11 +1535,11 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   margin-bottom: 10px;
 }
 
-.empty-title { margin: 0; font-size: 13px; color: var(--text-sub); }
+.empty-title { margin: 0; font-size: 14px; color: var(--text-sub); }
 .empty-sub {
   margin: 4px 0 0;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.08em;
   color: var(--text-muted);
 }
@@ -1544,7 +1553,7 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--on-bank-dim);
 }
 
@@ -1558,9 +1567,10 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .footer-btn {
   font-family: var(--font-brush);
-  font-size: 13px;
+  -webkit-text-stroke: var(--brush-bold) currentColor;
+  font-size: 14px;
   color: var(--on-bank);
-  padding: 2px 8px;
+  padding: 2px 6px;
   border-radius: 3px;
   border: 1px solid transparent;
   transition: all 0.12s;
@@ -1605,7 +1615,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   height: 26px;
   padding: 0 7px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--accent);
 }
 .detail-back-btn:hover { background: var(--accent-soft); }
@@ -1623,7 +1633,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1;
   color: var(--text-sub);
   border: 1px solid transparent;
@@ -1640,7 +1650,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .detail-serial {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   color: var(--text-muted);
   min-width: 44px;
@@ -1675,13 +1685,14 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   padding: 4px 6px;
   margin: 0;
   background: transparent;
-  font-size: 14.5px;
+  font-size: 15.5px;
   font-weight: 600;
   line-height: 1.4;
   resize: none;
   overflow: hidden;
   outline: none;
   font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
 }
 
 .detail-title:hover,
@@ -1715,23 +1726,23 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .block-label {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   letter-spacing: 0.06em;
   color: var(--text-sub);
 }
 
 .block-meta {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
-.block-meta.is-overdue { color: var(--signal); }
+.block-meta.is-overdue { color: var(--signal-ink); }
 .block-meta.is-scheduled { color: var(--accent); }
 
 .created-stamp {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
@@ -1744,7 +1755,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   background: var(--surface-input);
   resize: vertical;
   outline: none;
-  font-size: 12.8px;
+  font-size: 13.5px;
   line-height: 1.55;
 }
 .detail-notes:focus { border-color: var(--accent); }
@@ -1786,7 +1797,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border-radius: 2px;
   background: rgba(14, 16, 20, 0.78);
   color: #fff;
-  font-size: 12px;
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1810,7 +1821,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border: 1px solid var(--border);
   background: var(--surface-input);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 .mini-paste-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
 
@@ -1844,7 +1855,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .file-ext-tag {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   padding: 1px 5px;
   border-radius: 2px;
   border: 1px solid var(--border);
@@ -1857,7 +1868,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 .file-name {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1865,7 +1876,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .file-size {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -1878,7 +1889,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 13px;
   flex-shrink: 0;
 }
 .file-rm-btn:hover { color: var(--danger); background: var(--danger-soft); }
@@ -1889,7 +1900,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border-radius: 3px;
   border: 1px dashed var(--border-strong);
   color: var(--text-sub);
-  font-size: 11.5px;
+  font-size: 12.5px;
   text-align: center;
   transition: border-color 0.14s, color 0.14s, background 0.14s;
 }
@@ -1930,7 +1941,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .next-tag {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   color: var(--accent);
   padding: 1px 4px;
@@ -1943,7 +1954,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   flex: 1;
   min-width: 0;
   text-align: left;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1951,7 +1962,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .next-arrow {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--accent);
   flex-shrink: 0;
 }
@@ -1971,7 +1982,8 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   padding: 0 7px;
   border-radius: 3px;
   font-family: var(--font-brush);
-  font-size: 14.5px;
+  -webkit-text-stroke: var(--brush-bold) currentColor;
+  font-size: 15.5px;
   color: var(--text);
   white-space: nowrap;
   background: linear-gradient(var(--border-strong), var(--border-strong)) 7px calc(100% - 4px) / calc(100% - 14px) 1px no-repeat;
@@ -1981,7 +1993,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 .when-token:hover { color: var(--accent); }
 .when-token.is-open { color: var(--accent); background: var(--accent-soft); }
 .when-token.is-empty { color: var(--text-muted); }
-.when-token.is-overdue:not(.is-open) { color: var(--signal); }
+.when-token.is-overdue:not(.is-open) { color: var(--signal-ink); }
 
 .when-repeat {
   display: grid;
@@ -1991,11 +2003,11 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .when-note {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
-.when-note.is-overdue { color: var(--signal); }
+.when-note.is-overdue { color: var(--signal-ink); }
 
 /* 选择器一次只露一样 */
 .tp-root.is-simple .tp-date-readout,
@@ -2034,7 +2046,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border-radius: 3px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-sub);
   transition: border-color 0.12s, color 0.12s, background 0.12s;
 }
@@ -2077,7 +2089,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border: 1px solid var(--border);
   background: var(--surface-input);
   color: var(--text-sub);
-  font-size: 11.8px;
+  font-size: 13px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2116,7 +2128,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   width: 14px;
   height: 14px;
   border-radius: 2px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
   color: var(--text-muted);
   display: inline-flex;
@@ -2150,7 +2162,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border: 1px solid var(--accent);
   background: var(--surface-input);
   color: var(--text);
-  font-size: 11.8px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -2162,7 +2174,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   background: transparent;
   color: var(--text-sub);
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1;
   display: inline-flex;
   align-items: center;
@@ -2188,7 +2200,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   background: transparent;
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.68;
   overflow-y: auto;
   tab-size: 2;
@@ -2196,7 +2208,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .notes-editor::placeholder {
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .notes-footer {
@@ -2216,7 +2228,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .notes-status {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2260,7 +2272,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   height: 20px;
   padding: 0 7px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
 }
 
 .review-svg-wrap {
@@ -2293,7 +2305,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .review-readout {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--text-sub);
   white-space: nowrap;
   overflow: hidden;
@@ -2305,7 +2317,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   align-items: center;
   gap: 7px;
   flex-shrink: 0;
-  font-size: 9px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -2346,17 +2358,17 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .rv-kpi-val {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text);
 }
 
 .rv-kpi-val.is-done { color: var(--done); }
 .rv-kpi-val.is-accent { color: var(--accent); }
-.rv-kpi-val.is-signal { color: var(--signal); }
+.rv-kpi-val.is-signal { color: var(--signal-ink); }
 
 .rv-kpi-lbl {
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -2391,7 +2403,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .day-pill-date {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
 }
@@ -2400,7 +2412,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .day-pill-sub {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -2440,16 +2452,16 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .h-stat-num {
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--accent);
 }
 
 .h-stat-num.is-done { color: var(--done); }
-.h-stat-num.is-signal { color: var(--signal); }
+.h-stat-num.is-signal { color: var(--signal-ink); }
 
 .h-stat-lbl {
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
@@ -2472,7 +2484,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .platform-pill {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   letter-spacing: 0.06em;
   padding: 2px 6px;
   border-radius: 3px;
@@ -2495,7 +2507,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border: 1px solid var(--border);
   background: var(--surface-input);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   outline: none;
 }
 
@@ -2508,7 +2520,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border: 1px solid var(--border);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -2517,7 +2529,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .db-file-readout {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
   word-break: break-all;
   line-height: 1.4;
@@ -2536,7 +2548,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border: 1px solid var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 500;
   letter-spacing: 0.02em;
   transition: background 0.12s, color 0.12s, opacity 0.12s;
@@ -2565,7 +2577,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .backup-receipt-text {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--done);
   min-width: 0;
   overflow: hidden;
@@ -2580,7 +2592,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border-radius: 3px;
   border: 1px solid var(--border);
   color: var(--accent);
-  font-size: 10px;
+  font-size: 11.5px;
 }
 
 .backup-open-btn:hover {
@@ -2590,7 +2602,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .setting-note {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.48;
   color: var(--text-muted);
 }
@@ -2604,7 +2616,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 }
 
 .set-option-label {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-sub);
 }
 
@@ -2621,7 +2633,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border: 1px solid var(--border);
   background: var(--surface-input);
   color: var(--text-sub);
-  font-size: 11px;
+  font-size: 12px;
   transition: all 0.12s;
 }
 
@@ -2673,7 +2685,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .hotkey-kbd {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--text);
@@ -2684,7 +2696,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 }
 
 .hotkey-hint {
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -2696,7 +2708,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 }
 
 .block-meta.is-ok { color: var(--done); }
-.block-meta.is-warn { color: var(--signal); }
+.block-meta.is-warn { color: var(--signal-ink); }
 
 .preview-alert-btn {
   width: 100%;
@@ -2704,8 +2716,8 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   border-radius: 3px;
   border: 1px solid var(--signal-line);
   background: var(--signal-soft);
-  color: var(--signal);
-  font-size: 11.5px;
+  color: var(--signal-ink);
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   transition: background 0.14s, border-color 0.14s, color 0.14s;
@@ -2736,13 +2748,13 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .stat-num {
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--accent);
 }
 
 .stat-lbl {
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -2769,7 +2781,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .lightbox-caption {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: #9BA3AE;
   white-space: nowrap;
   overflow: hidden;
@@ -2815,7 +2827,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   background: #1F2226;
   border: 1px solid rgba(236, 235, 230, 0.16);
   color: #ECEBE6;
-  font-size: 12px;
+  font-size: 13px;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
 }
 

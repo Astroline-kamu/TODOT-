@@ -1,10 +1,15 @@
 /* 到期全屏提醒：墨从四边洇进来，朱砂呼吸。纸条的色值与 styles.css 里的宣纸 / 夜墨保持一致 */
 :root {
+  --brush-bold: 0.2px;                     /* 系统楷体笔画细，描粗一点才读得清 */
   --font-ui: "LXGW WenKai", "霞鹜文楷", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-  --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Consolas, monospace;
+  --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei UI", monospace;
   --font-brush: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "Palatino", "Palatino Linotype", "Kaiti SC", "STKaiti", "KaiTi", serif;
   --wash: #17191D;                          /* 屏幕四边的墨，两种天色都是黑的 */
   --cinnabar: 190, 58, 36;
+}
+
+@media (-webkit-max-device-pixel-ratio: 1.5) {
+  :root { --brush-bold: 0.35px; }
 }
 
 html[data-theme="graphite"] {
@@ -13,11 +18,12 @@ html[data-theme="graphite"] {
   --border: rgba(226, 228, 224, 0.11);
   --border-strong: rgba(226, 228, 224, 0.24);
   --text: #E4E4DF;
-  --text-sub: #A6AAAC;
-  --text-muted: #8E9397;
-  --accent: #9DB7C4;
+  --text-sub: #D2D5D4;
+  --text-muted: #BEC3C5;
+  --accent: #B0C8D4;
   --accent-soft: rgba(157, 183, 196, 0.14);
   --signal: #D9694F;
+  --signal-ink: #F6A089;                    /* 写成字的朱砂，比色块亮一档 */
   --signal-soft: rgba(217, 105, 79, 0.13);
   --done: #86AC9A;
   --on-done: #15171A;
@@ -31,11 +37,12 @@ html[data-theme="ceramic"] {
   --border: rgba(28, 30, 33, 0.12);
   --border-strong: rgba(28, 30, 33, 0.26);
   --text: #1B1D20;
-  --text-sub: #4A4E54;
-  --text-muted: #62666B;
-  --accent: #35556A;
+  --text-sub: #2F3338;
+  --text-muted: #3F4348;
+  --accent: #2B485B;
   --accent-soft: rgba(53, 85, 106, 0.12);
   --signal: #A93A26;
+  --signal-ink: #7F2415;                    /* 写成字的朱砂，比色块深一档 */
   --signal-soft: rgba(169, 58, 38, 0.10);
   --done: #4F7466;
   --on-done: #F3F2EE;
@@ -57,7 +64,6 @@ body {
   overflow: hidden;
   background: transparent !important;
   font-family: var(--font-ui);
-  -webkit-font-smoothing: antialiased;
 }
 
 .hidden {
@@ -213,8 +219,8 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: 13px;
-  color: var(--signal);
+  font-size: 14px;
+  color: var(--signal-ink);
 }
 
 .slip-kicker {
@@ -233,7 +239,7 @@ button {
 
 .slip-late {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .slip-body { padding: 14px 22px 0; }
@@ -241,6 +247,7 @@ button {
 .task-title {
   margin: 0 0 8px;
   font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
   font-size: 23px;
   font-weight: 600;
   line-height: 1.4;
@@ -256,15 +263,15 @@ button {
   align-items: center;
   gap: 12px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-sub);
 }
 
-.task-meta-row .is-priority { color: var(--signal); }
+.task-meta-row .is-priority { color: var(--signal-ink); }
 
 .task-notes {
   margin: 10px 0 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
   color: var(--text-sub);
   white-space: pre-line;
@@ -331,7 +338,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--text-sub);
   text-align: left;
   flex-shrink: 0;
@@ -350,7 +357,7 @@ button {
 
 .queue-item-due {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -366,7 +373,7 @@ button {
   padding: 0 4px;
   border-radius: 4px;
   border: 1px solid var(--border-strong);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-sub);
   white-space: nowrap;
   transition: background 0.14s, border-color 0.14s, color 0.14s;
