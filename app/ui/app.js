@@ -2463,7 +2463,7 @@
       try {
         await store.previewOverdueAlert();
       } catch (err) {
-        showUndo(String(err.message || err || '预览全屏警告失败'), false);
+        showUndo(String(err.message || err || '没能打开提醒预览'), false);
       }
     });
 
@@ -3105,14 +3105,14 @@
     showUndo('当前已是该快捷键', false);
   };
 
-  // 供全屏警告浮窗完成/延后任务后即时刷新主清单
+  // 供全屏提醒完成/延后任务后即时刷新主清单
   window.__todotSyncState = function (nextState) {
     if (!nextState) return;
     state = nextState;
     render();
   };
 
-  // 供全屏警告浮窗点击"打开清单"后直达对应任务明细
+  // 供全屏提醒点击"打开清单"后直达对应任务明细
   window.__todotOpenItem = function (itemId) {
     if (!state) return;
     flushPendingDetailEdit();

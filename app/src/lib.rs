@@ -1571,7 +1571,7 @@ fn preview_overdue_alert(
                 id: "preview-demo".to_string(),
                 text: "示例目标：阶段评审文档归档与同步".to_string(),
                 due_at: now_str,
-                notes: "全屏到期警告预览效果，按 Esc 或点击按钮即可关闭。".to_string(),
+                notes: "只是给你看看样子，按 Esc 或点哪个按钮都能关掉。".to_string(),
                 important: true,
             });
         (st.settings.overdue_alert_sound, candidate)

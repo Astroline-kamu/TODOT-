@@ -1,81 +1,69 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="ceramic">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TODOT 警告</title>
+  <title>TODOT 到期提醒</title>
   <link rel="stylesheet" href="alert.css" />
 </head>
 <body>
   <div class="alert-stage" id="alertStage" role="alertdialog" aria-modal="true" aria-labelledby="alertTaskTitle">
-    <!-- 全屏四周呼吸红光边界与扫描激光 -->
-    <div class="perimeter-aura" aria-hidden="true"></div>
-    <div class="edge-rail top-rail" aria-hidden="true"></div>
-    <div class="edge-rail bottom-rail" aria-hidden="true"></div>
-    <div class="scanline-sweep" aria-hidden="true"></div>
-
-    <!-- 屏幕四角航天 HUD 准星与遥测读数 -->
-    <div class="hud-frame" aria-hidden="true">
-      <span class="corner tl"></span>
-      <span class="corner tr"></span>
-      <span class="corner bl"></span>
-      <span class="corner br"></span>
-
-      <div class="hud-telemetry tl-tag">
-        <span class="hud-dot"></span>
-        <span>TODOT // OVERDUE ALERT</span>
-      </div>
-      <div class="hud-telemetry tr-tag" id="hudClock">--:--:--</div>
-      <div class="hud-telemetry bl-tag" id="hudStatusTag">STATUS · DEADLINE BREACHED</div>
-      <div class="hud-telemetry br-tag">ESC TO ACKNOWLEDGE</div>
+    <!-- 墨从屏幕四边洇进来，底下起一道山，惊起一行雁 -->
+    <div class="seep" aria-hidden="true">
+      <i></i><i></i><i></i><i></i><i></i><i></i>
     </div>
+    <div class="hills" aria-hidden="true"><i class="far"></i><i class="mid"></i><i class="near"></i></div>
+    <svg class="geese" viewBox="-4 -6 76 40" aria-hidden="true">
+        <g style="--d:-0.00s" transform="translate(0 9.6)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
+        <g style="--d:-0.37s" transform="translate(13 5.6)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
+        <g style="--d:-0.74s" transform="translate(15 14.4)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
+        <g style="--d:-0.21s" transform="translate(27 1.6)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
+        <g style="--d:-0.58s" transform="translate(30 20.0)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
+        <g style="--d:-0.05s" transform="translate(43 24.0)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
+        <g style="--d:-0.42s" transform="translate(58 26.4)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
+    </svg>
+    <!-- 朱砂绕着屏幕一呼一吸 -->
+    <div class="breath" aria-hidden="true"></div>
 
-    <!-- 中央浮窗控制面板（背景透明可见下方工作内容） -->
-    <section class="hud-card" id="hudCard">
-      <span class="card-tick tl" aria-hidden="true"></span>
-      <span class="card-tick tr" aria-hidden="true"></span>
-      <span class="card-tick bl" aria-hidden="true"></span>
-      <span class="card-tick br" aria-hidden="true"></span>
-      <div class="card-top-laser" aria-hidden="true"></div>
-
-      <header class="card-head">
-        <div class="card-head-left">
-          <span class="alert-led"></span>
-          <span class="card-kicker" id="alertKicker">目标已到期未完成</span>
-        </div>
-        <span class="overdue-pill" id="alertOverdueTimer">已超时 00:00</span>
+    <!-- 中央的纸条 -->
+    <section class="slip" id="alertSlip">
+      <header class="slip-head">
+        <span class="slip-kicker"><span class="seal" aria-hidden="true"></span><span id="alertKicker">到点了，还没做完</span></span>
+        <span class="slip-late" id="alertOverdueTimer">已经过了 00:00</span>
       </header>
 
-      <div class="card-body">
+      <div class="slip-body">
         <h1 class="task-title" id="alertTaskTitle">加载中...</h1>
         <div class="task-meta-row">
-          <span class="meta-chip" id="alertDueChip">预计截止 --:--</span>
-          <span class="meta-chip is-priority hidden" id="alertPriorityChip">重点目标</span>
-          <span class="meta-chip is-preview hidden" id="alertPreviewChip">预览演示</span>
+          <span id="alertDueChip">截止 --:--</span>
+          <span class="is-priority hidden" id="alertPriorityChip">重点</span>
         </div>
         <p class="task-notes hidden" id="alertTaskNotes"></p>
       </div>
 
-      <!-- 若同时有多项到期，展示紧凑切换队列 -->
+      <!-- 这条线划到头了，舟靠了岸，船头点着灯 -->
+      <div class="slip-line" aria-hidden="true">
+        <svg class="ferry" viewBox="0 0 34 20" fill="currentColor">
+          <path d="M1.2 12.6C2.6 13.6 5 14.3 9 14.5 18 14.9 27 13.9 33 11 30.6 17.2 6.6 18.6 1.2 12.6Z"/>
+          <path d="M16.2 13.9C16.6 8.6 25.4 8.2 26.4 13.2Z" opacity=".62"/>
+          <path d="M30 12.2V8.6" fill="none" stroke="currentColor" stroke-width=".8"/>
+          <circle class="ferry-lantern" cx="30" cy="6.8" r="1.9"/>
+          <path d="M6.3 14.2 7.6 6.6Q8.8 5.2 10 6.6L11.4 14.4Z"/>
+          <path d="M4.2 6.3Q8.7 -.6 13.3 6.3 8.8 4.9 4.2 6.3Z"/>
+          <path d="M11 6.4 9.4 14" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+        </svg>
+      </div>
+
+      <!-- 同时有好几条到点时，在这里换着看 -->
       <div class="queue-block hidden" id="alertQueueBlock">
-        <div class="queue-label" id="alertQueueLabel">其余已到期目标</div>
         <div class="queue-list" id="alertQueueList"></div>
       </div>
 
-      <footer class="card-actions">
-        <button type="button" class="act-btn act-complete" id="btnAlertComplete" title="标记该目标已完成 (Enter)">
-          <span>✓</span>
-          <span>标记完成</span>
-        </button>
-        <button type="button" class="act-btn act-snooze" id="btnAlertSnooze" title="将截止时间延后 15 分钟">
-          <span>+15m 延后</span>
-        </button>
-        <button type="button" class="act-btn act-open" id="btnAlertOpen" title="在 TODOT 中查看明细">
-          <span>打开清单</span>
-        </button>
-        <button type="button" class="act-btn act-dismiss" id="btnAlertDismiss" title="消除本次提醒 (Esc)">
-          <span>知道了</span>
-        </button>
+      <footer class="slip-actions">
+        <button type="button" class="act-btn act-complete" id="btnAlertComplete" title="标记为已完成 (Enter)">做完了</button>
+        <button type="button" class="act-btn" id="btnAlertSnooze" title="截止时间往后推 15 分钟">再给 15 分钟</button>
+        <button type="button" class="act-btn" id="btnAlertOpen" title="在 TODOT 里打开这一条">打开清单</button>
+        <button type="button" class="act-btn" id="btnAlertDismiss" title="关掉这次提醒 (Esc)">知道了</button>
       </footer>
     </section>
   </div>

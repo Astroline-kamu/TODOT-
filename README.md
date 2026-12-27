@@ -44,7 +44,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 ### Precision Time, Alerts & Closure
 - **Custom 24-Hour Time Picker & Inline Calendar**: Completely replaces native `<input type="datetime-local">` with a keyboard/wheel-friendly `HH:MM` dial (type 4 digits like `1430` or scroll wheel), quick day pills (`Today / Tomorrow / Day After / Next Mon`), inline themed monthly calendar, 2×4 time slots, and relative shortcuts (`+30m / +1h / +2h / ±1d`). The edit page keeps it to three words (date, time, repeat): click one to change just that, and it folds away once you have picked.
 - **Smart `17:30` Rollover**: New tasks default to `17:30` today and automatically roll forward to **tomorrow `17:30`** once local time reaches `17:30`.
-- **Full-Screen Overdue HUD Alert**: When an unfinished goal reaches its deadline, a transparent full-screen perimeter warning (crimson breathing aura, corner HUD reticles, optional subtle Web Audio telemetry chime) appears on your active monitor with 1-click **Complete**, **Snooze +15m**, **Open Detail**, or **Esc** dismiss.
+- **Full-Screen Overdue Reminder**: When an unfinished goal reaches its deadline, ink seeps in from the edges of your active monitor, hills rise along the bottom and a cinnabar glow breathes around the screen (with an optional soft two-note chime), and a slip of paper in the middle shows what is due, with 1-click **Complete**, **Snooze +15m**, **Open Detail**, or **Esc** dismiss.
 - **Recurring Tasks**: Repeat rules (`Daily`, `Weekdays`, `Weekly`) that automatically spawn the next occurrence upon completion.
 
 ### Tabbed Tag Notepad, Search, Review & Local-First Data
@@ -88,7 +88,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 │   │   ├── hotkey.rs      # Native Win32 / macOS Carbon global hotkey engine
 │   │   ├── spotlight.rs   # Centered quick-add Spotlight popup controller
 │   │   ├── dock.rs        # Screen-edge auto-snap & retract/hover-expand engine
-│   │   ├── alert.rs       # Overdue watcher & full-screen HUD alert overlay
+│   │   ├── alert.rs       # Overdue watcher & full-screen ink reminder
 │   │   ├── clipboard.rs   # Native clipboard reader (images + file drops)
 │   │   └── models.rs      # Shared Serde IPC data models
 │   └── ui/                # Zero-framework vanilla HTML / CSS / JS frontend

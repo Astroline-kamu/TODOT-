@@ -1,5 +1,5 @@
 /**
- * TODOT 全屏到期特效警告浮窗控制器
+ * TODOT 到期全屏提醒（画面全在 alert.css，这里只管内容和按钮）
  */
 (function () {
   'use strict';
@@ -9,18 +9,13 @@
 
   const el = {
     stage: $('alertStage'),
-    card: $('hudCard'),
-    clock: $('hudClock'),
-    statusTag: $('hudStatusTag'),
     kicker: $('alertKicker'),
     overdueTimer: $('alertOverdueTimer'),
     title: $('alertTaskTitle'),
     dueChip: $('alertDueChip'),
     priorityChip: $('alertPriorityChip'),
-    previewChip: $('alertPreviewChip'),
     notes: $('alertTaskNotes'),
     queueBlock: $('alertQueueBlock'),
-    queueLabel: $('alertQueueLabel'),
     queueList: $('alertQueueList'),
     btnComplete: $('btnAlertComplete'),
     btnSnooze: $('btnAlertSnooze'),
@@ -71,17 +66,17 @@
 
   function formatOverdueDuration(dueStr) {
     const dt = parseLocalDateTime(dueStr);
-    if (!dt) return '已到期';
+    if (!dt) return '到点了';
     const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
     const h = Math.floor(diffSec / 3600);
     const m = Math.floor((diffSec % 3600) / 60);
     const s = diffSec % 60;
-    if (h > 0) return `已超时 ${pad2(h)}:${pad2(m)}:${pad2(s)}`;
-    return `已超时 ${pad2(m)}:${pad2(s)}`;
+    if (h > 0) return `已经过了 ${pad2(h)}:${pad2(m)}:${pad2(s)}`;
+    return `已经过了 ${pad2(m)}:${pad2(s)}`;
   }
 
-  /** 克制的航天遥测双音提示（Web Audio 合成，无需外部音频文件） */
-  function playTelemetryChime() {
+  /** 克制的双音提示（Web Audio 合成，无需外部音频文件） */
+  function playChime() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
@@ -122,11 +117,9 @@
   }
 
   function updateClocks() {
-    const now = new Date();
-    el.clock.textContent = `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
     const item = currentItem();
     if (item) {
-      el.overdueTimer.textContent = payload.preview ? '效果预览' : formatOverdueDuration(item.dueAt);
+      el.overdueTimer.textContent = payload.preview ? '只是试一下' : formatOverdueDuration(item.dueAt);
     }
   }
 
@@ -135,19 +128,11 @@
     if (!item) return;
 
     const total = payload.items.length;
-    el.kicker.textContent = payload.preview
-      ? '全屏到期警告 · 特效预览'
-      : total > 1
-        ? `目标已到期未完成（${activeIndex + 1} / ${total}）`
-        : '目标已到期未完成';
-    el.statusTag.textContent = payload.preview
-      ? 'STATUS · ALERT VISUAL PREVIEW'
-      : 'STATUS · DEADLINE BREACHED';
+    el.kicker.textContent = total > 1 ? `有 ${total} 件到点了，还没做完` : '到点了，还没做完';
 
-    el.title.textContent = item.text || '未命名目标';
-    el.dueChip.textContent = `预计截止 ${formatDueShort(item.dueAt)}`;
+    el.title.textContent = item.text || '没写标题';
+    el.dueChip.textContent = `截止 ${formatDueShort(item.dueAt)}`;
     el.priorityChip.classList.toggle('hidden', !item.important);
-    el.previewChip.classList.toggle('hidden', !payload.preview);
 
     const notes = (item.notes || '').trim();
     el.notes.textContent = notes;
@@ -155,7 +140,6 @@
 
     if (total > 1) {
       el.queueBlock.classList.remove('hidden');
-      el.queueLabel.textContent = `全部已到期目标 (${total})`;
       el.queueList.innerHTML = payload.items
         .map(
           (it, idx) => `
@@ -187,7 +171,8 @@
     closing = false;
     el.stage.classList.remove('is-leaving');
     try {
-      const next = await invoke('get_alert_payload');
+      const [next, st] = await Promise.all([invoke('get_alert_payload'), invoke('get_state').catch(() => null)]);
+      document.documentElement.dataset.theme = st?.settings?.theme === 'graphite' ? 'graphite' : 'ceramic';
       if (!next || !next.items || next.items.length === 0) {
         await invoke('dismiss_alert_overlay');
         return;
@@ -196,7 +181,7 @@
       activeIndex = 0;
       render();
       if (payload.sound) {
-        playTelemetryChime();
+        playChime();
       }
     } catch (_e) {}
   }

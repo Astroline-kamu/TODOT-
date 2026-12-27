@@ -16,7 +16,7 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/hotkey.rs` — Native global hotkey listener (Win32 `RegisterHotKey`, macOS Carbon `RegisterEventHotKey`, default `Ctrl+Space`).
   - `src/spotlight.rs` — Centered quick-add Spotlight popup (`quick-add` window, solid high-contrast surface, persistent drafts).
   - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
-  - `src/alert.rs` — Background overdue watcher and full-screen transparent HUD warning overlay (`alert-overlay` window).
+  - `src/alert.rs` — Background overdue watcher and full-screen transparent ink reminder (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
   - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `spotlight.*`, `alert.*`).
   - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js` from `app/`).

@@ -1,7 +1,7 @@
-//! 全局到期未完成全屏特效警告引擎
+//! 到期未完成的全屏提醒
 //! - 后台轻量化定时巡检到期任务（按 `(item_id, due_at)` 去重，绝不重复轰炸；修改或延后截止时间后重新生效）
 //! - 启动时对早于今天的跨天历史遗留任务静默登记，避免每次重启误弹窗
-//! - 在用户当前正在工作的显示器上弹出透明无边框全屏 HUD 警告浮窗（支持一键完成 / 延后 / 打开 / Esc 回退原窗口）
+//! - 在用户当前正在工作的显示器上弹出透明无边框的全屏提醒（支持一键完成 / 延后 / 打开 / Esc 回退原窗口）
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -208,7 +208,7 @@ fn configure_overlay_win32(win: &WebviewWindow) {
 #[cfg(not(target_os = "windows"))]
 fn configure_overlay_win32(_win: &WebviewWindow) {}
 
-/// 在主线程上弹出（或刷新）全屏特效警告浮窗
+/// 在主线程上弹出（或刷新）全屏提醒
 pub fn show_alert_overlay(app: &tauri::AppHandle, payload: AlertPayload) {
     let prev_hwnd = hotkey::get_foreground_hwnd();
     let app_handle = app.clone();
@@ -253,7 +253,7 @@ pub fn show_alert_overlay(app: &tauri::AppHandle, payload: AlertPayload) {
             ALERT_WINDOW_LABEL,
             WebviewUrl::App("alert.html".into()),
         )
-        .title("TODOT 警告")
+        .title("TODOT 到期提醒")
         .decorations(false)
         .transparent(true)
         .shadow(false)
