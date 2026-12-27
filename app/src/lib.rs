@@ -5,6 +5,8 @@ mod dock;
 mod hotkey;
 mod instance;
 mod models;
+#[cfg(target_os = "macos")]
+mod screen;
 mod spotlight;
 mod storage;
 

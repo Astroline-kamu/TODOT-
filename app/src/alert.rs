@@ -208,40 +208,10 @@ fn configure_overlay_win32(win: &WebviewWindow) {
 #[cfg(not(target_os = "windows"))]
 fn configure_overlay_win32(_win: &WebviewWindow) {}
 
-/// macOS：铺满键盘焦点所在的那块屏，并抬到菜单栏和程序坞上面。
-/// 直接用系统坐标，不经过物理像素换算：几块屏缩放不同时，按窗口原来那块屏的比例换算会落错地方。
-#[cfg(target_os = "macos")]
-fn cover_active_screen(win: &WebviewWindow) -> bool {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{
-        NSPopUpMenuWindowLevel, NSScreen, NSWindow, NSWindowCollectionBehavior,
-    };
-
-    let Some(screen) = MainThreadMarker::new().and_then(NSScreen::mainScreen) else {
-        return false;
-    };
-    let Ok(ptr) = win.ns_window() else {
-        return false;
-    };
-    if ptr.is_null() {
-        return false;
-    }
-    // SAFETY: 指针来自仍然存活的 Tauri 窗口，且上面已确认身处主线程
-    let ns_window = unsafe { &*(ptr as *const NSWindow) };
-    ns_window.setLevel(NSPopUpMenuWindowLevel);
-    ns_window.setCollectionBehavior(
-        ns_window.collectionBehavior()
-            | NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary,
-    );
-    ns_window.setFrame_display(screen.frame(), true);
-    true
-}
-
 /// 把提醒铺满用户正在用的那块屏
 fn place_overlay(app: &tauri::AppHandle, win: &WebviewWindow, prev_hwnd: isize) {
     #[cfg(target_os = "macos")]
-    if cover_active_screen(win) {
+    if crate::screen::cover(win) {
         return;
     }
     let rect = active_monitor_rect(app, prev_hwnd).unwrap_or((0, 0, 1920, 1079));

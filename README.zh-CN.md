@@ -86,6 +86,7 @@
 │   │   ├── storage.rs     # SQLite WAL 存储、增量读写、备份、导出与 Tag 记事
 │   │   ├── hotkey.rs      # 原生 Win32 / macOS Carbon 全局快捷键监听
 │   │   ├── spotlight.rs   # 屏幕中心 Spotlight 快速输入弹窗调度
+│   │   ├── screen.rs      # macOS：浮窗跟着正在用的屏幕走
 │   │   ├── dock.rs        # 屏幕边缘自动吸附与悬停划出引擎
 │   │   ├── alert.rs       # 后台到期巡检与全屏水墨提醒
 │   │   ├── clipboard.rs   # 原生剪贴板图片与文件列表读取

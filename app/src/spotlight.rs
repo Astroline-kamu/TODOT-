@@ -16,6 +16,7 @@ pub const QUICK_ADD_WINDOW_LABEL: &str = "quick-add";
 pub const SPOTLIGHT_WIDTH: f64 = 560.0;
 pub const SPOTLIGHT_MIN_HEIGHT: f64 = 110.0;
 pub const SPOTLIGHT_MAX_HEIGHT: f64 = 540.0;
+const SPOTLIGHT_TOP: f64 = 0.23;
 
 pub struct SpotlightState {
     pub prev_hwnd: isize,
@@ -132,13 +133,17 @@ fn position_spotlight_centered(
     win: &WebviewWindow,
     ref_hwnd: isize,
 ) {
+    #[cfg(target_os = "macos")]
+    if crate::screen::center_at(win, SPOTLIGHT_WIDTH, SPOTLIGHT_TOP) {
+        return;
+    }
     let (ml, mt, mr, mb) = active_monitor_rect(app, ref_hwnd);
     let scale = win.scale_factor().unwrap_or(1.0);
     let phys_w = (SPOTLIGHT_WIDTH * scale).round() as i32;
     let mon_w = mr - ml;
     let mon_h = mb - mt;
     let x = ml + ((mon_w - phys_w) / 2).max(0);
-    let y = mt + ((mon_h as f64) * 0.23).round() as i32;
+    let y = mt + ((mon_h as f64) * SPOTLIGHT_TOP).round() as i32;
     let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 

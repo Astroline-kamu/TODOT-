@@ -87,6 +87,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 │   │   ├── storage.rs     # SQLite WAL persistence, incremental CRUD, backup & export
 │   │   ├── hotkey.rs      # Native Win32 / macOS Carbon global hotkey engine
 │   │   ├── spotlight.rs   # Centered quick-add Spotlight popup controller
+│   │   ├── screen.rs      # macOS: place popups on the screen in use
 │   │   ├── dock.rs        # Screen-edge auto-snap & retract/hover-expand engine
 │   │   ├── alert.rs       # Overdue watcher & full-screen ink reminder
 │   │   ├── clipboard.rs   # Native clipboard reader (images + file drops)
