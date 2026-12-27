@@ -31,12 +31,9 @@ defaults:
     shell: bash
 
 jobs:
+  # Mac 的测试放在下面 macos 那一项里
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -77,6 +74,7 @@ jobs:
           retention-days: 30
 
   # Apple 芯片和 Intel 合成一份；没有开发者证书，只做本地签名（见 tauri.conf.json）
+  # 测试和打包共用一台：GitHub 的 Mac 机器常常不够，分成两项就要等两台，等不到会算失败
   macos:
     runs-on: macos-latest
     timeout-minutes: 40
@@ -91,8 +89,14 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             app/target
-          key: ${{ runner.os }}-release-${{ hashFiles('app/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-release-
+          key: ${{ runner.os }}-all-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-all-
+            ${{ runner.os }}-release-
+      - run: node ui-tests/quickparse.test.js
+      - run: node ui-tests/notetext.test.js
+      - run: node ui-tests/notemark.test.js
+      - run: cargo test --lib --locked
       - run: rm -rf target/universal-apple-darwin/release/bundle
       - run: npx --yes @tauri-apps/cli@2.13.1 build --target universal-apple-darwin --bundles app,dmg -- --locked
       - run: |
