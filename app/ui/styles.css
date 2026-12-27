@@ -1954,49 +1954,58 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   flex-shrink: 0;
 }
 
-.recurrence-row {
-  margin-top: 4px;
-  padding-top: 7px;
-  border-top: 1px solid var(--border);
+/* 时间块：三个词，点哪个改哪个 */
+.when-block { gap: 8px; }
+
+.when-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin: 0 -6px;
 }
 
-.recurrence-label {
-  font-size: 11px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.recurrence-row .set-seg-btn {
-  height: 22px;
+.when-token {
+  height: 28px;
   padding: 0 7px;
-  font-size: 10.5px;
+  border-radius: 3px;
+  font-family: var(--font-brush);
+  font-size: 14.5px;
+  color: var(--text);
+  white-space: nowrap;
+  background: linear-gradient(var(--border-strong), var(--border-strong)) 7px calc(100% - 4px) / calc(100% - 14px) 1px no-repeat;
+  transition: color 0.12s, background-color 0.12s;
 }
 
-.lifecycle-grid {
-  margin-top: 2px;
-  padding-top: 7px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  flex-direction: column;
+.when-token:hover { color: var(--accent); }
+.when-token.is-open { color: var(--accent); background: var(--accent-soft); }
+.when-token.is-empty { color: var(--text-muted); }
+.when-token.is-overdue:not(.is-open) { color: var(--signal); }
+
+.when-repeat {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
 }
 
-.life-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
+.when-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
-.life-key { color: var(--text-muted); }
-.life-val { color: var(--text-sub); }
-.life-val.is-done { color: var(--done); }
-.life-val.is-overdue { color: var(--signal); }
+.when-note.is-overdue { color: var(--signal); }
+
+/* 选择器一次只露一样 */
+.tp-root.is-simple .tp-date-readout,
+.tp-root.is-simple .tp-rel-row,
+.tp-root.is-simple .tp-cal-today,
+.tp-root.is-simple:not([data-section="time"]) .tp-head,
+.tp-root.is-simple:not([data-section="time"]) .tp-slot-grid,
+.tp-root.is-simple:not([data-section="date"]) .tp-day-row { display: none; }
+.tp-root.is-simple .tp-head { justify-content: center; }
+.tp-root.is-simple .tp-dial { gap: 6px; }
+.tp-root.is-simple .tp-nudge { width: 30px; }
+.tp-root.is-simple .tp-slot-grid { grid-template-columns: repeat(5, 1fr); }
 
 /* ==========================================================================
    视图五：Tag 标签页记事本

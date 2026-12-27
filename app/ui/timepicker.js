@@ -2,6 +2,7 @@
  * TODOT 内置定制 24 小时制日期/时间选择器（彻底替代难用的原生 datetime-local）
  * - 支持高频日期快选（今天 / 明天 / 后天 / 下周一）+ 内置主题适配月历
  * - 支持高频时刻 2×4 矩阵 + 相对此刻快捷项（30分后 / 1小时后 / 2小时后 / -1天 / +1天）
+ * - simple 模式：一次只露日期或时刻其中一样（showSection），给明细页用
  * - 支持 HH : MM 拨盘直接鼠标滚轮调节、直接键入 4 位数字自动跳格、上下方向键微调
  */
 (function (global) {
@@ -76,7 +77,11 @@
       this.container = container;
       this.onChange = typeof options.onChange === 'function' ? options.onChange : () => {};
       this.onLayout = typeof options.onLayout === 'function' ? options.onLayout : () => {};
+      // 选定了一个结果（点了某天、某个时刻，或在分钟里回车），外层可以借此收起
+      this.onPick = typeof options.onPick === 'function' ? options.onPick : () => {};
       this.compact = Boolean(options.compact);
+      this.simple = Boolean(options.simple);
+      this.slots = options.slots || TIME_SLOTS;
       this.value = toLocalValue(parseLocalValue(options.value));
       this.calendarOpen = false;
       const initDt = parseLocalValue(this.value);
@@ -89,7 +94,7 @@
 
     _buildDom() {
       this.container.innerHTML = `
-        <div class="tp-root ${this.compact ? 'is-compact' : ''}">
+        <div class="tp-root ${this.compact ? 'is-compact' : ''} ${this.simple ? 'is-simple' : ''}">
           <!-- 顶部读数 + 24小时精确拨盘 -->
           <div class="tp-head">
             <button type="button" class="tp-date-readout" data-tp-act="toggle-cal" title="点击展开/收起日历">
@@ -134,7 +139,7 @@
 
           <!-- 高频时刻 2×4 矩阵 -->
           <div class="tp-slot-grid">
-            ${TIME_SLOTS.map((t) => `<button type="button" class="tp-slot" data-tp-slot="${t}">${t}</button>`).join('')}
+            ${this.slots.map((t) => `<button type="button" class="tp-slot" data-tp-slot="${t}">${t}</button>`).join('')}
           </div>
 
           <!-- 相对此刻快捷行 -->
@@ -171,6 +176,22 @@
       }
       this.render();
       this.onChange(this.value);
+      this.onLayout();
+      if (closeCalendar) this.onPick();
+    }
+
+    /** simple 模式下露出哪一样：'date' / 'time' / ''（都收起） */
+    showSection(name) {
+      if (this.container.contains(document.activeElement)) document.activeElement.blur(); // 先把打到一半的存下
+      this.el.root.dataset.section = name;
+      this.calendarOpen = name === 'date';
+      if (this.calendarOpen) {
+        const dt = parseLocalValue(this.value);
+        this.viewYear = dt.getFullYear();
+        this.viewMonth = dt.getMonth();
+      }
+      this.render();
+      if (name === 'time') this.el.hourInput.focus();
       this.onLayout();
     }
 
@@ -271,6 +292,7 @@
         if (target.dataset.tpSlot) {
           const [hh, mm] = target.dataset.tpSlot.split(':').map(Number);
           this._applyHourMin(hh, mm);
+          this.onPick();
           return;
         }
 
@@ -310,6 +332,7 @@
             e.preventDefault();
             commitInput();
             input.blur();
+            this.onPick();
           } else if (field === 'm' && e.key === 'Backspace' && input.value === '') {
             this.el.hourInput.focus();
             this.el.hourInput.select();
@@ -323,12 +346,13 @@
             input.value = pad2(field === 'h' ? dt.getHours() : dt.getMinutes());
             return;
           }
-          const num = parseInt(digits, 10);
-          if (field === 'h') {
-            this._applyHourMin(Math.min(23, Math.max(0, num)), dt.getMinutes());
-          } else {
-            this._applyHourMin(dt.getHours(), Math.min(59, Math.max(0, num)));
+          const num = Math.min(field === 'h' ? 23 : 59, parseInt(digits, 10));
+          if (num === (field === 'h' ? dt.getHours() : dt.getMinutes())) {
+            input.value = pad2(num); // 没改就不算一次改动
+            return;
           }
+          if (field === 'h') this._applyHourMin(num, dt.getMinutes());
+          else this._applyHourMin(dt.getHours(), num);
         };
 
         input.addEventListener('input', () => {
@@ -432,6 +456,9 @@
       }
     }
   }
+
+  /** 「明天 12.28 · 周一」这样的读法，外层显示日期时共用 */
+  TodotTimePicker.readableDate = (value) => formatReadableDate(parseLocalValue(value), new Date());
 
   global.TodotTimePicker = TodotTimePicker;
 })(window);

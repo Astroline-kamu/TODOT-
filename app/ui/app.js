@@ -39,6 +39,7 @@
   const qaQuick = new window.TodotQuickParse.QuickParseSession();
   let qaTimePicker = null;
   let detailTimePicker = null;
+  let detailWhenOpen = '';
   let qaStagedAttachments = [];
   let qaExpanded = false;
   let qaCompactInputWidth = 188;
@@ -177,12 +178,13 @@
     btnDetailStar: $('btnDetailStar'),
     btnDetailDel: $('btnDetailDel'),
     detailTitle: $('detailTitle'),
-    detailCarryTag: $('detailCarryTag'),
     detailTimePickerMount: $('detailTimePickerMount'),
     detailRecurrenceSeg: $('detailRecurrenceSeg'),
-    detailCreatedText: $('detailCreatedText'),
-    detailDueFullText: $('detailDueFullText'),
-    detailCompletedText: $('detailCompletedText'),
+    detailWhen: $('detailWhen'),
+    detailWhenDate: $('detailWhenDate'),
+    detailWhenTime: $('detailWhenTime'),
+    detailWhenRepeat: $('detailWhenRepeat'),
+    detailWhenNote: $('detailWhenNote'),
     detailNotes: $('detailNotes'),
     detailNotesLen: $('detailNotesLen'),
     detailImageDropzone: $('detailImageDropzone'),
@@ -229,6 +231,8 @@
     el.dateText.textContent = `${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
     el.clockText.textContent = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     updateDayLightBar();
+    const item = activeDetailId && state.items.find((x) => x.id === activeDetailId);
+    if (item) renderWhenNote(item);
   }
 
   function parseLocalDateTime(str) {
@@ -297,11 +301,6 @@
     const hm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
     if (sameDay(dt, now)) return hm;
     return `${pad2(dt.getMonth() + 1)}.${pad2(dt.getDate())} ${hm}`;
-  }
-
-  function formatFullStamp(str) {
-    if (!str || !str.includes('T')) return '--';
-    return str.replace('T', ' ');
   }
 
   function getItemTimeInfo(item) {
@@ -731,6 +730,7 @@
 
   function stepDetail(delta) {
     if (!activeDetailId || !state) return;
+    openWhen(''); // 先收起，正打到一半的时刻要记在这一条头上
     flushPendingDetailEdit();
     const ordered = getOrderedAll();
     if (ordered.length <= 1) return;
@@ -752,6 +752,42 @@
         if (target) target.src = src;
       } catch (_e) {}
     });
+  }
+
+  /** 明细页的时间块：'date' / 'time' / 'repeat' 展开一样，'' 全收起 */
+  function openWhen(name) {
+    detailWhenOpen = name;
+    el.detailWhen.querySelectorAll('[data-when]').forEach((btn) => {
+      btn.classList.toggle('is-open', btn.dataset.when === name);
+    });
+    el.detailTimePickerMount.classList.toggle('hidden', name !== 'date' && name !== 'time');
+    el.detailRecurrenceSeg.classList.toggle('hidden', name !== 'repeat');
+    detailTimePicker?.showSection(name === 'repeat' ? '' : name);
+  }
+
+  function spanText(ms) {
+    const min = Math.max(1, Math.round(ms / 60000));
+    if (min < 60) return `${min} 分钟`;
+    const hours = Math.floor(min / 60);
+    if (hours < 24) return `${hours} 小时`;
+    return hours % 24 ? `${Math.floor(hours / 24)} 天 ${hours % 24} 小时` : `${hours / 24} 天`;
+  }
+
+  /** 一句话交代来龙去脉：几号记下、拖了几天、还剩多久或几时做完 */
+  function renderWhenNote(item) {
+    const today = todayDateStr();
+    const cDate = item.createdDate || extractDate(item.createdAt);
+    const due = parseLocalDateTime(item.dueAt);
+    const left = due ? due.getTime() - Date.now() : 0;
+    const late = !item.done && due && left < 0;
+    const parts = [`${formatShortStamp(item.createdAt)} 记下`];
+    if (isCarryoverItem(item, today) && cDate) parts.push(`遗留 ${Math.max(1, daysBetweenDates(cDate, today))} 天`);
+    if (item.done) parts.push(item.completedAt ? `${formatShortStamp(item.completedAt)} 做完` : '已做完');
+    else if (due) parts.push(late ? `已经过了 ${spanText(-left)}` : `还剩 ${spanText(left)}`);
+    el.detailWhenNote.textContent = parts.join(' · ');
+    el.detailWhenNote.classList.toggle('is-overdue', Boolean(late));
+    el.detailWhenDate.classList.toggle('is-overdue', Boolean(late));
+    el.detailWhenTime.classList.toggle('is-overdue', Boolean(late));
   }
 
   function renderDetailView() {
@@ -789,30 +825,18 @@
     }
     el.detailNotesLen.textContent = `${(item.notes || '').length} 字`;
 
-    const today = todayDateStr();
-    const carry = isCarryoverItem(item, today);
-    const cDate = item.createdDate || extractDate(item.createdAt);
-    const carryDays = carry && cDate ? Math.max(1, daysBetweenDates(cDate, today)) : 0;
-    el.detailCarryTag.textContent = carry ? `历史遗留 ${carryDays} 天` : item.done ? '已完成' : '';
-    el.detailCarryTag.className = `block-meta ${carry ? 'is-overdue' : ''}`;
-
+    if (switchedItem) openWhen('');
     const effectiveDue = item.dueAt || defaultDueValue();
-    const parts = splitTimeParts(effectiveDue);
-    const isOverdue = !item.done && Boolean(item.dueAt) && parts.overdue;
-    if (detailTimePicker) {
-      detailTimePicker.setValue(effectiveDue, { resetCalendar: switchedItem });
-    }
-
+    detailTimePicker?.setValue(effectiveDue);
+    el.detailWhenDate.textContent = item.dueAt ? window.TodotTimePicker.readableDate(item.dueAt) : '没定日子';
+    el.detailWhenTime.textContent = item.dueAt ? item.dueAt.slice(11, 16) : '--:--';
     const curRec = item.recurrence || '';
+    el.detailWhenRepeat.textContent = recurrenceLabel(curRec) || '不重复';
+    el.detailWhenRepeat.classList.toggle('is-empty', !curRec);
     el.detailRecurrenceSeg.querySelectorAll('[data-recur]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.recur === curRec);
     });
-
-    el.detailCreatedText.textContent = formatFullStamp(item.createdAt);
-    el.detailDueFullText.textContent = item.dueAt ? formatFullStamp(item.dueAt) : '未设定';
-    el.detailDueFullText.className = `life-val ${isOverdue ? 'is-overdue' : ''}`;
-    el.detailCompletedText.textContent = item.done && item.completedAt ? formatFullStamp(item.completedAt) : '未完成';
-    el.detailCompletedText.className = `life-val ${item.done ? 'is-done' : ''}`;
+    renderWhenNote(item);
 
     const imgs = item.images || [];
     const files = item.files || [];
@@ -1858,6 +1882,7 @@
   }
 
   function closeDetail() {
+    openWhen('');
     flushPendingDetailEdit();
     activeDetailId = null;
     lastRenderedDetailId = null;
@@ -2524,6 +2549,9 @@
 
     detailTimePicker = new window.TodotTimePicker(el.detailTimePickerMount, {
       value: defaultDueValue(),
+      simple: true,
+      slots: ['09:30', '12:00', '15:30', '17:30', '21:00'],
+      onPick: () => openWhen(''),
       onChange: async (nextVal) => {
         if (!activeDetailId) return;
         state = await store.update(activeDetailId, { dueAt: nextVal }, true);
@@ -2673,11 +2701,21 @@
       await handleToggleDoneWithFeedback(activeDetailId);
     });
 
+    el.detailWhen.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-when]');
+      if (btn) openWhen(detailWhenOpen === btn.dataset.when ? '' : btn.dataset.when);
+    });
+    // 点到时间块外面，展开的那样就收起
+    el.detailView.addEventListener('mousedown', (e) => {
+      if (detailWhenOpen && !el.detailWhen.contains(e.target)) openWhen('');
+    });
+
     el.detailRecurrenceSeg.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-recur]');
       if (!btn || !activeDetailId) return;
       await flushPendingDetailEdit();
       const rec = btn.dataset.recur || '';
+      openWhen('');
       state = await store.update(activeDetailId, { recurrence: rec }, true);
       render();
       const lbl = recurrenceLabel(rec);
@@ -2964,6 +3002,8 @@
       if (e.key === 'Escape') {
         if (!el.imageLightbox.classList.contains('hidden')) {
           closeLightbox();
+        } else if (activeDetailId && detailWhenOpen) {
+          openWhen('');
         } else if (activeDetailId) {
           closeDetail();
         } else if (settingsOpen) {
@@ -3083,6 +3123,7 @@
     notesOpen = false;
     closeLightbox();
     if (itemId && state.items.some((x) => x.id === itemId)) {
+      openWhen('');
       activeDetailId = itemId;
       detailReturnTarget = 'list';
     } else {

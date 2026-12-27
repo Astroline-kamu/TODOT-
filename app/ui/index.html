@@ -255,40 +255,21 @@
       <div class="detail-scroll" id="detailScroll">
         <textarea id="detailTitle" class="detail-title" rows="1" placeholder="任务标题..."></textarea>
 
-        <div class="detail-block">
-          <div class="block-head">
-            <span class="block-label">TIME / 预计截止时间</span>
-            <span class="block-meta" id="detailCarryTag"></span>
+        <!-- 时间：平时只有三个词，点哪个改哪个，选完自己收回去 -->
+        <div class="detail-block when-block" id="detailWhen">
+          <div class="when-row">
+            <button type="button" class="when-token" data-when="date" id="detailWhenDate" title="改截止日期"></button>
+            <button type="button" class="when-token" data-when="time" id="detailWhenTime" title="改截止时刻"></button>
+            <button type="button" class="when-token" data-when="repeat" id="detailWhenRepeat" title="改重复规则，做完后自动生成下一期"></button>
           </div>
-
-          <div id="detailTimePickerMount"></div>
-
-          <!-- 周期重复规则（勾选完成后自动生成下一期） -->
-          <div class="recurrence-row">
-            <span class="recurrence-label">周期重复</span>
-            <div class="set-seg" id="detailRecurrenceSeg">
-              <button type="button" class="set-seg-btn" data-recur="">不重复</button>
-              <button type="button" class="set-seg-btn" data-recur="daily">每日</button>
-              <button type="button" class="set-seg-btn" data-recur="weekdays">工作日</button>
-              <button type="button" class="set-seg-btn" data-recur="weekly">每周</button>
-            </div>
+          <div class="when-picker hidden" id="detailTimePickerMount"></div>
+          <div class="when-repeat hidden" id="detailRecurrenceSeg">
+            <button type="button" class="tp-pill" data-recur="">不重复</button>
+            <button type="button" class="tp-pill" data-recur="daily">每日</button>
+            <button type="button" class="tp-pill" data-recur="weekdays">工作日</button>
+            <button type="button" class="tp-pill" data-recur="weekly">每周</button>
           </div>
-
-          <!-- 三项基本生命周期时间 -->
-          <div class="lifecycle-grid">
-            <div class="life-row">
-              <span class="life-key">创建时间</span>
-              <span class="life-val" id="detailCreatedText">--</span>
-            </div>
-            <div class="life-row">
-              <span class="life-key">预计截止</span>
-              <span class="life-val" id="detailDueFullText">--</span>
-            </div>
-            <div class="life-row">
-              <span class="life-key">完成时间</span>
-              <span class="life-val" id="detailCompletedText">未完成</span>
-            </div>
-          </div>
+          <p class="when-note" id="detailWhenNote"></p>
         </div>
 
         <div class="detail-block">

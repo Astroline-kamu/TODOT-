@@ -64,7 +64,7 @@ All changes MUST uphold these three foundational requirements:
 - **Typography**: `LXGW WenKai` (`霞鹜文楷`) for UI/body text, `LXGW WenKai Mono` (`霞鹜文楷等宽`) for timestamps, counters, and telemetry.
 - **Themes**: Dual theme via `html[data-theme]`: `ceramic` = 宣纸 (light), `graphite` = 夜墨 (dark, mountains inverted like a rubbing). The stored values keep their original names so existing databases stay valid. Every new view or component MUST support both themes cleanly.
 - **Time UX**:
-  - Always use the built-in 24-hour `TodotTimePicker` (`ui/timepicker.js`) — **NEVER** reintroduce native `<input type="datetime-local">`.
+  - Always use the built-in 24-hour `TodotTimePicker` (`ui/timepicker.js`) — **NEVER** reintroduce native `<input type="datetime-local">`. The edit page uses its `simple` mode, one part at a time via `showSection`.
   - Default due time is `17:30` today, automatically rolling to **tomorrow `17:30`** once local time reaches or passes `17:30`.
 - **Cross-Platform Hygiene**:
   - Gate all Win32 / macOS APIs cleanly behind `#[cfg(target_os = "windows")]` and `#[cfg(target_os = "macos")]` with safe fallbacks for non-Windows/macOS targets.
