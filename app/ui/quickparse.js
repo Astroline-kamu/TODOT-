@@ -31,6 +31,7 @@
 
   const D = '[0-9０-９]';
   const NUM = `(?:${D}{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零〇]?[一二两三四五六七八九]|[零〇])`;
+  const DAYS = `(${D}{1,3}|[一二两三四五六七八九]百|${NUM})`;
   const PERIOD = '(?:凌晨|清晨|清早|早晨|早上|上午|中午|午后|下午|傍晚|晚上|夜里|夜晚|深夜|半夜|早|晚)';
   const WEEK = '(?:周|星期|礼拜)';
   const WD = '[一二三四五六日天]';
@@ -63,7 +64,10 @@
 
     relHours: re(`(半个?|一个半|(?:${D}{1,3}(?:\\.${D})?|${NUM})(?:个半|个)?)\\s*(?:小时|钟头|h)\\s*(?:${AFTER}|${WITHIN})`),
     relMinutes: re(`(${D}{1,3}|${NUM})\\s*(?:分钟?|min)\\s*${AFTER}`),
-    relDays: re(`(${D}{1,3}|${NUM})\\s*(天|个?星期|个?礼拜|周)\\s*(?:${AFTER}|${WITHIN})`),
+    relDays: re(`${DAYS}\\s*(天|个?星期|个?礼拜|周)\\s*(?:${AFTER}|${WITHIN})`),
+    relDates: re(`${DAYS}日(?:(${AFTER})|${WITHIN})`),
+    // “过两天”“过一天算一天”是虚指，只认“再过两天”
+    passDays: re(`(?:再过|过(?!\\s*[一两]天))\\s*${DAYS}\\s*天(?:${AFTER}|(?!\\s*(?:小?长?假|的|[好苦]日子|瘾|就是)))`),
     weekdayOfThatWeek: re(`的?\\s*${WEEK}${WD}`),
 
     dayWord: re('(大后天|后天|后日|明天|明日(?!方舟)|明儿|今天|今日(?!头条)|今儿)'),
@@ -91,6 +95,7 @@
     bang: re('[!！]+'),
     rangeLink: re(RANGE_LINK),
     rangeDay: re(`${NUM}[日号]`),
+    rangeHead: new RegExp(`${NUM}\\s*(?:个?小时|分钟?|天|日|周|个?星期)?${RANGE_LINK}$`),
     lead: /(?:^|[\s，,。；;、])(在|于|截止(?:到|至)?|截至|最晚|最迟|再过|过)\s*$/
   };
 
@@ -114,6 +119,7 @@
       const ones = ten === s.length - 1 ? 0 : CN_DIGITS[s[ten + 1]];
       return tens * 10 + ones;
     }
+    if (s.endsWith('百')) return CN_DIGITS[s[0]] * 100;
     return s.length === 0 ? NaN : CN_DIGITS[s[s.length - 1]];
   }
 
@@ -167,8 +173,15 @@
 
   function matchRelative(text, i, now) {
     // “最近三天内”“过去两小时内”说的是以前
-    if (/[0-9０-９.近这前去]/.test(text[i - 1] || '')) return null;
-    let m = at(RX.relHours, text, i);
+    const prev = text[i - 1] || '';
+    if (/[0-9０-９.近这前去]/.test(prev)) return null;
+    let m = at(RX.relHours, text, i) || at(RX.relMinutes, text, i) || at(RX.relDays, text, i) || at(RX.relDates, text, i);
+    if (m) {
+      // “五六天后”“3到5天后”“第三天后”说不准是哪天，整段留在标题里
+      const vague = prev === '第' || (/[一二两三四五六七八九十百千几]/.test(prev) && /[一二两三四五六七八九十]/.test(m[1][0]));
+      if (vague || RX.rangeHead.test(text.slice(0, i))) return { kind: 'date', end: i + m[0].length, skip: true };
+    }
+    m = at(RX.relHours, text, i);
     if (m) {
       const q = m[1];
       let hours;
@@ -186,6 +199,15 @@
       if (wd) return { kind: 'date', end: end + wd[0].length, skip: true };
       return { kind: 'date', end: i + m[0].length, date: dayStart(now, n) };
     }
+    m = at(RX.relDates, text, i);
+    if (m && prev !== '月') {
+      const n = toNumber(m[1]);
+      // “15日后”更像“15 号以后”
+      if (m[2] && n > 10) return { kind: 'date', end: i + m[0].length, skip: true };
+      return { kind: 'date', end: i + m[0].length, date: dayStart(now, n) };
+    }
+    m = !prev || /[\s，,。；;、]/.test(prev) ? at(RX.passDays, text, i) : null;
+    if (m) return { kind: 'date', end: i + m[0].length, date: dayStart(now, toNumber(m[1])) };
     return null;
   }
 
