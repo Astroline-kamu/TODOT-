@@ -17,6 +17,7 @@
     draftTag: $('spotDraftTag'),
     footer: $('spotFooter'),
     pickerDrawer: $('spotPickerDrawer'),
+    parseRow: $('spotParseRow'),
     attachRow: $('spotAttachRow'),
     attachList: $('spotAttachList'),
     dueReadout: $('spotDueReadout'),
@@ -26,7 +27,7 @@
     btnSubmit: $('btnSpotSubmit')
   };
 
-  let draftDueAt = '';
+  const quick = new window.TodotQuickParse.QuickParseSession();
   let draftImportant = false;
   let draftAttachments = [];
   let pickerOpen = false;
@@ -146,13 +147,29 @@
     el.input.style.height = `${nextInputH}px`;
 
     requestAnimationFrame(() => {
+      const parseH = el.parseRow.classList.contains('hidden') ? 0 : el.parseRow.offsetHeight;
       const attH = el.attachRow.classList.contains('hidden') ? 0 : el.attachRow.offsetHeight;
       const pickH = el.pickerDrawer.classList.contains('hidden') ? 0 : el.pickerDrawer.offsetHeight;
       const footH = el.footer ? el.footer.offsetHeight : 44;
-      // 1px 光条 + 24px 输入区上下内边距 + 输入高度 + 附件区 + 展开选择器 + 底栏 + 4px 边框余量
-      const needed = Math.ceil(1 + 24 + nextInputH + attH + pickH + footH + 4);
+      // 1px 光条 + 24px 输入区上下内边距 + 输入高度 + 识别标签 + 附件区 + 展开选择器 + 底栏 + 4px 边框余量
+      const needed = Math.ceil(1 + 24 + nextInputH + parseH + attH + pickH + footH + 4);
       invoke('resize_spotlight', { height: needed }).catch(() => {});
     });
+  }
+
+  function renderParseChips() {
+    const chips = quick.chips;
+    el.parseRow.classList.toggle('hidden', chips.length === 0);
+    el.parseRow.innerHTML = chips
+      .map(
+        (c) => `
+        <span class="spot-parse-chip ${c.kind === 'important' ? 'is-important' : ''}" title="识别自「${escapeHtml(c.raw.trim())}」">
+          ${escapeHtml(c.label)}
+          <button type="button" class="spot-parse-rm" data-parse-rm="${escapeHtml(c.key)}" title="不识别，还回标题" aria-label="不识别「${escapeHtml(c.raw.trim())}」">×</button>
+        </span>
+      `
+      )
+      .join('');
   }
 
   function renderDraftUI() {
@@ -160,7 +177,9 @@
     el.draftTag.classList.toggle('hidden', !hasContent);
     el.btnClear.classList.toggle('hidden', !hasContent);
 
-    if (!draftDueAt) draftDueAt = defaultDueValue();
+    quick.setText(el.input.value);
+    const draftDueAt = quick.dueAt;
+    renderParseChips();
     el.dueReadout.textContent = `${formatDueReadout(draftDueAt)} ${pickerOpen ? '▴' : '▾'}`;
     el.dueReadout.classList.toggle('is-open', pickerOpen);
     el.pickerDrawer.classList.toggle('hidden', !pickerOpen);
@@ -175,7 +194,7 @@
       btn.classList.toggle('active', (k === '1200' && draftDueAt === p12) || (k === '1730' && draftDueAt === p1730));
     });
 
-    el.btnImportant.classList.toggle('active', Boolean(draftImportant));
+    el.btnImportant.classList.toggle('active', draftImportant || quick.important);
 
     const hasAtt = draftAttachments.length > 0;
     el.attachRow.classList.toggle('hidden', !hasAtt);
@@ -209,8 +228,9 @@
     try {
       await invoke('save_quick_draft', {
         text: el.input.value || '',
-        dueAt: draftDueAt || defaultDueValue(),
-        important: Boolean(draftImportant)
+        dueAt: quick.dueAt,
+        important: Boolean(draftImportant),
+        ignored: quick.ignored
       });
     } catch (_e) {}
   }
@@ -242,12 +262,10 @@
         el.input.value = d.text || '';
         draftAttachments = Array.isArray(d.attachments) ? d.attachments : [];
         const hasDraftContent = Boolean((d.text || '').trim()) || draftAttachments.length > 0;
-        draftDueAt = (hasDraftContent && d.dueAt) ? d.dueAt : defaultDueValue();
+        quick.load(hasDraftContent ? d : {});
         draftImportant = Boolean(d.important);
       }
-    } catch (_e) {
-      draftDueAt = defaultDueValue();
-    }
+    } catch (_e) {}
 
     pickerOpen = false;
     if (spotTimePicker) spotTimePicker.closeCalendar();
@@ -329,22 +347,9 @@
   el.form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (submitting) return;
-    const raw = (el.input.value || '').replace(/\r\n/g, '\n');
-    const trimmed = raw.trim();
-    if (!trimmed && draftAttachments.length === 0) return;
-
-    let title = trimmed;
-    let notes = '';
-    if (trimmed.includes('\n')) {
-      const lines = trimmed.split('\n');
-      title = (lines[0] || '').trim();
-      notes = lines.slice(1).join('\n').trim();
-      if (!title && notes) {
-        const rest = notes.split('\n');
-        title = rest[0].trim();
-        notes = rest.slice(1).join('\n').trim();
-      }
-    }
+    quick.setText(el.input.value);
+    const { title, notes, recurrence } = quick;
+    if (!title && draftAttachments.length === 0) return;
 
     submitting = true;
     if (saveTimer) {
@@ -354,14 +359,14 @@
 
     // 保存快照后立即清空界面并阻断 blur 回写，避免隐藏弹窗触发 blur 把刚提交的内容又存回草稿
     const prevRaw = el.input.value;
-    const prevDue = draftDueAt;
+    const prevQuick = quick.snapshot();
     const prevImp = draftImportant;
     const prevAtts = draftAttachments;
-    const commitDue = draftDueAt || defaultDueValue();
-    const commitImp = Boolean(draftImportant);
+    const commitDue = quick.dueAt;
+    const commitImp = draftImportant || quick.important;
 
     el.input.value = '';
-    draftDueAt = defaultDueValue();
+    quick.reset();
     draftImportant = false;
     draftAttachments = [];
     pickerOpen = false;
@@ -373,11 +378,12 @@
         text: title,
         notes,
         dueAt: commitDue,
-        important: commitImp
+        important: commitImp,
+        recurrence
       });
     } catch (_err) {
       el.input.value = prevRaw;
-      draftDueAt = prevDue;
+      quick.restore(prevQuick);
       draftImportant = prevImp;
       draftAttachments = prevAtts;
       renderDraftUI();
@@ -390,7 +396,7 @@
     value: defaultDueValue(),
     compact: true,
     onChange: (nextVal) => {
-      draftDueAt = nextVal;
+      quick.setManualDue(nextVal);
       renderDraftUI();
       persistDraftNow();
     },
@@ -406,7 +412,7 @@
   el.timeChips.addEventListener('click', (e) => {
     const pBtn = e.target.closest('[data-spreset]');
     if (pBtn) {
-      draftDueAt = resolvePreset(pBtn.dataset.spreset);
+      quick.setManualDue(resolvePreset(pBtn.dataset.spreset));
       renderDraftUI();
       persistDraftNow();
       el.input.focus();
@@ -416,7 +422,7 @@
     if (rBtn) {
       const d = new Date(Date.now() + Number(rBtn.dataset.srel) * 60 * 1000);
       d.setSeconds(0, 0);
-      draftDueAt = toLocalInputValue(d);
+      quick.setManualDue(toLocalInputValue(d));
       renderDraftUI();
       persistDraftNow();
       el.input.focus();
@@ -424,15 +430,28 @@
     }
     const sBtn = e.target.closest('[data-sstep]');
     if (sBtn) {
-      draftDueAt = shiftLocalDateTime(draftDueAt || defaultDueValue(), Number(sBtn.dataset.sstep));
+      quick.setManualDue(shiftLocalDateTime(quick.dueAt, Number(sBtn.dataset.sstep)));
       renderDraftUI();
       persistDraftNow();
       el.input.focus();
     }
   });
 
+  // 点 × 或 ● 时焦点留在输入框，不打断接着打字
+  el.parseRow.addEventListener('mousedown', (e) => e.preventDefault());
+  el.parseRow.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-parse-rm]');
+    if (!rm) return;
+    quick.reject(rm.dataset.parseRm);
+    renderDraftUI();
+    persistDraftNow();
+    el.input.focus();
+  });
+
   el.btnImportant.addEventListener('click', () => {
-    draftImportant = !draftImportant;
+    const turnOff = draftImportant || quick.important;
+    if (turnOff) quick.chips.filter((c) => c.kind === 'important').forEach((c) => quick.reject(c.key));
+    draftImportant = !turnOff;
     renderDraftUI();
     persistDraftNow();
     el.input.focus();
@@ -440,7 +459,7 @@
 
   el.btnClear.addEventListener('click', async () => {
     el.input.value = '';
-    draftDueAt = defaultDueValue();
+    quick.reset();
     draftImportant = false;
     try {
       await invoke('clear_quick_draft');

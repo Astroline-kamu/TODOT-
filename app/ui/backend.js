@@ -84,8 +84,8 @@
       return invoke('open_attachment', { kind, fileName });
     }
 
-    async add({ text, notes = '', dueAt = '', attachments = [] }) {
-      return invoke('add_item', { text, notes, dueAt, attachments });
+    async add({ text, notes = '', dueAt = '', attachments = [], important = false, recurrence = '' }) {
+      return invoke('add_item', { text, notes, dueAt, attachments, important, recurrence });
     }
 
     async addAttachments(itemId, attachments) {

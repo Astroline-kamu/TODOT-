@@ -36,8 +36,7 @@
   let activeDetailId = null;
   let lastRenderedDetailId = null;
   let activeLightboxImageId = null;
-  let qaDueValue = defaultDueValue();
-  let qaDueTouched = false;
+  const qaQuick = new window.TodotQuickParse.QuickParseSession();
   let qaTimePicker = null;
   let detailTimePicker = null;
   let qaStagedAttachments = [];
@@ -85,6 +84,7 @@
     qaTimeBadgeExpanded: $('qaTimeBadgeExpanded'),
     qaCharCount: $('qaCharCount'),
     qaTimeBar: $('qaTimeBar'),
+    qaParseBar: $('qaParseBar'),
     carryoverSection: $('carryoverSection'),
     carryoverLabel: $('carryoverLabel'),
     carryoverList: $('carryoverList'),
@@ -259,9 +259,6 @@
     const d = new Date();
     el.dateText.textContent = `${pad2(d.getMonth() + 1)}.${pad2(d.getDate())}`;
     el.clockText.textContent = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-    if (!qaDueTouched) {
-      qaDueValue = defaultDueValue();
-    }
     updateDayLightBar();
   }
 
@@ -657,8 +654,8 @@
   }
 
   function renderQaTimeIndicator() {
-    if (!qaDueValue || !qaDueTouched) qaDueValue = defaultDueValue();
-    const parts = splitTimeParts(qaDueValue);
+    const dueValue = qaQuick.dueAt;
+    const parts = splitTimeParts(dueValue);
     el.btnToggleQaTime.classList.add('has-time');
     el.btnToggleQaTimeExpanded.classList.add('has-time');
     const shortBadge = parts.dateLabel.startsWith('今天')
@@ -669,8 +666,28 @@
     el.qaTimeBadgeExpanded.textContent = shortBadge;
     el.qaTimeBadgeExpanded.classList.remove('hidden');
     if (qaTimePicker) {
-      qaTimePicker.setValue(qaDueValue);
+      qaTimePicker.setValue(dueValue);
     }
+  }
+
+  function renderQaParseChips() {
+    const chips = qaQuick.chips;
+    el.qaParseBar.classList.toggle('hidden', chips.length === 0);
+    el.qaParseBar.innerHTML = chips
+      .map((c) => `
+        <span class="qa-parse-chip ${c.kind === 'important' ? 'is-important' : ''}" title="识别自「${escapeHtml(c.raw.trim())}」">
+          ${escapeHtml(c.label)}
+          <button type="button" class="qa-parse-rm" data-parse-rm="${escapeHtml(c.key)}" title="不识别，还回标题" aria-label="不识别「${escapeHtml(c.raw.trim())}」">×</button>
+        </span>
+      `)
+      .join('');
+  }
+
+  /** 输入文字、叉掉标签或手动选时间之后，标签与时间角标一起刷新 */
+  function syncQaQuick() {
+    qaQuick.setText(el.addInput.value);
+    renderQaParseChips();
+    renderQaTimeIndicator();
   }
 
   function measureQaTextWidth(text) {
@@ -722,6 +739,7 @@
     } else {
       el.addInput.style.height = '';
     }
+    syncQaQuick();
   }
 
   function stepDetail(delta) {
@@ -2507,12 +2525,11 @@
 
     // 挂载主录入条与明细页的内置 24h 定制时间选择器
     qaTimePicker = new window.TodotTimePicker(el.qaTimeBar, {
-      value: qaDueValue,
+      value: qaQuick.dueAt,
       compact: true,
       onChange: (nextVal) => {
-        qaDueTouched = true;
-        qaDueValue = nextVal;
-        renderQaTimeIndicator();
+        qaQuick.setManualDue(nextVal);
+        syncQaQuick();
         renderQaStagedAttachments();
       }
     });
@@ -2528,42 +2545,40 @@
 
     el.addForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const rawVal = el.addInput.value.replace(/\r\n/g, '\n');
-      const trimmed = rawVal.trim();
-      if (!trimmed && qaStagedAttachments.length === 0) return;
-
-      let title = trimmed;
-      let notes = '';
-      if (trimmed.includes('\n')) {
-        const lines = trimmed.split('\n');
-        title = (lines[0] || '').trim();
-        notes = lines.slice(1).join('\n').trim();
-        if (!title && notes) {
-          const rest = notes.split('\n');
-          title = rest[0].trim();
-          notes = rest.slice(1).join('\n').trim();
-        }
-      }
+      qaQuick.setText(el.addInput.value);
+      const { title, notes, dueAt, important, recurrence } = qaQuick;
+      if (!title && qaStagedAttachments.length === 0) return;
 
       try {
         state = await store.add({
           text: title,
           notes,
-          dueAt: (qaDueTouched && qaDueValue) ? qaDueValue : defaultDueValue(),
-          attachments: qaStagedAttachments.map(toBackendPayload)
+          dueAt,
+          attachments: qaStagedAttachments.map(toBackendPayload),
+          important,
+          recurrence
         });
         el.addInput.value = '';
+        qaQuick.reset();
         syncAddInputMode();
         store.saveMainDraft('').catch(() => {});
         qaStagedAttachments = [];
-        qaDueTouched = false;
-        qaDueValue = defaultDueValue();
         el.qaTimeBar.classList.add('hidden');
         if (qaTimePicker) qaTimePicker.closeCalendar();
         render();
       } catch (err) {
         showUndo(String(err.message || err || '添加失败'), false);
       }
+    });
+
+    // 点 × 时焦点留在输入框，不打断接着打字
+    el.qaParseBar.addEventListener('mousedown', (e) => e.preventDefault());
+    el.qaParseBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-parse-rm]');
+      if (!btn) return;
+      qaQuick.reject(btn.dataset.parseRm);
+      syncQaQuick();
+      el.addInput.focus();
     });
 
     el.qaAttachList.addEventListener('click', (e) => {

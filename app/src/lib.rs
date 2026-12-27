@@ -651,6 +651,8 @@ fn add_item(
     notes: Option<String>,
     due_at: String,
     attachments: Option<Vec<PendingAttachmentInput>>,
+    important: Option<bool>,
+    recurrence: Option<String>,
 ) -> Result<AppStateData, String> {
     let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
     guard.add_item_with_attachments(
@@ -658,6 +660,8 @@ fn add_item(
         notes.unwrap_or_default(),
         due_at,
         attachments.unwrap_or_default(),
+        important.unwrap_or(false),
+        recurrence.as_deref().unwrap_or(""),
     )
 }
 
@@ -894,9 +898,10 @@ fn save_quick_draft(
     text: String,
     due_at: String,
     important: bool,
+    ignored: Option<Vec<String>>,
 ) -> Result<QuickDraft, String> {
     let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-    guard.save_quick_draft_fields(text, due_at, important)
+    guard.save_quick_draft_fields(text, due_at, important, ignored.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -931,10 +936,17 @@ fn commit_quick_draft(
     notes: String,
     due_at: String,
     important: bool,
+    recurrence: Option<String>,
 ) -> Result<AppStateData, String> {
     let next = {
         let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-        guard.commit_quick_draft(text, notes, due_at, important)?
+        guard.commit_quick_draft(
+            text,
+            notes,
+            due_at,
+            important,
+            recurrence.as_deref().unwrap_or(""),
+        )?
     };
     push_state_to_main(&app, &next);
     spotlight::reset_spotlight_height(&app);

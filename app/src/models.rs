@@ -325,6 +325,9 @@ pub struct QuickDraft {
     pub due_at: String,
     #[serde(default)]
     pub important: bool,
+    /// 输入识别里被用户叉掉的词（`kind:原文`），重新打开草稿时不再识别
+    #[serde(default)]
+    pub ignored: Vec<String>,
     #[serde(default)]
     pub attachments: Vec<DraftAttachment>,
     #[serde(default)]

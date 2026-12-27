@@ -1556,6 +1556,8 @@ impl TodoStorage {
         notes: String,
         due_at: String,
         attachments: Vec<PendingAttachmentInput>,
+        important: bool,
+        recurrence: &str,
     ) -> Result<AppStateData, String> {
         let mut clean = text.trim().to_string();
         let clean_notes = notes.trim().to_string();
@@ -1604,9 +1606,9 @@ impl TodoStorage {
             images,
             files,
             done: false,
-            important: false,
+            important,
             order: min_order - 1,
-            recurrence: String::new(),
+            recurrence: normalize_recurrence(recurrence).to_string(),
             recurrence_spawned_id: String::new(),
         };
         self.state.items.insert(0, item);
@@ -2166,11 +2168,13 @@ impl TodoStorage {
         text: String,
         due_at: String,
         important: bool,
+        ignored: Vec<String>,
     ) -> Result<QuickDraft, String> {
         let mut draft = self.load_raw_quick_draft();
         draft.text = text;
         draft.due_at = due_at;
         draft.important = important;
+        draft.ignored = ignored;
         draft.updated_at = now_local_str();
         self.write_raw_quick_draft(&draft)?;
         Ok(self.hydrate_quick_draft_previews(draft))
@@ -2278,6 +2282,7 @@ impl TodoStorage {
         notes: String,
         due_at: String,
         important: bool,
+        recurrence: &str,
     ) -> Result<AppStateData, String> {
         let draft = self.load_raw_quick_draft();
         let pending: Vec<PendingAttachmentInput> = draft
@@ -2299,14 +2304,8 @@ impl TodoStorage {
             })
             .collect();
 
-        let prev_len = self.state.items.len();
-        let mut next = self.add_item_with_attachments(text, notes, due_at, pending)?;
-        if important && self.state.items.len() > prev_len {
-            if let Some(first) = self.state.items.first_mut() {
-                first.important = true;
-            }
-            next = self.persist()?;
-        }
+        let next =
+            self.add_item_with_attachments(text, notes, due_at, pending, important, recurrence)?;
         let _ = self.clear_quick_draft();
         Ok(next)
     }
@@ -3022,6 +3021,8 @@ mod export_tests {
                     String::new(),
                     "2026-12-26T17:30".to_string(),
                     Vec::new(),
+                    false,
+                    "",
                 )
                 .unwrap();
         }
@@ -3073,6 +3074,8 @@ mod export_tests {
                 "包含完整内容".to_string(),
                 "2026-12-26T17:30".to_string(),
                 Vec::new(),
+                false,
+                "",
             )
             .unwrap();
         storage.create_tag_note("备份标签".to_string()).unwrap();
@@ -3153,6 +3156,8 @@ mod export_tests {
                 "核对阻塞项".to_string(),
                 "2026-12-26T17:30".to_string(),
                 Vec::new(),
+                false,
+                "",
             )
             .unwrap();
         let orig_id = st.items[0].id.clone();
@@ -3199,6 +3204,71 @@ mod export_tests {
         let reverted = storage.undo().unwrap().unwrap().state;
         assert_eq!(reverted.items.len(), 1);
         assert!(!reverted.items[0].done);
+
+        drop(storage);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn quick_draft_keeps_ignored_words_and_commits_important_recurring_item() {
+        let tmp = std::env::temp_dir().join(format!("todot_quickparse_{}.db", new_id("db")));
+        let conn = open_and_init_db(&tmp).unwrap();
+        let mut storage = TodoStorage {
+            bootstrap_file: tmp.clone(),
+            data_dir: tmp.parent().unwrap().to_path_buf(),
+            db_file: tmp.clone(),
+            images_dir: tmp.parent().unwrap().to_path_buf(),
+            files_dir: tmp.parent().unwrap().to_path_buf(),
+            drafts_dir: tmp.parent().unwrap().to_path_buf(),
+            conn,
+            state: AppStateData {
+                items: Vec::new(),
+                daily_logs: Vec::new(),
+                settings: AppSettings::default(),
+            },
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
+        };
+
+        storage
+            .save_quick_draft_fields(
+                "每周一上午十点 明天会更好 !".to_string(),
+                "2026-12-28T10:00".to_string(),
+                false,
+                vec!["date:明天".to_string()],
+            )
+            .unwrap();
+        assert_eq!(storage.get_quick_draft().ignored, vec!["date:明天".to_string()]);
+
+        // 旧版本写下的草稿没有 ignored 字段，仍应能读出
+        let legacy: QuickDraft = serde_json::from_str(r#"{"text":"旧草稿","dueAt":""}"#).unwrap();
+        assert!(legacy.ignored.is_empty());
+
+        let st = storage
+            .commit_quick_draft(
+                "明天会更好".to_string(),
+                String::new(),
+                "2026-12-28T10:00".to_string(),
+                true,
+                "weekly",
+            )
+            .unwrap();
+        assert_eq!(st.items.len(), 1);
+        assert!(st.items[0].important);
+        assert_eq!(st.items[0].recurrence, "weekly");
+        assert!(storage.get_quick_draft().text.is_empty());
+        assert!(storage.get_quick_draft().ignored.is_empty());
+
+        // 已落盘，且一步撤销就能整条收回
+        let (important, recurrence): (i64, String) = storage
+            .conn
+            .query_row("SELECT important, recurrence FROM items", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((important, recurrence.as_str()), (1, "weekly"));
+        assert_eq!(storage.undo_stack.len(), 1);
+        assert!(storage.undo().unwrap().unwrap().state.items.is_empty());
 
         drop(storage);
         let _ = fs::remove_file(&tmp);

@@ -127,6 +127,9 @@
           </button>
         </div>
 
+        <!-- 从输入文字里认出来的日期 / 时刻 / 重复 / 重点，叉掉即还回标题 -->
+        <div class="qa-parse-bar hidden" id="qaParseBar"></div>
+
         <!-- 文字较多或换行时自动展开的大输入框底栏 -->
         <div class="qa-expand-bar hidden" id="qaExpandBar">
           <div class="qa-expand-left">
@@ -588,6 +591,7 @@
 
   <script defer src="backend.js"></script>
   <script defer src="timepicker.js"></script>
+  <script defer src="quickparse.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>

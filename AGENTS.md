@@ -18,7 +18,8 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
   - `src/alert.rs` — Background overdue watcher and full-screen transparent HUD warning overlay (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
-  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `backend.js`, `app.js`, `timepicker.js`, `spotlight.*`, `alert.*`).
+  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `spotlight.*`, `alert.*`).
+  - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js` from `app/`).
 - `prototype/` — Legacy standalone HTML prototype (keep intact as reference; active product work targets `app/`).
 
 ---
