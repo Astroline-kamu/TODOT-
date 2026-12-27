@@ -1,4 +1,4 @@
-TODOT 的第一个正式版。常驻桌面的待办和记事本，整扇窗是一幅会动的水墨，数据只存在你自己的电脑里。
+这一版主要换了记事本：写 Markdown，当场就变成排好的样子。另外，窗外的山水会一直往左走了，字也比上一版清楚。
 
 ### 下载
 
@@ -7,17 +7,26 @@ TODOT 的第一个正式版。常驻桌面的待办和记事本，整扇窗是�
 
 两边的提示都是因为程序没有买开发者证书。
 
-### 里面有什么
+从 0.1.0 升上来，先在托盘或菜单栏图标上右键退出旧的，再换成新的。待办和笔记都还在。
 
-- **记一句话就行**：按 `Ctrl+Space` 弹出输入框，写“明天下午四点 交报告 !”，日期、时间、重点自己认出来，认错了点掉就还回去。
-- **看得见的时间**：每条待办底下有个人划着舟，划到对岸就是截止。到点没做完，墨从屏幕四边洇进来提醒你。
-- **做不完也不丢**：没完成的跨天留在最上面，每天做了什么都有历史和趋势可查。
-- **记事本**：照 Markdown 的写法打字，列表回车自动续，`Ctrl+N` 开新的一页，选中的字能直接转成待办。
-- **两种天色**：宣纸和夜墨，切换时墨滴落在纸上洇满整扇窗。
+### 新的
+
+- **记事本边写边渲染**：标题、粗斜体、高亮、列表、勾选框、引用、表格、代码块、链接，写完就是排好的样子，光标碰到哪儿，哪儿才露出原来的记号。存下来的还是普通的 Markdown。加粗、斜体、行内代码、链接、删除线、高亮都有快捷键。
+- **导出分两种**：待办、记事本和历史都可以导出到剪贴板，或者存进文件夹。
+- **山水走起来了**：几层山首尾相接，慢慢往左走，近的快、远的慢，底下的水也有了波纹。
+- **贴边收成一小条**（macOS）：把窗口拖到屏幕边上，它就收成一笔墨，写着今天过了多少、还剩几件。鼠标到哪块屏它就跟到哪块屏，停上去就展开。
+- **换桌面也跟着你**（macOS）：切到别的桌面，或者别的软件占满全屏时，窗口都还在。
+
+### 改了的
+
+- 小字放大、加深，两种天色下都更好认。
+- 到点没做完的提醒去掉了红光，只留一圈水墨。
+- Windows 的毛玻璃换了画法，不再被系统边框盖住。
 
 ---
 
-First release of TODOT, a local-first todo list and notepad for the desktop, drawn as a living ink-wash painting. The interface is in Chinese.
+The notepad now renders Markdown as you type, and every export can go to the clipboard or to a folder. The hills scroll slowly to the left, small text is easier to read, and the Windows acrylic is no longer hidden behind the window frame. On macOS, TODOT folds into a small mark at the screen edge and stays visible across desktops and full-screen apps. The interface is in Chinese.
 
 - **Windows**: run `TODOT.exe`. If SmartScreen appears, choose More info → Run anyway.
 - **macOS**: open the `.dmg` and drag TODOT to Applications (Apple silicon and Intel). On first launch, go to System Settings → Privacy & Security and choose Open Anyway.
+- **Upgrading from 0.1.0**: quit the old copy from the tray or menu bar first. Your data stays.
