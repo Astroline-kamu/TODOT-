@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ceramic">
+<head>
+  <meta charset="UTF-8" />
+  <title>TODOT 屏边墨痕</title>
+  <link rel="stylesheet" href="mark.css" />
+</head>
+<body>
+  <!-- 清单收起时留在屏边的一小条：一天是一笔，红日走到哪儿就是几点；末尾是还剩几件，全清了就停一叶舟 -->
+  <div class="slip" id="slip" data-edge="right" aria-hidden="true">
+    <div class="line"><i class="track"></i><i class="fill"></i><i class="sun"></i></div>
+    <span class="left" id="left"></span>
+    <svg class="boat" viewBox="0 0 60 30" fill="currentColor">
+      <path d="M1.5 15.5C13 20.5 44 21.5 58.5 12 52 23.5 13 25.5 1.5 15.5Z"/>
+      <path d="M18.5 16.6C19.5 8.6 36 8.2 38 16 32 17.6 24.5 17.8 18.5 16.6Z" opacity=".82"/>
+    </svg>
+  </div>
+  <script src="mark.js"></script>
+</body>
+</html>

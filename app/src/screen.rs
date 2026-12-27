@@ -8,7 +8,7 @@ use objc2_app_kit::{
 use tauri::{ActivationPolicy, AppHandle, WebviewWindow};
 
 /// 取到系统窗口后交给 `act`；不在主线程或取不到时返回 false
-fn with_window(win: &WebviewWindow, act: impl FnOnce(&NSWindow, MainThreadMarker)) -> bool {
+pub fn with_window(win: &WebviewWindow, act: impl FnOnce(&NSWindow, MainThreadMarker)) -> bool {
     let Some(main_thread) = MainThreadMarker::new() else {
         return false;
     };

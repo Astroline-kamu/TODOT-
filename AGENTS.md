@@ -17,6 +17,7 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/spotlight.rs` — Centered quick-add Spotlight popup (`quick-add` window, solid high-contrast surface, persistent drafts).
   - `src/screen.rs` — macOS only: puts the popup and the reminder on the screen that has keyboard focus, and keeps every window visible on all Spaces and over other apps' full-screen Spaces. Create new floating windows through `screen::build_floating`: macOS decides that at creation time.
   - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
+  - `src/edge.rs` — macOS only: a docked list tucks into a small mark (`ui/mark.*`, window `edge-mark`) that follows the pointer from screen to screen and opens the list on the screen where it is touched. It replaces the slide-out in `dock.rs`, which would slide onto the neighbouring display. Keep the mark still: tucked away, TODOT should cost almost nothing.
   - `src/alert.rs` — Background overdue watcher and full-screen transparent ink reminder (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
   - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `notetext.js` for list editing and per-page undo in the notepad, `spotlight.*`, `alert.*`).

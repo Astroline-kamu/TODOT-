@@ -1,0 +1,119 @@
+/* 屏边墨痕：清单收起后留下的一小条。色值与 styles.css 里的宣纸 / 夜墨保持一致 */
+:root,
+html[data-theme="graphite"] {
+  --paper: rgba(21, 23, 26, 0.90);
+  --edge: rgba(226, 228, 224, 0.24);
+  --ink: #C9CDCC;
+  --signal: #D9694F;
+}
+
+html[data-theme="ceramic"] {
+  --paper: rgba(233, 232, 227, 0.92);
+  --edge: rgba(28, 30, 33, 0.26);
+  --ink: #1D2024;
+  --signal: #A93A26;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent;
+}
+
+.slip {
+  --long: 72px;                            /* 那一笔的长度 */
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  color: var(--ink);
+}
+
+/* 贴着屏幕的那一侧不圆角、不描边 */
+.slip[data-edge="right"] { border-right: 0; border-radius: 9px 0 0 9px; }
+.slip[data-edge="left"] { border-left: 0; border-radius: 0 9px 9px 0; }
+.slip[data-edge="top"] { border-top: 0; border-radius: 0 0 9px 9px; }
+
+.line {
+  position: absolute;
+  left: 11px;
+  top: 6px;
+  width: var(--long);
+  height: 4px;
+}
+
+/* 竖着贴时，同一笔转个身，从上往下走 */
+.slip:not([data-edge="top"]) .line {
+  left: calc(50% + 2px);
+  top: 11px;
+  transform-origin: 0 0;
+  transform: rotate(90deg);
+}
+
+.line > i { position: absolute; }
+
+.track,
+.fill {
+  inset: 0;
+  background: var(--ink);
+  -webkit-mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+  mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+}
+
+.track { opacity: 0.2; }
+.fill { clip-path: inset(0 calc(100% - var(--day, 0%)) 0 0); }
+
+.sun {
+  left: var(--day, 0%);
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+
+.left {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 7px;
+  text-align: center;
+  font: 600 10px/12px "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Menlo, Consolas, monospace;
+  letter-spacing: -0.02em;
+}
+
+.slip[data-edge="top"] .left { left: auto; right: 9px; bottom: 3px; }
+
+/* 有过了点还没做完的，数字变朱砂 */
+.is-late .left { color: var(--signal); }
+
+.boat {
+  display: none;
+  position: absolute;
+  left: 2px;
+  bottom: 9px;
+  width: 13px;
+  height: 7px;
+}
+
+.slip[data-edge="top"] .boat { left: auto; right: 8px; bottom: 5px; }
+.is-clear .boat { display: block; }
+.is-clear .left { display: none; }
+
+/* 冒出来的时候从屏边洇开一下 */
+.slip.is-in { animation: soak 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.slip[data-edge="right"] { --from: 100% 50%; }
+.slip[data-edge="left"] { --from: 0% 50%; }
+.slip[data-edge="top"] { --from: 50% 0%; }
+@keyframes soak {
+  from { clip-path: circle(0 at var(--from)); }
+  to { clip-path: circle(130% at var(--from)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slip.is-in { animation: none; }
+}

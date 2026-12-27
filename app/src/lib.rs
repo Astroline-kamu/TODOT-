@@ -6,6 +6,8 @@ mod hotkey;
 mod instance;
 mod models;
 #[cfg(target_os = "macos")]
+mod edge;
+#[cfg(target_os = "macos")]
 mod screen;
 mod spotlight;
 mod storage;
@@ -1404,6 +1406,8 @@ fn push_state_to_main(app: &tauri::AppHandle, next: &AppStateData) {
             let _ = win.eval(&js);
         }
     }
+    #[cfg(target_os = "macos")]
+    edge::refresh_mark(app, None);
 }
 
 #[tauri::command]
@@ -1695,14 +1699,18 @@ pub fn run() {
     );
     let spotlight_state = ManagedSpotlight::default();
 
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(ManagedStore(Mutex::new(storage)))
         .manage(anim_state)
         .manage(alert_state)
         .manage(dock_state)
-        .manage(spotlight_state)
+        .manage(spotlight_state);
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(edge::ManagedEdge::default());
+
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = builder
         .setup(move |app| {
             let app_for_activate = app.handle().clone();
             single_instance.listen_activations(move || {
@@ -1985,13 +1993,23 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::Exit => {
             if let Some(store) = app_handle.try_state::<ManagedStore>() {
                 if let Ok(guard) = store.0.lock() {
                     guard.checkpoint_and_flush();
                 }
             }
         }
+        // 点程序坞图标：收进屏边或菜单栏的清单重新出来
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => {
+            dock::expand_if_retracted(app_handle);
+            if let Some(win) = app_handle.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }
+        _ => {}
     });
 }

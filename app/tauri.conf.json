@@ -24,6 +24,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": false,
         "center": true,
+        "acceptFirstMouse": true,
         "dragDropEnabled": false
       }
     ],
