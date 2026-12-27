@@ -340,20 +340,19 @@
             autocomplete="off"
           />
         </div>
-        <button type="button" class="notes-add-tag-btn" id="btnAddNoteTag" title="新建 Tag 标签页">+</button>
+        <button type="button" class="notes-add-tag-btn" id="btnAddNoteTag" title="新建标签页，先起名">+</button>
       </div>
 
       <!-- 全高记事本正文区 -->
       <textarea
         id="notesEditor"
         class="notes-editor"
-        placeholder="直接开始记录……（支持 Tab 缩进，输入即自动保存到本地 SQLite）"
         spellcheck="false"
       ></textarea>
 
       <footer class="notes-footer">
         <span class="notes-status" id="notesStatusText">0 字 · 1 行</span>
-        <button type="button" class="footer-btn" id="btnNoteToTodo" title="将选中的文字（或光标所在行）快速转为一条待办">转待办</button>
+        <button type="button" class="footer-btn" id="btnNoteToTodo" title="把选中的字（或光标所在行）转成一条待办 (Ctrl+Shift+Enter)">转待办</button>
       </footer>
     </section>
 
@@ -586,6 +585,7 @@
   <script defer src="backend.js"></script>
   <script defer src="timepicker.js"></script>
   <script defer src="quickparse.js"></script>
+  <script defer src="notetext.js"></script>
   <script defer src="ink.js"></script>
   <script defer src="ink-live.js"></script>
   <script defer src="app.js"></script>

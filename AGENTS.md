@@ -19,8 +19,8 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
   - `src/alert.rs` — Background overdue watcher and full-screen transparent ink reminder (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
-  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `spotlight.*`, `alert.*`).
-  - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js` from `app/`).
+  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `notetext.js` for list editing and per-page undo in the notepad, `spotlight.*`, `alert.*`).
+  - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js` and `node ui-tests/notetext.test.js` from `app/`).
 - `prototype/` — Legacy standalone HTML prototype (keep intact as reference; active product work targets `app/`).
 
 ---

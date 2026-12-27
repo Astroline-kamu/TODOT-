@@ -48,7 +48,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 - **Recurring Tasks**: Repeat rules (`Daily`, `Weekdays`, `Weekly`) that automatically spawn the next occurrence upon completion.
 
 ### Tabbed Tag Notepad, Search, Review & Local-First Data
-- **Tabbed Tag Notepad (`记事`)**: Lightweight notepad view organized by horizontal Tag tabs (`+` inline create, double-click rename, undoable soft-delete, `Tab` indent, debounced SQLite auto-save, 1-click copy, `.txt/.md` export, and snippet-to-todo conversion).
+- **Tabbed Tag Notepad (`记事`)**: Lightweight notepad view organized by horizontal Tag tabs (`Ctrl+N` for a fresh page named after its first line, `+` to name it first, double-click rename, undoable soft-delete, per-page undo history, debounced SQLite auto-save, 1-click copy, `.txt/.md` export, and snippet-to-todo conversion).
 - **Daily Retention, Review & Export**:
   - Historical unfinished tasks stay pinned in the top **Carryover** section until closed.
   - **History (`历史`)** view preserves every recorded day with a **7 / 30-day pure-SVG review trend chart** and 1-click daily `.txt / .md` export or clipboard copy.
@@ -69,7 +69,15 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 | `Ctrl + F` / `Cmd + F` | Main Window | Open cross-day search & filters |
 | `Alt + ←` / `Alt + →` | Detail View | Switch quickly to previous / next task |
 | `Ctrl + Z` / `Cmd + Z` | Main Window | Undo last action (15-step history) |
-| `Tab` | Tag Notepad | Insert 2-space indentation |
+| `Ctrl + N` / `Cmd + N` | Main Window | Open a fresh notepad page |
+| `Enter` | Tag Notepad | Continue the list (`-` `*` `+`, `1.` `1)` `1、`, `- [ ]`, `>`) and renumber what follows; on an empty item, step out |
+| `Tab` / `Shift + Tab` | Tag Notepad | Indent / outdent, sub-items included |
+| `Ctrl + Enter` | Tag Notepad | Tick / untick `- [ ]` (or click the box); turns a plain line into one |
+| `Alt + ↑` / `Alt + ↓` | Tag Notepad | Move the line up / down |
+| `Ctrl + Shift + 7` / `8` / `9` | Tag Notepad | Toggle numbered / bulleted / checkbox list |
+| `Ctrl + Tab`, `Ctrl + 1`–`9` | Tag Notepad | Next page (`Shift` for previous) / jump to page N |
+| `F2` | Tag Notepad | Rename the page |
+| `Ctrl + Shift + Enter` | Tag Notepad | Turn the selection or current line into a task |
 | `Esc` | Any Subview / Overlay | Close current overlay / drawer / view cleanly |
 
 ---

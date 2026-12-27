@@ -2208,6 +2208,10 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   flex-shrink: 0;
 }
 
+/* 这条底栏铺的是纸不是墨，字得用深的 */
+.notes-footer .footer-btn { color: var(--text); flex-shrink: 0; }
+.notes-footer .footer-btn:hover { background: var(--accent-soft); color: var(--accent); }
+
 .notes-status {
   font-family: var(--font-mono);
   font-size: 10.5px;

@@ -42,6 +42,7 @@ jobs:
           key: windows-test-${{ hashFiles('app/Cargo.lock') }}
           restore-keys: windows-test-
       - run: node ui-tests/quickparse.test.js
+      - run: node ui-tests/notetext.test.js
       - run: cargo test --lib --locked
 
   build:

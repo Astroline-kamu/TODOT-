@@ -24,6 +24,11 @@
   let activeNoteTagId = '';
   let renamingTagId = null;
   let noteSaveTimer = null;
+  let newPageBusy = false;
+  let loadNoteHistory = () => {};
+  let noteNaming = null;
+  const noteCarets = new Map(); // 每页离开时光标停在哪、滚到哪
+  const UNNAMED_NOTE = /^新记 \d+$/;
   let noteDirty = false;
   let lastDeletedTagId = null;
   let selectedHistoryDate = '';
@@ -1714,7 +1719,7 @@
           return `<input type="text" class="notes-inline-input" data-rename-input="${n.id}" value="${escapeHtml(n.name)}" maxlength="24" autocomplete="off" />`;
         }
         return `
-          <div class="note-tab ${isAct ? 'active' : ''}" data-note-tab="${n.id}" title="单击切换 · 双击重命名">
+          <div class="note-tab ${isAct ? 'active' : ''}" data-note-tab="${n.id}" title="单击切换 · 双击或 F2 改名">
             ${isAct ? '<span class="note-tab-dot"></span>' : ''}
             <span class="note-tab-name">${escapeHtml(n.name)}</span>
             ${tagNotes.length > 1 ? `<button type="button" class="note-tab-del" data-del-tag="${n.id}" title="删除此标签页">×</button>` : ''}
@@ -1732,13 +1737,27 @@
     }
 
     const activeContent = cur ? cur.content || '' : '';
-    if (el.notesEditor.dataset.boundTagId !== activeNoteTagId || document.activeElement !== el.notesEditor) {
+    const turned = el.notesEditor.dataset.boundTagId !== activeNoteTagId;
+    if (turned || (document.activeElement !== el.notesEditor && el.notesEditor.value !== activeContent)) {
       el.notesEditor.value = activeContent;
       el.notesEditor.dataset.boundTagId = activeNoteTagId;
+      loadNoteHistory(activeNoteTagId);
     }
-    el.notesEditor.placeholder = cur
-      ? `在「${cur.name}」中直接记录……（支持 Tab 缩进，输入即自动保存）`
-      : '直接开始记录……';
+    if (turned) {
+      const spot = noteCarets.get(activeNoteTagId) || { start: activeContent.length, end: activeContent.length, top: el.notesEditor.scrollHeight };
+      el.notesEditor.setSelectionRange(spot.start, spot.end);
+      el.notesEditor.scrollTop = spot.top;
+    }
+    const mod = isMacPlatform() ? '⌘' : 'Ctrl+';
+    el.notesEditor.placeholder = [
+      '直接写，自动保存',
+      '',
+      '- 减号加空格，回车接着列',
+      '1. 编号也自动往下排',
+      `- [ ] 要打勾的，${mod}${isMacPlatform() ? '↩' : 'Enter'} 或点方框`,
+      '',
+      `${mod}N 新的一页，名字取自第一行`
+    ].join('\n');
 
     updateNotesStatus();
 
@@ -1768,8 +1787,68 @@
     requestAnimationFrame(() => el.notesEditor.focus());
   }
 
-  async function closeNotes() {
+  /** 离开这一页之前：存好、记住光标，没起名的按第一行取名 */
+  async function leaveNotePage() {
+    if (el.notesEditor.dataset.boundTagId === activeNoteTagId) {
+      const { selectionStart: start, selectionEnd: end, scrollTop: top } = el.notesEditor;
+      noteCarets.set(activeNoteTagId, { start, end, top });
+    }
     await flushActiveNoteNow();
+    await nameNoteByFirstLine();
+  }
+
+  /** 点别的标签时，失焦和换页会各叫一次，合成一回 */
+  function nameNoteByFirstLine() {
+    if (!noteNaming) {
+      noteNaming = giveNoteItsName().finally(() => {
+        noteNaming = null;
+      });
+    }
+    return noteNaming;
+  }
+
+  async function giveNoteItsName() {
+    const cur = getActiveTagNote();
+    if (!cur || renamingTagId || !UNNAMED_NOTE.test(cur.name)) return;
+    const name = window.TodotNoteText.nameFrom(cur.content || '');
+    if (!name) return;
+    try {
+      await store.renameTagNote(cur.id, name);
+      // 只换名字，不拿返回的整包覆盖：等它回来的工夫可能又打了几个字
+      const item = tagNotes.find((n) => n.id === cur.id);
+      if (item) item.name = name;
+      // 只改这几个字，不重画标签栏：失焦往往正是因为在点别的标签，重画会把那一下点丢
+      const label = el.notesTagStrip.querySelector(`[data-note-tab="${cur.id}"] .note-tab-name`);
+      if (label) label.textContent = name;
+    } catch (_e) {}
+  }
+
+  /** Ctrl+N：直接开一页空的，不先问名字；手上这页本来就空着就用它 */
+  async function newNotePage() {
+    if (newPageBusy) return;
+    newPageBusy = true;
+    try {
+      if (!notesOpen) await openNotes();
+      await leaveNotePage();
+      const cur = getActiveTagNote();
+      if (!cur || !UNNAMED_NOTE.test(cur.name) || (cur.content || '').trim()) {
+        const taken = new Set(tagNotes.map((n) => n.name));
+        let n = 1;
+        while (taken.has(`新记 ${n}`)) n += 1;
+        applyTagNotesPayload(await store.createTagNote(`新记 ${n}`));
+        lastDeletedTagId = null;
+      }
+      renamingTagId = null;
+      renderNotesView(true);
+    } catch (err) {
+      showUndo(String(err.message || err || '没能新建一页'), false);
+    } finally {
+      newPageBusy = false;
+    }
+  }
+
+  async function closeNotes() {
+    await leaveNotePage();
     renamingTagId = null;
     el.notesNewTagWrap.classList.add('hidden');
     notesOpen = false;
@@ -1778,7 +1857,7 @@
 
   async function switchNoteTab(nextId) {
     if (!nextId || nextId === activeNoteTagId) return;
-    await flushActiveNoteNow();
+    await leaveNotePage();
     renamingTagId = null;
     activeNoteTagId = nextId;
     store.setActiveTagNote(nextId).catch(() => {});
@@ -2123,6 +2202,7 @@
         commitTagRename(inp);
       } else if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation(); // 只放弃改名，别连整页一起关了
         renamingTagId = null;
         renderNotesView(true);
       }
@@ -2175,6 +2255,7 @@
         commitNewTag();
       } else if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         el.notesNewTagWrap.classList.add('hidden');
         el.notesNewTagInput.value = '';
         el.notesEditor.focus();
@@ -2189,19 +2270,12 @@
       }, 60);
     });
 
-    // 记事本正文区：实时防抖自动保存 + Tab 缩进支持
+    // 记事本正文区：边写边存；列表续行、缩进、打勾这些在 notetext.js
+    loadNoteHistory = window.TodotNoteText.attach(el.notesEditor);
     el.notesEditor.addEventListener('input', scheduleNoteSave);
-    el.notesEditor.addEventListener('blur', () => {
-      flushActiveNoteNow();
-    });
-    el.notesEditor.addEventListener('keydown', (e) => {
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        const start = el.notesEditor.selectionStart;
-        const end = el.notesEditor.selectionEnd;
-        el.notesEditor.setRangeText('  ', start, end, 'end');
-        scheduleNoteSave();
-      }
+    el.notesEditor.addEventListener('blur', async () => {
+      await flushActiveNoteNow();
+      await nameNoteByFirstLine();
     });
 
     el.btnNoteCopy.addEventListener('click', async () => {
@@ -2259,7 +2333,7 @@
         return;
       }
       const lines = snippet.replace(/\r\n/g, '\n').split('\n');
-      const title = (lines[0] || '').trim();
+      const title = window.TodotNoteText.plain(lines[0] || '');
       const notes = lines.slice(1).join('\n').trim();
       try {
         state = await store.add({
@@ -2999,7 +3073,39 @@
         return;
       }
 
-      if (e.key === 'Escape') {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        if (!e.repeat) await newNotePage();
+        return;
+      }
+
+      if (notesOpen && !e.altKey) {
+        const at = tagNotes.findIndex((n) => n.id === activeNoteTagId);
+        let to = -1;
+        if (e.ctrlKey && e.key === 'Tab') to = (at + (e.shiftKey ? -1 : 1) + tagNotes.length) % tagNotes.length;
+        else if (mod && !e.shiftKey && /^[1-9]$/.test(e.key)) to = Number(e.key) - 1;
+        if (to >= 0 || (e.ctrlKey && e.key === 'Tab')) {
+          e.preventDefault();
+          if (tagNotes[to]) await switchNoteTab(tagNotes[to].id);
+          return;
+        }
+        if (e.key === 'F2' && !renamingTagId) {
+          e.preventDefault();
+          await flushActiveNoteNow();
+          renamingTagId = activeNoteTagId;
+          renderNotesView();
+          return;
+        }
+        if (mod && e.shiftKey && e.key === 'Enter') {
+          e.preventDefault();
+          el.btnNoteToTodo.click();
+          return;
+        }
+      }
+
+      // 输入法选字时按 Esc 是取消选字，别把整页关了
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
         if (!el.imageLightbox.classList.contains('hidden')) {
           closeLightbox();
         } else if (activeDetailId && detailWhenOpen) {
