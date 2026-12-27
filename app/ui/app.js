@@ -216,42 +216,11 @@
       .replace(/"/g, '&quot;');
   }
 
-  // 统一全天时间光谱（克制仪器色）：00:00 蓝绿 → 12:00 黄色 → 17:30 橙红 → 24:00 红色
-  const DAY_COLOR_STOPS = [
-    { t: 0.0, rgb: [44, 184, 168] },
-    { t: 0.5, rgb: [223, 186, 69] },
-    { t: 17.5 / 24, rgb: [230, 99, 55] },
-    { t: 1.0, rgb: [209, 56, 56] }
-  ];
-
-  function colorAtDayFraction(frac) {
-    const t = Math.max(0, Math.min(1, frac));
-    for (let i = 0; i < DAY_COLOR_STOPS.length - 1; i++) {
-      const a = DAY_COLOR_STOPS[i];
-      const b = DAY_COLOR_STOPS[i + 1];
-      if (t <= b.t) {
-        const local = b.t === a.t ? 0 : (t - a.t) / (b.t - a.t);
-        const r = Math.round(a.rgb[0] + (b.rgb[0] - a.rgb[0]) * local);
-        const g = Math.round(a.rgb[1] + (b.rgb[1] - a.rgb[1]) * local);
-        const bl = Math.round(a.rgb[2] + (b.rgb[2] - a.rgb[2]) * local);
-        return `rgb(${r}, ${g}, ${bl})`;
-      }
-    }
-    return 'rgb(220, 38, 38)';
-  }
-
-  function dayFractionOfDate(dt) {
-    if (!dt) return 0.5;
-    return (dt.getHours() * 60 + dt.getMinutes()) / 1440;
-  }
-
   function updateDayLightBar() {
     const now = new Date();
     const frac = (now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60) / 1440;
     const pctStr = `${(frac * 100).toFixed(2)}%`;
-    const curColor = colorAtDayFraction(frac);
     el.dayLightRail.style.setProperty('--day-pct', pctStr);
-    el.dayLightRail.style.setProperty('--day-color', curColor);
     el.dayLightRail.title = `今日已过 ${pad2(now.getHours())}:${pad2(now.getMinutes())} (${(frac * 100).toFixed(1)}%)`;
   }
 
@@ -578,7 +547,7 @@
   function buildCardTimeBar(item) {
     if (!item.dueAt) return '';
     if (item.done) {
-      return `<div class="card-time-rail"><div class="card-time-fill" style="width:100%;background:var(--done);opacity:0.35"></div></div>`;
+      return `<div class="card-time-rail"><div class="card-time-fill" style="width:100%"></div></div>`;
     }
     const startDt = parseLocalDateTime(item.createdAt) || new Date();
     const endDt = parseLocalDateTime(item.dueAt);
@@ -594,10 +563,8 @@
       ratio = nowMs >= endMs ? 1 : 0.03;
     }
 
-    const startColor = colorAtDayFraction(dayFractionOfDate(startDt));
-    const endColor = colorAtDayFraction(dayFractionOfDate(endDt));
     const pct = (ratio * 100).toFixed(1);
-    return `<div class="card-time-rail"><div class="card-time-fill" style="width:${pct}%;background:linear-gradient(90deg, ${startColor} 0%, ${endColor} 100%)"></div></div>`;
+    return `<div class="card-time-rail"><div class="card-time-fill" style="width:${pct}%"></div></div>`;
   }
 
   function itemHtml(item, idx, options = {}) {
@@ -629,7 +596,7 @@
         </button>
 
         <div class="todo-main">
-          <span class="todo-text">${titleHtml}</span>
+          <span class="todo-text">${item.done ? `<span class="ink-line">${titleHtml}</span>` : titleHtml}</span>
           ${snippetHtml}
           <div class="todo-subline">
             ${dateBadge}
@@ -1084,7 +1051,7 @@
     if (s.hotkeyEnabled && s.quickAddHotkey) {
       el.addInput.placeholder = `记录待办 (${formatHotkeyShort(s.quickAddHotkey)})...`;
     } else {
-      el.addInput.placeholder = '记录待办，或直接 Ctrl+V 粘贴图/文件...';
+      el.addInput.placeholder = '记录待办，可贴图和文件...';
     }
 
     renderQaTimeIndicator();

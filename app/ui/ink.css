@@ -1,0 +1,215 @@
+/* ==========================================================================
+   水墨外观的画：山水、砂与动画（配色和各区的玻璃在 styles.css，动作由 ink.js 触发）
+   ========================================================================== */
+
+/* ---------- 山：分四层，远近各自能动 ----------
+   --load 是未完成的多少（0 空 1 满），待办越多山越浓越近；--sy 是列表滚动 */
+.ink-scene {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  overflow: hidden;
+  border-radius: inherit;
+  opacity: var(--ink-hills);
+  pointer-events: none;
+}
+
+.ink-scene > i {
+  position: absolute;
+  inset: 0 0 -40px 0;
+  background: var(--ink);
+  -webkit-mask: var(--m) right bottom 40px / max(480px, 100%) auto no-repeat;
+  mask: var(--m) right bottom 40px / max(480px, 100%) auto no-repeat;
+  transition: transform 1.5s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 1.5s ease;
+}
+
+.ink-far {
+  --m: url("ink/ink-far.png");
+  opacity: calc(0.45 + 0.55 * var(--load));
+  transform: translateY(calc((1 - var(--load)) * 26px));
+  translate: 0 calc(var(--sy) * 0.10px);
+}
+
+.ink-mid {
+  --m: url("ink/ink-mid.png");
+  opacity: calc(0.12 + 0.88 * var(--load));
+  transform: translateY(calc((1 - var(--load)) * 62px));
+  translate: 0 calc(var(--sy) * 0.22px);
+}
+
+.ink-near {
+  --m: url("ink/ink-near.png");
+  opacity: calc(0.05 + 0.95 * var(--load));
+  transform: translateY(calc((1 - var(--load)) * 96px));
+  translate: 0 calc(var(--sy) * 0.40px);
+}
+
+.ink-shore { --m: url("ink/ink-shore.png"); }
+
+/* 打开没有底栏的页面时，近岸沉到窗口外，别压着字 */
+.todo-widget:has(> #listView.hidden) .ink-shore { transform: translateY(40px); }
+.todo-widget.is-shaded .ink-scene { display: none; }
+
+/* 清空之后，水面上来一叶舟，走到停住为止 */
+.ink-boat {
+  position: absolute;
+  left: 46px;
+  bottom: 62px;
+  width: 58px;
+  height: 30px;
+  z-index: -2;
+  color: var(--ink);
+  opacity: 0;
+  transform: translateX(150px);
+  pointer-events: none;
+}
+
+.todo-widget.is-clear .ink-boat {
+  opacity: 0.82;
+  transform: none;
+  transition: transform 5.5s cubic-bezier(0.16, 0.7, 0.2, 1) 0.5s, opacity 1.6s ease 0.5s;
+}
+
+.todo-widget:has(> #listView.hidden) .ink-boat { visibility: hidden; }
+
+/* ---------- 砂：每块玻璃各撒各的，水多的细而匀，墨浓的粗而涩 ---------- */
+.todo-widget::after,
+.widget-header::before,
+.add-wrap::before,
+.todo-item::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: url("ink/ink-grain.png") 0 0 / var(--sand-size, 80px);
+  opacity: calc(var(--sand) * var(--sand-k, 1));
+  pointer-events: none;
+}
+
+.todo-widget::after { --sand-k: 0.55; }
+.todo-item::before { --sand-k: 0.9; }
+.widget-header::before,
+.todo-item.is-done::before { --sand-k: 0.5; --sand-size: 64px; }
+.todo-item.is-important::before,
+.todo-item.is-carryover::before { --sand-k: 1.05; --sand-size: 104px; }
+.add-wrap::before { --sand-k: 1.25; --sand-size: 128px; }
+
+/* ==========================================================================
+   动画：你做了什么，画才跟着动一下
+   --late 是界面中途重画时已经放过的时长（负延迟），接着放而不是从头来
+   ========================================================================== */
+
+/* 新建：一滴墨从输入框落下，洇成那张卡片 */
+.ink-new { animation: inkSoak 0.78s cubic-bezier(0.2, 0.7, 0.2, 1) var(--late, 0s) both; }
+@keyframes inkSoak {
+  0%, 16% { clip-path: circle(0 at 34px 22px); }
+  100% { clip-path: circle(440px at 34px 22px); }
+}
+
+.ink-drop {
+  position: absolute;
+  z-index: 30;
+  width: 9px;
+  height: 9px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%;
+  background: var(--ink);
+  pointer-events: none;
+  animation: inkFall 0.17s cubic-bezier(0.5, 0, 0.9, 0.6) both;
+}
+@keyframes inkFall {
+  from { transform: translateY(var(--from)) scaleY(1.5); }
+  80% { opacity: 1; }
+  to { transform: none; opacity: 0; }
+}
+
+.ink-blot {
+  position: absolute;
+  z-index: 29;
+  width: 260px;
+  height: 260px;
+  margin: -130px 0 0 -130px;
+  background: var(--ink);
+  -webkit-mask: url("ink/ink-blot.png") center / 100% 100% no-repeat;
+  mask: url("ink/ink-blot.png") center / 100% 100% no-repeat;
+  pointer-events: none;
+  animation: inkBloom 0.95s cubic-bezier(0.12, 0.7, 0.2, 1) 0.13s both;
+}
+@keyframes inkBloom {
+  0% { transform: scale(0.03) rotate(0deg); opacity: 0.9; }
+  35% { opacity: 0.62; }
+  100% { transform: scale(1.25) rotate(14deg); opacity: 0; }
+}
+
+/* 完成：一笔从头划到尾，再化进水里 */
+.ink-struck { animation: inkDilute 1.3s ease calc(var(--late, 0s) + 0.3s) both; }
+.ink-struck .ink-line { animation: inkStroke 0.46s cubic-bezier(0.3, 0.1, 0.2, 1) calc(var(--late, 0s) + 0.06s) both; }
+@keyframes inkStroke { from { background-size: 0% 3.5px; } to { background-size: 100% 3.5px; } }
+@keyframes inkDilute { from { background-color: var(--wash-wet); } to { background-color: var(--wash-qing); } }
+html[data-theme="ceramic"] .ink-struck { --wash-wet: rgba(30, 33, 38, 0.28); }
+html[data-theme="graphite"] .ink-struck { --wash-wet: rgba(210, 214, 212, 0.30); }
+
+/* 重点：盖一方朱印 */
+.ink-stamped .act-btn.star-on { animation: inkStamp 0.34s cubic-bezier(0.3, 0, 0.2, 1) var(--late, 0s) both; }
+@keyframes inkStamp {
+  0% { transform: scale(3.2) rotate(-14deg); opacity: 0; }
+  55% { transform: scale(0.82) rotate(2deg); opacity: 1; }
+  100% { transform: none; }
+}
+
+/* 删除：一瓢水冲下去 */
+.ink-ghost {
+  position: absolute !important;
+  z-index: 28;
+  margin: 0;
+  pointer-events: none;
+  animation: inkWash 0.62s cubic-bezier(0.4, 0, 0.7, 0.4) both;
+}
+@keyframes inkWash { to { transform: translateY(46px) scaleY(1.25); filter: blur(9px); opacity: 0; } }
+
+/* 翻页：雾从左边漫过来，回去时散开 */
+.ink-fog-in {
+  -webkit-mask: url("ink/ink-fog.png") 0 0 / 300% 100% no-repeat;
+  mask: url("ink/ink-fog.png") 0 0 / 300% 100% no-repeat;
+  animation: inkFogIn 0.7s cubic-bezier(0.45, 0.1, 0.35, 1) both;
+}
+@keyframes inkFogIn {
+  from { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+  to { -webkit-mask-position: 0 0; mask-position: 0 0; }
+}
+
+.ink-fog-out {
+  position: absolute;
+  inset: 47px 0 0 0;
+  z-index: 27;
+  background: var(--surface);
+  opacity: 0.86;
+  pointer-events: none;
+  -webkit-mask: url("ink/ink-fog.png") 0 0 / 300% 100% no-repeat;
+  mask: url("ink/ink-fog.png") 0 0 / 300% 100% no-repeat;
+  animation: inkFogOut 0.62s cubic-bezier(0.3, 0.1, 0.4, 1) both;
+}
+@keyframes inkFogOut {
+  from { -webkit-mask-position: 0 0; mask-position: 0 0; }
+  to { -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+}
+
+/* ---------- 换天：宣纸到夜墨是落墨，夜墨到宣纸是落清水 ----------
+   落几滴、落哪儿、什么墨形由 ink.js 现编，关键帧 inkFlow 也在那边生成。
+   过场前后纸先变实（.ink-solid），挡住底下系统玻璃换深浅的那一跳 */
+.todo-widget.is-translucent { transition: background-color 0.6s ease; }
+.ink-solid .todo-widget.is-translucent { background-color: var(--surface); transition-duration: 0.12s; }
+html[data-ink-switch] .todo-widget.is-translucent { transition: none; }
+html[data-ink-switch]::view-transition { pointer-events: none; }
+html[data-ink-switch]::view-transition-group(root) { animation: none; }
+html[data-ink-switch]::view-transition-image-pair(root) { isolation: auto; }
+/* 新画面直接压在旧画面上，只裁新的那张 */
+html[data-ink-switch]::view-transition-old(root),
+html[data-ink-switch]::view-transition-new(root) { mix-blend-mode: normal; opacity: 1; animation: none; }
+html[data-ink-switch]::view-transition-new(root) { -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+
+/* 系统开了“减弱动态效果”：画还在，一概不动 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

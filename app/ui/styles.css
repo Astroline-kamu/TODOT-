@@ -1,56 +1,113 @@
 /* ==========================================================================
-   清序 // 朴素科幻桌面程序样式 (Native Rust + Tauri v2 Window)
+   TODOT 水墨外观：宣纸（浅，data-theme="ceramic"）/ 夜墨（深，data-theme="graphite"）
+
+   墨分五色，水越多玻璃越糊、越淡；墨越干边越利、越沉：
+     清  标题栏、已完成     糊 18
+     淡  普通待办           糊 9
+     重  重点、遗留         糊 4
+     浓  输入框             糊 2
+     焦  底栏、字、线       不糊
+   山水、砂与动画在 ink.css / ink.js
    ========================================================================== */
 
-:root,
-html[data-theme="graphite"] {
+:root {
   --font-ui: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "LXGW WenKai", "Cascadia Mono", "Consolas", monospace;
+  /* 毛笔字只给正文用；小号说明字仍走 --font-ui，系统楷体缩到 11px 会糊 */
+  --font-brush: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "Palatino", "Palatino Linotype", "Kaiti SC", "STKaiti", "KaiTi", serif;
 
-  --surface: #121417;
-  --surface-translucent: rgba(16, 18, 22, 0.24);
-  --surface-subtle: rgba(255, 255, 255, 0.048);
-  --surface-hover: rgba(255, 255, 255, 0.085);
-  --surface-input: rgba(0, 0, 0, 0.26);
+  --mist-qing: 18px;
+  --mist-dan: 9px;
+  --mist-zhong: 4px;
+  --mist-nong: 2px;
+}
 
-  --border: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --dot-grid: rgba(255, 255, 255, 0.045);
+/* 夜墨：反过来，像拓片，山是白的 */
+:root,
+html[data-theme="graphite"] {
+  --surface: #15171A;
+  --surface-translucent: rgba(14, 16, 19, 0.44);
+  --surface-subtle: rgba(226, 228, 224, 0.06);
+  --surface-hover: rgba(226, 228, 224, 0.10);
+  --surface-input: rgba(226, 228, 224, 0.10);
 
-  --text: #E6E8EB;
-  --text-sub: #8A919B;
-  --text-muted: #59606A;
+  --border: rgba(226, 228, 224, 0.11);
+  --border-strong: rgba(226, 228, 224, 0.24);
 
-  --accent: #8AB4C8;
-  --accent-soft: rgba(138, 180, 200, 0.14);
-  --signal: #D98245;
-  --signal-soft: rgba(217, 130, 69, 0.10);
-  --done: #6FAF8E;
-  --danger: #D96B6B;
+  --text: #E4E4DF;
+  --text-sub: #A6AAAC;
+  --text-muted: #8E9397;
+
+  --accent: #9DB7C4;                       /* 花青 */
+  --accent-soft: rgba(157, 183, 196, 0.14);
+  --on-accent: #15171A;
+  --signal: #D9694F;                       /* 朱砂 */
+  --signal-soft: rgba(217, 105, 79, 0.13);
+  --signal-line: rgba(217, 105, 79, 0.42);
+  --done: #86AC9A;                         /* 石绿 */
+  --done-soft: rgba(134, 172, 154, 0.16);
+  --danger: #D9694F;
+  --danger-soft: rgba(217, 105, 79, 0.14);
+
+  --ink: #C9CDCC;
+  --ink-hills: 0.30;
+  --on-bank: #E4E4DF;                      /* 压在近岸墨色上的字 */
+  --on-bank-dim: rgba(228, 228, 223, 0.66);
+  --wash-qing: rgba(20, 22, 26, 0.10);
+  --wash-dan: rgba(210, 214, 212, 0.055);
+  --wash-zhong: rgba(210, 214, 212, 0.125);
+  --wash-nong: rgba(5, 6, 8, 0.70);
+  --wash-fog: rgba(16, 18, 21, 0.46);
+  --on-zhong-sub: #C2C5C6;                 /* 重墨底上的小字要再深一档才读得清 */
+  --on-zhong-dim: #A9ADB0;
+  --on-nong: #E4E4DF;
+  --on-nong-dim: rgba(228, 228, 223, 0.58);
+  --glint: rgba(255, 255, 255, 0.06);
+  --sand: 0.075;
   --color-scheme: dark;
 }
 
+/* 宣纸 */
 html[data-theme="ceramic"] {
-  --surface: #ECEEEB;
-  --surface-translucent: rgba(238, 240, 237, 0.26);
-  --surface-subtle: rgba(18, 22, 26, 0.045);
-  --surface-hover: rgba(18, 22, 26, 0.08);
-  --surface-input: rgba(255, 255, 255, 0.56);
+  --surface: #E9E8E3;
+  --surface-translucent: rgba(234, 233, 228, 0.10);
+  --surface-subtle: rgba(28, 30, 33, 0.05);
+  --surface-hover: rgba(28, 30, 33, 0.08);
+  --surface-input: rgba(28, 30, 33, 0.10);
 
-  --border: rgba(18, 22, 26, 0.11);
-  --border-strong: rgba(18, 22, 26, 0.20);
-  --dot-grid: rgba(18, 22, 26, 0.055);
+  --border: rgba(28, 30, 33, 0.12);
+  --border-strong: rgba(28, 30, 33, 0.26);
 
-  --text: #1A1D20;
-  --text-sub: #5E656D;
-  --text-muted: #8C939B;
+  --text: #1B1D20;
+  --text-sub: #4A4E54;
+  --text-muted: #62666B;
 
-  --accent: #3B6478;
-  --accent-soft: rgba(59, 100, 120, 0.11);
-  --signal: #C86428;
-  --signal-soft: rgba(200, 100, 40, 0.08);
-  --done: #3E8464;
-  --danger: #C24D4D;
+  --accent: #35556A;
+  --accent-soft: rgba(53, 85, 106, 0.12);
+  --on-accent: #F3F2EE;
+  --signal: #A93A26;
+  --signal-soft: rgba(169, 58, 38, 0.10);
+  --signal-line: rgba(169, 58, 38, 0.38);
+  --done: #4F7466;
+  --done-soft: rgba(79, 116, 102, 0.14);
+  --danger: #A93A26;
+  --danger-soft: rgba(169, 58, 38, 0.12);
+
+  --ink: #1D2024;
+  --ink-hills: 0.86;
+  --on-bank: #E9E8E3;
+  --on-bank-dim: rgba(233, 232, 227, 0.68);
+  --wash-qing: rgba(240, 239, 235, 0.10);
+  --wash-dan: rgba(244, 243, 239, 0.34);
+  --wash-zhong: rgba(58, 61, 66, 0.13);
+  --wash-nong: rgba(30, 33, 38, 0.78);
+  --wash-fog: rgba(238, 237, 233, 0.52);
+  --on-zhong-sub: #3D4146;
+  --on-zhong-dim: #505459;
+  --on-nong: #ECEBE6;
+  --on-nong-dim: rgba(236, 235, 230, 0.66);
+  --glint: rgba(255, 255, 255, 0.42);
+  --sand: 0.10;
   --color-scheme: light;
 }
 
@@ -110,11 +167,10 @@ input, textarea {
   flex-direction: column;
   border-radius: 6px;
   background-color: var(--surface);
-  background-image: radial-gradient(var(--dot-grid) 1px, transparent 1px);
-  background-size: 16px 16px;
   border: 1px solid var(--border-strong);
   overflow: hidden;
   transition: background-color 0.18s ease;
+  isolation: isolate;
 }
 
 .todo-widget.is-translucent {
@@ -123,19 +179,14 @@ input, textarea {
 
 /* macOS 的系统毛玻璃不带底色，这里补足到与 Windows 亚克力（自带 tint）相同的浓度，保证小灰字可读 */
 html[data-platform="mac"] {
-  --surface-translucent: rgba(16, 18, 22, 0.65);
+  --surface-translucent: rgba(14, 16, 19, 0.74);
 }
 
 html[data-platform="mac"][data-theme="ceramic"] {
-  --surface-translucent: rgba(238, 240, 237, 0.72);
+  --surface-translucent: rgba(234, 233, 228, 0.66);
 }
 
-/* 石墨主题的玻璃比实底亮，最淡一档灰字随之提亮，让对比度接近实底 */
-html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
-  --text-muted: #7C848F;
-}
-
-/* 四角缩放句柄（兼作极细航天仪器校准角标） */
+/* 四角缩放句柄：平时藏着，鼠标碰到才显形 */
 .resize-corner {
   position: absolute;
   width: 12px;
@@ -148,12 +199,12 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
   position: absolute;
   width: 7px;
   height: 7px;
-  opacity: 0.45;
+  opacity: 0;
   transition: opacity 0.14s ease, transform 0.14s ease;
 }
 
 .resize-corner:hover::before {
-  opacity: 1;
+  opacity: 0.6;
 }
 
 .resize-corner.tl { top: 0; left: 0; cursor: nwse-resize; }
@@ -173,7 +224,7 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
   display: none;
 }
 
-/* 屏幕边缘吸附收起态：在露出的 10px 边缘展示极简发光光学句柄 */
+/* 屏幕边缘吸附收起态：在露出的 10px 边缘留一道墨痕当把手 */
 .dock-edge-rail {
   display: none;
   position: absolute;
@@ -191,9 +242,8 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
 
 .dock-edge-glow {
   border-radius: 2px;
-  background: var(--accent);
-  box-shadow: 0 0 8px var(--accent);
-  opacity: 0.85;
+  background: var(--ink);
+  opacity: 0.7;
 }
 
 .todo-widget.is-dock-retracted.dock-left .dock-edge-rail {
@@ -222,7 +272,7 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
   height: 2.5px;
 }
 
-/* ---------- 顶部栏 (42px) ---------- */
+/* ---------- 清：顶部栏 (42px) ---------- */
 .widget-header {
   height: 42px;
   flex-shrink: 0;
@@ -231,6 +281,10 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
   justify-content: space-between;
   padding: 0 8px 0 14px;
   cursor: grab;
+  position: relative;
+  background: var(--wash-qing);
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
 }
 .widget-header:active { cursor: grabbing; }
 
@@ -240,11 +294,13 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
   gap: 7px;
 }
 
+/* 一方朱印 */
 .status-led {
-  width: 6px;
-  height: 6px;
-  border-radius: 1px;
-  background: var(--accent);
+  width: 9px;
+  height: 9px;
+  border-radius: 1.5px;
+  background: var(--signal);
+  box-shadow: inset 0 0 0 1px var(--signal), inset 0 0 0 2px rgba(255, 255, 255, 0.35);
 }
 
 .app-title {
@@ -291,10 +347,10 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
 }
 
 .hdr-btn:hover { background: var(--surface-hover); color: var(--text); }
-.hdr-btn.active { background: var(--accent-soft); border-color: var(--border); color: var(--accent); }
-.hdr-btn.signal-on { color: var(--signal); background: var(--signal-soft); border-color: rgba(217, 130, 69, 0.25); }
-.hdr-btn.done-on { color: var(--done); background: rgba(111, 175, 142, 0.14); border-color: rgba(111, 175, 142, 0.3); }
-.hdr-btn-danger:hover { color: var(--danger); background: rgba(217, 107, 107, 0.12); }
+.hdr-btn.active { background: var(--accent-soft); color: var(--accent); }
+.hdr-btn.signal-on { color: var(--signal); background: var(--signal-soft); border-color: var(--signal-line); }
+.hdr-btn.done-on { color: var(--done); background: var(--done-soft); border-color: transparent; }
+.hdr-btn-danger:hover { color: var(--danger); background: var(--danger-soft); }
 
 .shade-chevron {
   transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -304,41 +360,42 @@ html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
   transform: rotate(180deg);
 }
 
-/* 顶部今日时间光条（1px 极细光学刻线：蓝绿 → 黄 → 橙红 → 红） */
+/* 顶部今日进度：一天是一笔，起笔饱，越到晚上越飞白，笔尖一点朱砂 */
 .day-light-rail {
   position: relative;
-  height: 1px;
+  height: 5px;
   width: 100%;
-  background: var(--border);
   flex-shrink: 0;
   overflow: visible;
+}
+
+.day-light-rail::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background: var(--border);
 }
 
 .day-light-fill {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    90deg,
-    #2CB8A8 0%,
-    #DFBA45 50%,
-    #E66337 72.92%,
-    #D13838 100%
-  );
+  background: var(--ink);
+  -webkit-mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+  mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
   clip-path: inset(0 calc(100% - var(--day-pct, 0%)) 0 0);
   transition: clip-path 0.6s ease;
 }
 
 .day-tick {
   position: absolute;
-  top: -1px;
+  top: 1px;
   height: 3px;
   width: 1px;
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--border-strong);
   pointer-events: none;
-}
-
-html[data-theme="ceramic"] .day-tick {
-  background: rgba(18, 22, 26, 0.22);
 }
 
 .day-tick.tick-noon { left: 50%; }
@@ -346,15 +403,14 @@ html[data-theme="ceramic"] .day-tick {
 
 .day-light-tip {
   position: absolute;
-  top: -2px;
+  top: 0;
   left: var(--day-pct, 0%);
-  width: 1.5px;
+  width: 5px;
   height: 5px;
-  border-radius: 1px;
+  border-radius: 50%;
   transform: translateX(-50%);
-  background: var(--day-color, #2CB8A8);
-  box-shadow: 0 0 4px var(--day-color, #2CB8A8);
-  transition: left 0.6s ease, background-color 0.6s ease;
+  background: var(--signal);
+  transition: left 0.6s ease;
   pointer-events: none;
 }
 
@@ -365,12 +421,9 @@ html[data-theme="ceramic"] .day-tick {
   display: flex;
   align-items: center;
   gap: 9px;
-  animation: shadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-@keyframes shadeIn {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
+  background: var(--wash-fog);
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
 }
 
 .widget-body {
@@ -381,19 +434,21 @@ html[data-theme="ceramic"] .day-tick {
   animation: bodyExpand 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* 不能带透明度，否则动画期间里头的玻璃会失效、闪一下 */
 @keyframes bodyExpand {
-  from { opacity: 0; transform: translateY(-6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { transform: translateY(-5px); }
+  to { transform: translateY(0); }
 }
 
 .shade-text {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: 14.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+  font-family: var(--font-brush);
 }
 
 .shade-time {
@@ -564,16 +619,37 @@ html[data-theme="ceramic"] .day-tick {
   font-weight: 600;
 }
 
+/* 浓：字是反白的，里头的按钮、选择器跟着换一套颜色 */
 .add-wrap {
+  --surface: #23262B;
+  --surface-hover: rgba(236, 235, 230, 0.12);
+  --surface-subtle: rgba(236, 235, 230, 0.07);
+  --border: rgba(236, 235, 230, 0.12);
+  --border-strong: rgba(236, 235, 230, 0.28);
+  --text: var(--on-nong);
+  --text-sub: var(--on-nong-dim);
+  --text-muted: var(--on-nong-dim);
+  --accent: #A9C3D0;
+  --accent-soft: rgba(169, 195, 208, 0.16);
+  --on-accent: #15171A;
+  --signal: #E58A72;
+  --signal-soft: rgba(229, 138, 114, 0.16);
+  --signal-line: rgba(229, 138, 114, 0.45);
+  --danger: #E58A72;
+
+  position: relative;
   margin: 10px 12px 8px;
   border-radius: 4px;
-  background: var(--surface-input);
-  border: 1px solid var(--border);
+  color: var(--text);
+  background: var(--wash-nong);
+  border: 1px solid transparent;
+  -webkit-backdrop-filter: blur(var(--mist-nong));
+  backdrop-filter: blur(var(--mist-nong));
   transition: border-color 0.15s;
 }
 
-.add-wrap:focus-within { border-color: var(--accent); }
-.add-wrap.drag-hover { border-color: var(--accent); background: var(--accent-soft); }
+.add-wrap:focus-within { border-color: var(--border-strong); }
+.add-wrap.drag-hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .add-wrap.quick-pulse {
   animation: quickPulse 0.52s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -581,11 +657,11 @@ html[data-theme="ceramic"] .day-tick {
 @keyframes quickPulse {
   0% {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px rgba(44, 184, 168, 0.32);
+    box-shadow: 0 0 0 2px var(--accent-soft);
   }
   100% {
     border-color: var(--accent);
-    box-shadow: 0 0 0 0 rgba(44, 184, 168, 0);
+    box-shadow: 0 0 0 0 transparent;
   }
 }
 
@@ -702,7 +778,7 @@ html[data-theme="ceramic"] .day-tick {
   font-size: 10.5px;
   flex-shrink: 0;
 }
-.qa-commit-btn:hover { background: var(--accent); color: #121417; }
+.qa-commit-btn:hover { background: var(--accent); color: var(--on-accent); }
 
 .add-row {
   min-height: 36px;
@@ -732,9 +808,10 @@ html[data-theme="ceramic"] .day-tick {
   resize: none;
   overflow: hidden;
   background: transparent;
-  font-size: 13.2px;
+  font-size: 14px;
   line-height: 22px;
   white-space: nowrap;
+  font-family: var(--font-brush);
 }
 
 .add-input::placeholder { color: var(--text-muted); }
@@ -865,7 +942,7 @@ html[data-theme="ceramic"] .day-tick {
 .tp-date-readout:hover,
 .tp-date-readout.cal-open { border-color: var(--accent); }
 .tp-date-readout.cal-open .tp-cal-caret { color: var(--accent); }
-.tp-date-readout.is-overdue { border-color: rgba(217, 130, 69, 0.5); color: var(--signal); }
+.tp-date-readout.is-overdue { border-color: var(--signal-line); color: var(--signal); }
 
 .tp-date-text {
   white-space: nowrap;
@@ -1048,7 +1125,7 @@ html[data-theme="ceramic"] .day-tick {
 .tp-cal-cell.is-other { color: var(--text-muted); opacity: 0.45; }
 .tp-cal-cell.is-past:not(.is-today):not(.is-selected) { opacity: 0.6; }
 .tp-cal-cell.is-today { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.tp-cal-cell.is-selected { background: var(--accent); color: #121417; font-weight: 700; border-color: var(--accent); }
+.tp-cal-cell.is-selected { background: var(--accent); color: var(--on-accent); font-weight: 700; border-color: var(--accent); }
 
 .tp-slot-grid {
   display: grid;
@@ -1142,6 +1219,7 @@ html[data-theme="ceramic"] .day-tick {
   gap: 5px;
 }
 
+/* 淡：普通待办 */
 .todo-item {
   position: relative;
   display: flex;
@@ -1149,53 +1227,70 @@ html[data-theme="ceramic"] .day-tick {
   gap: 9px;
   padding: 8px 9px 9px;
   border-radius: 4px;
-  background: var(--surface-subtle);
+  background: var(--wash-dan);
   border: 1px solid transparent;
   cursor: pointer;
   overflow: hidden;
   transition: background 0.12s, border-color 0.12s;
+  box-shadow: inset 0 1px 0 var(--glint);
+  -webkit-backdrop-filter: blur(var(--mist-dan));
+  backdrop-filter: blur(var(--mist-dan));
 }
 
 .card-time-rail {
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 9px;
+  right: 9px;
   bottom: 0;
-  height: 1px;
-  background: rgba(255, 255, 255, 0.05);
+  height: 2px;
   pointer-events: none;
-}
-
-html[data-theme="ceramic"] .card-time-rail {
-  background: rgba(18, 22, 26, 0.06);
 }
 
 .card-time-fill {
   height: 100%;
-  border-radius: 1px;
-  opacity: 0.85;
+  opacity: 0.55;
   transition: width 0.45s ease;
+  background: var(--ink);
+  -webkit-mask: url("ink/ink-stroke.png") 0 0 / 322px 100% no-repeat;
+  mask: url("ink/ink-stroke.png") 0 0 / 322px 100% no-repeat;
 }
+
+.todo-item.is-important .card-time-fill { background: var(--signal); opacity: 0.8; }
+.todo-item.is-done .card-time-fill { opacity: 0.35; }
 
 .sub-sep {
   opacity: 0.45;
 }
 
 .todo-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--border);
+  border-color: var(--border-strong);
 }
 
-.todo-item.is-important {
-  background: var(--signal-soft);
-  border-color: rgba(217, 130, 69, 0.22);
-  border-left: 2px solid var(--signal);
+/* 重：重点与遗留 */
+.todo-item.is-important,
+.todo-item.is-carryover {
+  --text-sub: var(--on-zhong-sub);
+  --text-muted: var(--on-zhong-dim);
+  background: var(--wash-zhong);
+  border-color: transparent;
   padding-left: 8px;
+  -webkit-backdrop-filter: blur(var(--mist-zhong));
+  backdrop-filter: blur(var(--mist-zhong));
 }
+
+.todo-item.is-important { border-left: 2.5px solid var(--signal); }
+.todo-item.is-carryover:not(.is-important) { border-left: 2.5px solid var(--ink); }
 
 .todo-item.dragging { opacity: 0.35; }
 .todo-item.drag-over { border-top: 1.5px solid var(--accent); }
-.todo-item.is-done { background: transparent; opacity: 0.62; }
+
+/* 清：已完成，墨快被水化没了 */
+.todo-item.is-done {
+  background: var(--wash-qing);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
+}
 
 .item-index {
   font-family: var(--font-mono);
@@ -1215,7 +1310,7 @@ html[data-theme="ceramic"] .card-time-rail {
   height: 15px;
   margin-top: 2px;
   border-radius: 2px;
-  border: 1.4px solid var(--border-strong);
+  border: 1.2px solid var(--text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1226,7 +1321,7 @@ html[data-theme="ceramic"] .card-time-rail {
 
 .todo-item.is-important .check-btn { border-color: var(--signal); }
 .check-btn:hover { border-color: var(--accent); }
-.check-btn.checked { border-color: var(--done); background: var(--done); color: #fff; }
+.check-btn.checked { border-color: var(--done); background: var(--done); color: var(--on-accent); }
 
 .todo-main {
   flex: 1;
@@ -1237,15 +1332,22 @@ html[data-theme="ceramic"] .card-time-rail {
 }
 
 .todo-text {
-  font-size: 13.3px;
+  font-size: 14.5px;
   line-height: 1.38;
   word-break: break-word;
+  font-family: var(--font-brush);
 }
 
 .todo-item.is-done .todo-text {
-  text-decoration: line-through;
   color: var(--text-muted);
 }
+
+/* 完成：一笔划过去，收笔飞白 */
+.ink-line {
+  background: url("ink/ink-strike.png") 0 56% / 100% 3.5px no-repeat;
+  padding-right: 6px;
+}
+html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-light.png"); }
 
 .section-head {
   display: flex;
@@ -1258,17 +1360,21 @@ html[data-theme="ceramic"] .card-time-rail {
   color: var(--text-muted);
 }
 
+/* 区块标题没有玻璃托着，垫一圈纸色，滚到山上也读得出 */
+.section-head,
+.done-toggle { text-shadow: 0 0 3px var(--surface), 0 0 7px var(--surface), 0 0 12px var(--surface); }
+
 .section-dot {
   width: 5px;
   height: 5px;
-  border-radius: 1px;
-  background: var(--accent);
+  border-radius: 50%;
+  background: var(--ink);
 }
 
 .carryover-section {
   margin-bottom: 10px;
   padding-bottom: 10px;
-  border-bottom: 1px dashed var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
 .carryover-head {
@@ -1277,11 +1383,6 @@ html[data-theme="ceramic"] .card-time-rail {
 
 .carryover-dot {
   background: var(--signal);
-}
-
-.todo-item.is-carryover:not(.is-important) {
-  border-left: 2px solid rgba(217, 130, 69, 0.55);
-  padding-left: 8px;
 }
 
 .done-keep-hint {
@@ -1411,18 +1512,20 @@ html[data-theme="ceramic"] .card-time-rail {
   color: var(--text-muted);
 }
 
+/* 焦：底栏直接压在近岸的墨上 */
 .widget-footer {
   height: 34px;
   flex-shrink: 0;
   padding: 0 14px;
-  border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--on-bank-dim);
 }
+
+html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bottom, transparent, rgba(6, 7, 9, 0.55) 40%); }
 
 .footer-right {
   display: flex;
@@ -1431,17 +1534,17 @@ html[data-theme="ceramic"] .card-time-rail {
 }
 
 .footer-btn {
-  font-family: var(--font-ui);
-  font-size: 11.5px;
-  color: var(--text-sub);
+  font-family: var(--font-brush);
+  font-size: 13px;
+  color: var(--on-bank);
   padding: 2px 8px;
   border-radius: 3px;
   border: 1px solid transparent;
   transition: all 0.12s;
 }
 
-.footer-btn:hover { background: var(--surface-hover); color: var(--text); }
-.footer-btn.active { background: var(--accent-soft); border-color: var(--border); color: var(--accent); }
+.footer-btn:hover { background: rgba(236, 235, 230, 0.16); color: var(--on-bank); }
+.footer-btn.active { background: rgba(236, 235, 230, 0.16); color: var(--on-bank); }
 
 /* ==========================================================================
    视图二：窗口内明细编辑视图
@@ -1451,7 +1554,9 @@ html[data-theme="ceramic"] .card-time-rail {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: fadeSlide 0.14s ease;
+  background: var(--wash-fog);
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
 }
 
 @keyframes fadeSlide {
@@ -1553,6 +1658,7 @@ html[data-theme="ceramic"] .card-time-rail {
   resize: none;
   overflow: hidden;
   outline: none;
+  font-family: var(--font-brush);
 }
 
 .detail-title:hover,
@@ -1752,7 +1858,7 @@ html[data-theme="ceramic"] .card-time-rail {
   font-size: 12px;
   flex-shrink: 0;
 }
-.file-rm-btn:hover { color: var(--danger); background: rgba(217, 107, 107, 0.14); }
+.file-rm-btn:hover { color: var(--danger); background: var(--danger-soft); }
 
 .upload-tile {
   width: 100%;
@@ -1879,7 +1985,9 @@ html[data-theme="ceramic"] .card-time-rail {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: fadeSlide 0.14s ease;
+  background: var(--wash-fog);
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
 }
 
 .notes-top-actions {
@@ -1995,7 +2103,7 @@ html[data-theme="ceramic"] .card-time-rail {
 .note-tab-del:hover {
   opacity: 1 !important;
   color: var(--danger);
-  background: rgba(217, 107, 107, 0.14);
+  background: var(--danger-soft);
 }
 
 .notes-new-tag-wrap {
@@ -2087,8 +2195,13 @@ html[data-theme="ceramic"] .card-time-rail {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: fadeSlide 0.14s ease;
+  background: var(--wash-fog);
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
 }
+
+/* 整页已经隔着雾了，里头的卡片不再各糊各的 */
+.history-view .todo-item { -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 .review-card {
   padding: 9px 10px;
@@ -2275,7 +2388,7 @@ html[data-theme="ceramic"] .card-time-rail {
 
 .history-export-primary:hover {
   background: var(--accent);
-  color: #121417;
+  color: var(--on-accent);
 }
 
 .h-stat {
@@ -2316,7 +2429,9 @@ html[data-theme="ceramic"] .card-time-rail {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: fadeSlide 0.14s ease;
+  background: var(--wash-fog);
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
 }
 
 .platform-pill {
@@ -2393,7 +2508,7 @@ html[data-theme="ceramic"] .card-time-rail {
 
 .backup-db-btn:hover:not(:disabled) {
   background: var(--accent);
-  color: #121417;
+  color: var(--on-accent);
 }
 
 .backup-db-btn:disabled {
@@ -2512,7 +2627,7 @@ html[data-theme="ceramic"] .card-time-rail {
 .hotkey-capture-btn.is-recording {
   border-color: var(--accent);
   background: var(--accent-soft);
-  box-shadow: 0 0 0 1px rgba(44, 184, 168, 0.22);
+  box-shadow: 0 0 0 1px var(--accent-soft);
 }
 
 .hotkey-capture-btn:disabled {
@@ -2551,9 +2666,9 @@ html[data-theme="ceramic"] .card-time-rail {
   width: 100%;
   height: 28px;
   border-radius: 3px;
-  border: 1px solid rgba(230, 99, 55, 0.42);
-  background: rgba(209, 56, 56, 0.10);
-  color: #E66337;
+  border: 1px solid var(--signal-line);
+  background: var(--signal-soft);
+  color: var(--signal);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -2561,19 +2676,9 @@ html[data-theme="ceramic"] .card-time-rail {
 }
 
 .preview-alert-btn:hover {
-  background: rgba(209, 56, 56, 0.20);
-  border-color: #D13838;
-  color: #FF8C82;
-}
-
-html[data-theme="ceramic"] .preview-alert-btn {
-  background: rgba(209, 56, 56, 0.08);
-  color: #C2362B;
-}
-
-html[data-theme="ceramic"] .preview-alert-btn:hover {
-  background: rgba(209, 56, 56, 0.16);
-  color: #A8251C;
+  background: var(--signal);
+  border-color: var(--signal);
+  color: var(--on-accent);
 }
 
 .stat-grid {
@@ -2671,9 +2776,9 @@ html[data-theme="ceramic"] .preview-alert-btn:hover {
   justify-content: space-between;
   padding: 7px 11px;
   border-radius: 4px;
-  background: #1C2026;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #E6E8EB;
+  background: #1F2226;
+  border: 1px solid rgba(236, 235, 230, 0.16);
+  color: #ECEBE6;
   font-size: 12px;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
 }

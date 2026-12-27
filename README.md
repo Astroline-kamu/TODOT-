@@ -22,18 +22,18 @@
 
 Its symmetry comes from a quiet conviction: **begin with the end in mind; only endeavors with both a beginning and an end truly succeed.** From the moment an idea is captured, its deadline is already anchored. Unfinished items carry forward across days instead of disappearing overnight, overdue goals trigger unmistakable full-screen feedback, and every finished day leaves a permanent local record you can review and export.
 
-Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-desktop instrument with an understated aerospace sci-fi aesthetic (*"朴素的科幻"*).
+Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-desktop companion painted in Chinese ink wash (*水墨*).
 
 ---
 
 ## Key Features
 
-### Desktop Instrument Aesthetic & Ergonomics
-- **Understated Sci-Fi UI**: Dual themes (**Graphite** dark & **Ceramic** light), `LXGW WenKai` + `LXGW WenKai Mono` typography, corner calibration reticles, optional OS-native frosted glass (Windows 11 Acrylic / macOS `NSVisualEffectView`), and smooth cubic ease-out shade animation (`580 ↔ 90px` compact strip).
-- **1px Spectral Time Light Bars**:
-  - Top full-day progress rail shifting smoothly from teal (`00:00`) → yellow (`12:00`) → orange-red (`17:30`) → crimson (`24:00`).
-  - Per-card `1px` two-stop gradient progress bar tracking elapsed time from creation to deadline.
-- **Screen-Edge Auto-Docking & 4-Corner Resize**: Drag near the left, right, or top screen edge to auto-snap and retract into a `10px` luminous edge handle (hover to glide out). Drag any of the 4 corner brackets to resize freely (`300×320` to `960×1200`), with size and position persisted across restarts.
+### Ink-Wash Look & Desktop Ergonomics
+- **Ink-Wash UI**: Two papers (**宣纸** Rice Paper, light & **夜墨** Night Ink, dark) that change into each other through ink or water drops spreading across the window, mountains that deepen as open items pile up, per-region frosting that follows the five shades of ink, `LXGW WenKai` + `LXGW WenKai Mono` typography, optional OS-native frosted glass (Windows 11 Acrylic / macOS `NSVisualEffectView`), and smooth cubic ease-out shade animation (`580 ↔ 90px` compact strip).
+- **Brush-Stroke Time Bars**:
+  - The day is one stroke across the top: full where it starts, dry where the evening ends.
+  - A thin stroke under each card tracks elapsed time from creation to deadline (cinnabar for important items).
+- **Screen-Edge Auto-Docking & 4-Corner Resize**: Drag near the left, right, or top screen edge to auto-snap and retract into a `10px` ink-mark edge handle (hover to glide out). Drag any of the 4 corners to resize freely (`300×320` to `960×1200`), with size and position persisted across restarts.
 
 ### Instant Capture & Rich Attachments
 - **`Ctrl + Space` Spotlight Center Popup**: Customizable cross-platform global hotkey (`RegisterHotKey` on Windows, Carbon `RegisterEventHotKey` on macOS) opens a centered quick-input bar on your active monitor. Click outside or press `Esc` to dismiss — unfinished draft text, due time, priority, and pasted attachments persist to SQLite even if you quit the app.

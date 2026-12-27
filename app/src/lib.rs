@@ -217,9 +217,9 @@ mod win_acrylic {
             if enabled {
                 // ACCENT_ENABLE_ACRYLICBLURBEHIND = 4（alpha >= 1 激活真亚克力高斯毛玻璃；flags = 0 避免无边框重影）
                 let tint = if is_dark {
-                    (16, 18, 22, 138)
+                    (14, 16, 19, 138)
                 } else {
-                    (236, 238, 235, 160)
+                    (234, 233, 228, 160)
                 };
                 // 先重置再重新应用 + SWP_FRAMECHANGED，强制 Win11 DWM 按最新窗口尺寸重建整块毛玻璃纹理（避免拉高后下半截黑底断层）
                 set_composition(hwnd, 0, 0, (0, 0, 0, 0));
@@ -297,7 +297,7 @@ mod mac_glass {
             _ => return,
         }
 
-        // 系统材质的深浅取决于应用外观，不设的话浅色系统下石墨主题会透出浅色玻璃
+        // 系统材质的深浅取决于应用外观，不设的话浅色系统下夜墨会透出浅色玻璃
         let _ = window.set_theme(Some(if is_dark { Theme::Dark } else { Theme::Light }));
 
         while matches!(clear_vibrancy(window), Ok(true)) {}
