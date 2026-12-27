@@ -1,42 +1,63 @@
+/* 快速输入弹窗：一张裁下来的纸条。色值与 styles.css 里的宣纸 / 夜墨保持一致 */
 :root {
   --font-sans: "LXGW WenKai", "霞鹜文楷", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Consolas, monospace;
-
-  --surface: #13161B;
-  --surface-subtle: rgba(255, 255, 255, 0.06);
-  --surface-hover: rgba(255, 255, 255, 0.11);
-  --border: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.20);
-  --grid-dot: rgba(255, 255, 255, 0.045);
-
-  --text: #F0F3F7;
-  --text-sub: #B2BAC6;
-  --text-muted: #848D9B;
-
-  --accent: #8AB4C8;
-  --accent-soft: rgba(138, 180, 200, 0.16);
-  --signal: #E08D50;
-  --signal-soft: rgba(224, 141, 80, 0.18);
-  --danger: #E07070;
+  --font-brush: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "Palatino", "Palatino Linotype", "Kaiti SC", "STKaiti", "KaiTi", serif;
 }
 
+/* 夜墨 */
+:root,
+html[data-theme="graphite"] {
+  --surface: #15171A;
+  --surface-fog: rgba(21, 23, 26, 0.80);
+  --surface-subtle: rgba(226, 228, 224, 0.06);
+  --surface-hover: rgba(226, 228, 224, 0.10);
+  --border: rgba(226, 228, 224, 0.11);
+  --border-strong: rgba(226, 228, 224, 0.24);
+
+  --text: #E4E4DF;
+  --text-sub: #A6AAAC;
+  --text-muted: #8E9397;
+
+  --accent: #9DB7C4;
+  --accent-soft: rgba(157, 183, 196, 0.14);
+  --on-accent: #15171A;
+  --signal: #D9694F;
+  --signal-soft: rgba(217, 105, 79, 0.13);
+  --signal-line: rgba(217, 105, 79, 0.42);
+  --danger: #D9694F;
+
+  --ink: #C9CDCC;
+  --ink-hills: 0.26;
+  --bank: #0C0D10;                         /* 底栏那道近岸的墨 */
+  --sand: 0.075;
+}
+
+/* 宣纸 */
 html[data-theme="ceramic"] {
-  --surface: #ECEEEB;
-  --surface-subtle: rgba(18, 22, 26, 0.055);
-  --surface-hover: rgba(18, 22, 26, 0.10);
-  --border: rgba(18, 22, 26, 0.12);
-  --border-strong: rgba(18, 22, 26, 0.22);
-  --grid-dot: rgba(18, 22, 26, 0.05);
+  --surface: #E9E8E3;
+  --surface-fog: rgba(233, 232, 227, 0.80);
+  --surface-subtle: rgba(28, 30, 33, 0.05);
+  --surface-hover: rgba(28, 30, 33, 0.08);
+  --border: rgba(28, 30, 33, 0.12);
+  --border-strong: rgba(28, 30, 33, 0.26);
 
-  --text: #1A1D20;
-  --text-sub: #4B545F;
-  --text-muted: #76808C;
+  --text: #1B1D20;
+  --text-sub: #4A4E54;
+  --text-muted: #62666B;
 
-  --accent: #2F6F8C;
-  --accent-soft: rgba(47, 111, 140, 0.14);
-  --signal: #C4682D;
-  --signal-soft: rgba(196, 104, 45, 0.14);
-  --danger: #BF4949;
+  --accent: #35556A;
+  --accent-soft: rgba(53, 85, 106, 0.12);
+  --on-accent: #F3F2EE;
+  --signal: #A93A26;
+  --signal-soft: rgba(169, 58, 38, 0.10);
+  --signal-line: rgba(169, 58, 38, 0.38);
+  --danger: #A93A26;
+
+  --ink: #1D2024;
+  --ink-hills: 0.50;
+  --bank: #3A3D41;
+  --sand: 0.10;
 }
 
 * {
@@ -80,63 +101,118 @@ button {
   flex-direction: column;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
-  background:
-    radial-gradient(var(--grid-dot) 1px, transparent 1px) 0 0 / 16px 16px,
-    var(--surface);
+  background: var(--surface);
   overflow: hidden;
+  isolation: isolate;
   transition: border-color 0.15s;
+}
+
+/* 纸上的砂 */
+.spot-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: url("ink/ink-grain.png") 0 0 / 80px;
+  opacity: var(--sand);
+  pointer-events: none;
 }
 
 .spot-shell.drag-hover {
   border-color: var(--accent);
 }
 
-.reg-mark {
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  border-color: var(--border-strong);
-  border-style: solid;
-  border-width: 0;
-  pointer-events: none;
-  z-index: 4;
-}
-.reg-mark.tl { top: 5px; left: 5px; border-top-width: 1px; border-left-width: 1px; }
-.reg-mark.tr { top: 5px; right: 5px; border-top-width: 1px; border-right-width: 1px; }
-.reg-mark.bl { bottom: 5px; left: 5px; border-bottom-width: 1px; border-left-width: 1px; }
-.reg-mark.br { bottom: 5px; right: 5px; border-bottom-width: 1px; border-right-width: 1px; }
-
+/* 与主界面同一笔：起笔饱，越到晚上越飞白，红日顺着它从早走到晚 */
 .day-light-rail {
   position: relative;
-  height: 1px;
-  width: 100%;
-  background: var(--border);
+  height: 5px;
+  margin-top: 2px;
   flex-shrink: 0;
+}
+
+.day-light-rail::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 2px;
+  height: 1px;
+  background: var(--border);
 }
 
 .day-light-fill {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    90deg,
-    #2CB8A8 0%,
-    #DFBA45 50%,
-    #E66337 72.92%,
-    #D13838 100%
-  );
+  background: var(--ink);
+  -webkit-mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+  mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
   clip-path: inset(0 calc(100% - var(--day-pct, 0%)) 0 0);
 }
 
 .day-light-tip {
   position: absolute;
-  top: -1.5px;
-  left: var(--day-pct, 0%);
-  width: 2px;
-  height: 4px;
-  border-radius: 1px;
-  transform: translateX(-50%);
-  background: var(--day-color, #2CB8A8);
-  box-shadow: 0 0 5px var(--day-color, #2CB8A8);
+  top: -1px;
+  left: clamp(4px, var(--day-pct, 0%), calc(100% - 4px));
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+
+/* 右边远处的山，坐在底栏那道岸上，雾从山间过 */
+.spot-scene {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  z-index: -1;
+  width: 300px;
+  height: 74px;
+  overflow: hidden;
+  opacity: var(--ink-hills);
+  -webkit-mask: linear-gradient(to left, #000 45%, transparent);
+  mask: linear-gradient(to left, #000 45%, transparent);
+  pointer-events: none;
+}
+
+.spot-scene > i {
+  position: absolute;
+  right: 0;
+  width: 260px;
+  height: 228px;
+  background: var(--ink);
+  -webkit-mask: var(--m) 0 0 / 100% 100% no-repeat;
+  mask: var(--m) 0 0 / 100% 100% no-repeat;
+}
+
+.spot-far { --m: url("ink/ink-far.png"); top: -40px; }
+.spot-mid { --m: url("ink/ink-mid.png"); top: -58px; }
+.spot-near { --m: url("ink/ink-near.png"); top: -76px; }
+
+.spot-scene > b {
+  position: absolute;
+  left: 0;
+  bottom: 4px;
+  width: 660px;
+  height: 46px;
+  background: var(--surface);
+  -webkit-mask: url("ink/ink-mist.png") 0 0 / 360px 100% repeat-x;
+  mask: url("ink/ink-mist.png") 0 0 / 360px 100% repeat-x;
+  animation: spotMist 48s steps(288) infinite;   /* 一秒 6 格 */
+}
+
+@keyframes spotMist { to { transform: translateX(-360px); } }
+
+/* 每次唤出来，山从纸里洇出来，那一笔从左边写到此刻 */
+.spot-shell.is-opening .spot-scene { animation: spotSoak 0.7s ease-out backwards; }
+.spot-shell.is-opening .day-light-fill { animation: spotStroke 0.7s cubic-bezier(0.22, 0.7, 0.2, 1) backwards; }
+.spot-shell.is-opening .day-light-tip { animation: spotSun 0.7s cubic-bezier(0.22, 0.7, 0.2, 1) backwards; }
+@keyframes spotSoak { from { opacity: 0; transform: translateY(8px); } }
+@keyframes spotStroke { from { clip-path: inset(0 100% 0 0); } }
+@keyframes spotSun { from { left: 4px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .spot-scene, .spot-scene > b, .day-light-fill, .day-light-tip { animation: none !important; }
 }
 
 .spot-form {
@@ -156,12 +232,12 @@ button {
 }
 
 .spot-led {
-  width: 7px;
-  height: 7px;
-  margin-top: 9px;
-  border-radius: 1px;
-  background: var(--accent);
-  box-shadow: 0 0 8px rgba(127, 178, 201, 0.55);
+  width: 9px;
+  height: 9px;
+  margin-top: 8px;
+  border-radius: 1.5px;
+  background: var(--signal);
+  box-shadow: inset 0 0 0 1px var(--signal), inset 0 0 0 2px rgba(255, 255, 255, 0.35);   /* 一方小印 */
   flex-shrink: 0;
 }
 
@@ -175,6 +251,7 @@ button {
   outline: none;
   resize: none;
   background: transparent;
+  font-family: var(--font-brush);
   font-size: 16px;
   line-height: 1.55;
   color: var(--text);
@@ -190,13 +267,9 @@ button {
 .spot-input::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 2px; }
 
 .spot-draft-tag {
-  padding: 2px 6px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
   font-family: var(--font-sans);
   font-size: 11px;
-  color: var(--accent);
+  color: var(--text-muted);
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -298,14 +371,47 @@ button {
 }
 .spot-att-rm:hover { color: var(--danger); }
 
+/* 底栏是近岸，焦墨，两种天色都是深底浅字 */
 .spot-footer {
+  --surface: #23262B;
+  --surface-hover: rgba(236, 235, 230, 0.12);
+  --surface-subtle: rgba(236, 235, 230, 0.07);
+  --border: rgba(236, 235, 230, 0.14);
+  --border-strong: rgba(236, 235, 230, 0.28);
+  --text: #ECEBE6;
+  --text-sub: rgba(236, 235, 230, 0.76);
+  --text-muted: rgba(236, 235, 230, 0.60);
+  --accent: #A9C3D0;
+  --accent-soft: rgba(169, 195, 208, 0.16);
+  --on-accent: #15171A;
+  --signal: #E58A72;
+  --signal-soft: rgba(229, 138, 114, 0.18);
+  --danger: #E58A72;
+
+  position: relative;
   margin-top: auto;
-  padding: 8px 14px 10px 18px;
-  border-top: 1px solid var(--border);
+  padding: 8px 12px 9px 16px;
+  background: var(--bank);
+  color: var(--text);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+}
+
+/* 岸边毛糙的那一线 */
+.spot-footer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: -1;
+  height: 24px;
+  background: var(--bank);
+  -webkit-mask: url("ink/ink-shore.png") 0 -150px / 100% 200px no-repeat;
+  mask: url("ink/ink-shore.png") 0 -150px / 100% 200px no-repeat;
+  pointer-events: none;
 }
 
 .spot-left,
@@ -321,7 +427,7 @@ button {
   padding: 0 8px;
   border-radius: 3px;
   background: var(--accent-soft);
-  border: 1px solid rgba(138, 180, 200, 0.28);
+  border: 1px solid transparent;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--accent);
@@ -338,7 +444,7 @@ button {
 
 .spot-chip {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 3px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -371,7 +477,7 @@ button {
 }
 
 .spot-imp-btn.active {
-  border-color: rgba(224, 141, 80, 0.65);
+  border-color: var(--signal);
   background: var(--signal-soft);
   color: var(--signal);
 }
@@ -400,7 +506,7 @@ button {
 
 .spot-submit-btn:hover {
   background: var(--accent);
-  color: #121417;
+  color: var(--on-accent);
 }
 
 /* Spotlight 展开态内置时间选择器 */
@@ -412,17 +518,13 @@ button {
 .spot-due-readout:hover,
 .spot-due-readout.is-open {
   border-color: var(--accent);
-  background: rgba(138, 180, 200, 0.24);
+  background: var(--accent-soft);
 }
 
 .spot-picker-drawer {
-  padding: 10px 16px 10px;
+  padding: 10px 16px 14px;
   border-top: 1px solid var(--border);
-  background: rgba(0, 0, 0, 0.14);
-}
-
-html[data-theme="ceramic"] .spot-picker-drawer {
-  background: rgba(18, 22, 26, 0.03);
+  background: var(--surface-fog);
 }
 
 .tp-root { display: flex; flex-direction: column; gap: 7px; }
@@ -436,7 +538,7 @@ html[data-theme="ceramic"] .spot-picker-drawer {
 .tp-date-readout:hover,
 .tp-date-readout.cal-open { border-color: var(--accent); }
 .tp-date-readout.cal-open .tp-cal-caret { color: var(--accent); }
-.tp-date-readout.is-overdue { border-color: rgba(224, 141, 80, 0.55); color: var(--signal); }
+.tp-date-readout.is-overdue { border-color: var(--signal-line); color: var(--signal); }
 .tp-cal-caret { font-size: 10px; color: var(--text-muted); }
 .tp-dial { display: inline-flex; align-items: center; gap: 3px; }
 .tp-nudge {
@@ -483,7 +585,7 @@ html[data-theme="ceramic"] .spot-picker-drawer {
 .tp-cal-cell:hover { background: var(--surface-hover); border-color: var(--border-strong); }
 .tp-cal-cell.is-other { color: var(--text-muted); opacity: 0.45; }
 .tp-cal-cell.is-today { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.tp-cal-cell.is-selected { background: var(--accent); color: #121417; font-weight: 700; }
+.tp-cal-cell.is-selected { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .tp-slot-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
 .tp-slot {
   height: 25px; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-subtle);

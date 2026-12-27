@@ -104,36 +104,12 @@
     return `${pad2(m)}.${pad2(d)} ${tp}`;
   }
 
-  function colorAtDayFraction(frac) {
-    const stops = [
-      [0.0, [44, 184, 168]],
-      [0.5, [223, 186, 69]],
-      [0.7292, [230, 99, 55]],
-      [1.0, [209, 56, 56]]
-    ];
-    const f = Math.max(0, Math.min(1, frac));
-    for (let i = 0; i < stops.length - 1; i++) {
-      const [p0, c0] = stops[i];
-      const [p1, c1] = stops[i + 1];
-      if (f <= p1) {
-        const k = (f - p0) / (p1 - p0 || 1);
-        const r = Math.round(c0[0] + (c1[0] - c0[0]) * k);
-        const g = Math.round(c0[1] + (c1[1] - c0[1]) * k);
-        const b = Math.round(c0[2] + (c1[2] - c0[2]) * k);
-        return `rgb(${r}, ${g}, ${b})`;
-      }
-    }
-    return 'rgb(209, 56, 56)';
-  }
-
   function updateDayBar() {
     const now = new Date();
     const frac = (now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60) / 1440;
     const pct = `${(frac * 100).toFixed(2)}%`;
-    const color = colorAtDayFraction(frac);
     el.dayFill.style.setProperty('--day-pct', pct);
     el.dayTip.style.setProperty('--day-pct', pct);
-    el.dayTip.style.setProperty('--day-color', color);
   }
 
   function getExtLabel(name) {
@@ -151,8 +127,8 @@
       const attH = el.attachRow.classList.contains('hidden') ? 0 : el.attachRow.offsetHeight;
       const pickH = el.pickerDrawer.classList.contains('hidden') ? 0 : el.pickerDrawer.offsetHeight;
       const footH = el.footer ? el.footer.offsetHeight : 44;
-      // 1px 光条 + 24px 输入区上下内边距 + 输入高度 + 识别标签 + 附件区 + 展开选择器 + 底栏 + 4px 边框余量
-      const needed = Math.ceil(1 + 24 + nextInputH + parseH + attH + pickH + footH + 4);
+      // 7px 今日一笔 + 24px 输入区上下内边距 + 输入高度 + 识别标签 + 附件区 + 展开选择器 + 底栏 + 4px 边框余量
+      const needed = Math.ceil(7 + 24 + nextInputH + parseH + attH + pickH + footH + 4);
       invoke('resize_spotlight', { height: needed }).catch(() => {});
     });
   }
@@ -256,6 +232,9 @@
     }
 
     updateDayBar();
+    el.shell.classList.remove('is-opening');
+    void el.shell.offsetWidth; // 重排一次，动画才会从头再放
+    el.shell.classList.add('is-opening');
     try {
       const d = await invoke('get_quick_draft');
       if (d) {
