@@ -84,6 +84,7 @@ All changes MUST uphold these three foundational requirements:
   2. Stop any running `TODOT.exe` before building release (`Stop-Process -Name 'TODOT' -Force -ErrorAction SilentlyContinue`) to avoid MSVC linker `Access is denied (os error 5)`.
   3. Run `cargo test --lib` (must pass with **0 errors and 0 warnings**).
   4. Run `cargo build --release` in `app/` and verify `app/target/release/TODOT.exe`.
+- **CI**: `.github/workflows/windows.yml` runs both test suites and builds `TODOT.exe` on Windows for every push to `main` that touches `app/`.
 - **Local Git Discipline**:
   - Repository root is the project root (`main` branch).
   - Commit each completed feature/optimization as a focused, buildable commit using Conventional Commits (`feat(...)`, `fix(...)`, `perf(...)`, `docs(...)`, `chore(...)`).

@@ -1,0 +1,68 @@
+# 每次推送到 main，在 Windows 上跑测试并编一份 TODOT.exe
+# 下载：仓库的 Actions 页 → 点进最新一次 → 最底下 Artifacts 里的 TODOT-windows
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 连着推几次时只留最后一次
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: app
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+        shell: bash
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: windows-test-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: windows-test-
+      - run: node ui-tests/quickparse.test.js
+      - run: cargo test --lib --locked
+
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+        shell: bash
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: windows-release-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: windows-release-
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TODOT-windows
+          path: app/target/release/TODOT.exe
+          if-no-files-found: error
+          retention-days: 30
