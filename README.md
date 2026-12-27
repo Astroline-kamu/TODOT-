@@ -24,6 +24,8 @@ Its symmetry comes from a quiet conviction: **begin with the end in mind; only e
 
 Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-desktop companion painted in Chinese ink wash (*水墨*).
 
+**[Download the latest release](https://github.com/Astroline-kamu/TODOT-/releases/latest)** · Windows / macOS
+
 ---
 
 ## Key Features
@@ -129,7 +131,7 @@ Output binary:
 - **Windows**: `app/target/release/TODOT.exe`
 - **macOS**: `app/target/release/TODOT` (or bundle via `cargo tauri build`)
 
-**Prebuilt binaries**: every push to `main` is tested and built on GitHub for both Windows and macOS. Open the latest run on the [Actions page](https://github.com/Astroline-kamu/TODOT-/actions/workflows/build.yml) and download at the bottom (GitHub sign-in required, kept for 30 days):
+**Prebuilt binaries**: get them from the [Releases page](https://github.com/Astroline-kamu/TODOT-/releases/latest). For changes not released yet, every push to `main` is also tested and built on GitHub: open the latest run on the [Actions page](https://github.com/Astroline-kamu/TODOT-/actions/workflows/build.yml) and download at the bottom (GitHub sign-in required, kept for 30 days):
 - **Windows**: `TODOT.exe`, runs as is, no installation needed.
 - **macOS**: open the `.dmg` and drag TODOT to Applications. Universal (Apple silicon and Intel). It is not signed with an Apple developer certificate, so macOS blocks the first launch: go to System Settings → Privacy & Security and choose Open Anyway.
 

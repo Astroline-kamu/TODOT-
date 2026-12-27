@@ -84,7 +84,7 @@ All changes MUST uphold these three foundational requirements:
   2. Stop any running `TODOT.exe` before building release (`Stop-Process -Name 'TODOT' -Force -ErrorAction SilentlyContinue`) to avoid MSVC linker `Access is denied (os error 5)`.
   3. Run `cargo test --lib` (must pass with **0 errors and 0 warnings**).
   4. Run `cargo build --release` in `app/` and verify `app/target/release/TODOT.exe`.
-- **CI**: `.github/workflows/build.yml` runs both UI test files and the Rust tests on Windows and macOS, then builds `TODOT.exe` and a universal `TODOT.dmg` (ad-hoc signed, no Apple certificate), for every push to `main` that touches `app/`.
+- **CI**: `.github/workflows/build.yml` runs both UI test files and the Rust tests on Windows and macOS, then builds `TODOT.exe` and a universal `TODOT.dmg` (ad-hoc signed, no Apple certificate), for every push to `main` that touches `app/`. Pushing a `v*` tag also publishes a GitHub release: bump the version in `app/tauri.conf.json` and `app/Cargo.toml` (they must match the tag) and rewrite `.github/release-notes.md` first.
 - **Local Git Discipline**:
   - Repository root is the project root (`main` branch).
   - Commit each completed feature/optimization as a focused, buildable commit using Conventional Commits (`feat(...)`, `fix(...)`, `perf(...)`, `docs(...)`, `chore(...)`).
