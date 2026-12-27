@@ -318,6 +318,10 @@ button {
   overflow-y: auto;
 }
 
+/* Windows 的滚动条一直露着，不收拾就是一根白条 */
+.queue-list::-webkit-scrollbar { width: 3px; }
+.queue-list::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 2px; }
+
 .queue-item-btn {
   width: 100%;
   padding: 4px 6px;

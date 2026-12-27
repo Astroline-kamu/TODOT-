@@ -127,7 +127,29 @@ fn win_hwnd(win: &WebviewWindow) -> isize {
     }
 }
 
-/// 将 Spotlight 弹窗定位到当前工作屏幕水平居中、垂直约 24% 黄金视觉位
+/// 某一点所在屏幕的缩放。弹窗挪过去之前还在原来那块屏上，它自己的缩放不作数
+fn scale_at(app: &tauri::AppHandle, x: i32, y: i32) -> Option<f64> {
+    let monitors = app.available_monitors().ok()?;
+    let inside = |start: i32, len: u32, v: i32| v >= start && v < start + len as i32;
+    monitors
+        .iter()
+        .find(|m| {
+            inside(m.position().x, m.size().width, x) && inside(m.position().y, m.size().height, y)
+        })
+        .map(|m| m.scale_factor())
+}
+
+/// 弹窗左上角的物理坐标；`rect` 是目标屏的 (左, 上, 右, 下)，`scale` 是目标屏的缩放
+fn popup_corner(rect: (i32, i32, i32, i32), scale: f64) -> (i32, i32) {
+    let (left, top, right, bottom) = rect;
+    let width = (SPOTLIGHT_WIDTH * scale).round() as i32;
+    (
+        left + ((right - left - width) / 2).max(0),
+        top + ((bottom - top) as f64 * SPOTLIGHT_TOP).round() as i32,
+    )
+}
+
+/// 将 Spotlight 弹窗定位到当前工作屏幕水平居中、垂直约 23% 处
 fn position_spotlight_centered(
     app: &tauri::AppHandle,
     win: &WebviewWindow,
@@ -137,13 +159,11 @@ fn position_spotlight_centered(
     if crate::screen::center_at(win, SPOTLIGHT_WIDTH, SPOTLIGHT_TOP) {
         return;
     }
-    let (ml, mt, mr, mb) = active_monitor_rect(app, ref_hwnd);
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let phys_w = (SPOTLIGHT_WIDTH * scale).round() as i32;
-    let mon_w = mr - ml;
-    let mon_h = mb - mt;
-    let x = ml + ((mon_w - phys_w) / 2).max(0);
-    let y = mt + ((mon_h as f64) * SPOTLIGHT_TOP).round() as i32;
+    let rect = active_monitor_rect(app, ref_hwnd);
+    let scale = scale_at(app, (rect.0 + rect.2) / 2, (rect.1 + rect.3) / 2)
+        .or_else(|| win.scale_factor().ok())
+        .unwrap_or(1.0);
+    let (x, y) = popup_corner(rect, scale);
     let _ = win.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -304,5 +324,20 @@ where
             theme
         );
         let _ = win.eval(&js);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_is_centered_by_the_target_screens_own_scale() {
+        // 100% 缩放的主屏
+        assert_eq!(popup_corner((0, 0, 1920, 1080), 1.0), (680, 248));
+        // 右边一块 200% 缩放的 4K：弹窗占 1120 物理像素
+        assert_eq!(popup_corner((1920, 0, 5760, 2160), 2.0), (3280, 497));
+        // 屏幕比弹窗还窄时贴着左边，不跑出去
+        assert_eq!(popup_corner((0, 0, 500, 800), 1.0).0, 0);
     }
 }
