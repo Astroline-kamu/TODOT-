@@ -181,8 +181,9 @@ button {
   width: 260px;
   height: 228px;
   background: var(--ink);
-  -webkit-mask: var(--m) 0 0 / 100% 100% no-repeat;
-  mask: var(--m) 0 0 / 100% 100% no-repeat;
+  /* 图左右各多画了 1/12 给主窗口漂着用，这里只取中间 */
+  -webkit-mask: var(--m) 50% 0 / 116.667% 100% no-repeat;
+  mask: var(--m) 50% 0 / 116.667% 100% no-repeat;
 }
 
 .spot-far { --m: url("ink/ink-far.png"); top: -40px; }
@@ -409,8 +410,8 @@ button {
   z-index: -1;
   height: 24px;
   background: var(--bank);
-  -webkit-mask: url("ink/ink-shore.png") 0 -150px / 100% 200px no-repeat;
-  mask: url("ink/ink-shore.png") 0 -150px / 100% 200px no-repeat;
+  -webkit-mask: url("ink/ink-shore.png") 50% -150px / 116.667% 200px no-repeat;
+  mask: url("ink/ink-shore.png") 50% -150px / 116.667% 200px no-repeat;
   pointer-events: none;
 }
 

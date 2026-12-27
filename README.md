@@ -34,7 +34,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 - **Ink-Wash UI**: Two papers (**宣纸** Rice Paper, light & **夜墨** Night Ink, dark) that change into each other through ink or water drops spreading across the window, mountains that deepen as open items pile up, per-region frosting that follows the five shades of ink, `LXGW WenKai` + `LXGW WenKai Mono` typography, optional OS-native frosted glass (Windows 11 Acrylic / macOS `NSVisualEffectView`), and smooth cubic ease-out shade animation (`580 ↔ 90px` compact strip).
 - **Brush-Stroke Time Bars**:
   - The day is one stroke across the top: full where it starts, dry where the evening ends, with a red sun travelling along it.
-  - Every open item has a small boat and a rower on its own time line, moored on the far bank once it is due. Mist drifts between the mountains, and now and then geese pass.
+  - Every open item has a small boat and a rower on its own time line, moored on the far bank once it is due. The mountains sway slowly, nearer ridges further than distant ones, as if seen from a boat; fine ripples cross the water below, mist drifts between the peaks, and now and then geese pass.
   - A thin stroke under each card tracks elapsed time from creation to deadline (cinnabar for important items).
 - **Screen-Edge Auto-Docking & 4-Corner Resize**: Drag near the left, right, or top screen edge to auto-snap and retract into a `10px` ink-mark edge handle (hover to glide out). Drag any of the 4 corners to resize freely (`300×320` to `960×1200`), with size and position persisted across restarts.
 

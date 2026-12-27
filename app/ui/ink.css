@@ -3,7 +3,9 @@
    ========================================================================== */
 
 /* ---------- 山：分四层，远近各自能动 ----------
-   --load 是未完成的多少（0 空 1 满），待办越多山越浓越近；--sy 是列表滚动 */
+   --load 是未完成的多少（0 空 1 满），待办越多山越浓越近；--sy 是列表滚动；
+   --dx 是像坐在船上那样左右缓缓漂，越近漂得越多（ink-live.js 推着走）。
+   图比画面左右各宽 1/12，漂到头也不露边 */
 .ink-scene {
   position: absolute;
   inset: 0;
@@ -15,11 +17,14 @@
 }
 
 .ink-scene > i {
+  --span: max(480px, 100vw);
   position: absolute;
-  inset: 0 0 -40px 0;
+  inset: 0 calc(var(--span) / -12) -40px auto;
+  width: calc(var(--span) * 7 / 6);
   background: var(--ink);
-  -webkit-mask: var(--m) right bottom 40px / max(480px, 100%) auto no-repeat;
-  mask: var(--m) right bottom 40px / max(480px, 100%) auto no-repeat;
+  -webkit-mask: var(--m) right bottom 40px / 100% auto no-repeat;
+  mask: var(--m) right bottom 40px / 100% auto no-repeat;
+  will-change: transform, translate;
   transition: transform 1.5s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 1.5s ease;
 }
 
@@ -27,24 +32,55 @@
   --m: url("ink/ink-far.png");
   opacity: calc(0.45 + 0.55 * var(--load));
   transform: translateY(calc((1 - var(--load)) * 26px));
-  translate: 0 calc(var(--sy) * 0.10px);
+  translate: var(--dx, 0) calc(var(--sy) * 0.10px);
 }
 
 .ink-mid {
   --m: url("ink/ink-mid.png");
   opacity: calc(0.12 + 0.88 * var(--load));
   transform: translateY(calc((1 - var(--load)) * 62px));
-  translate: 0 calc(var(--sy) * 0.22px);
+  translate: var(--dx, 0) calc(var(--sy) * 0.22px);
 }
 
 .ink-near {
   --m: url("ink/ink-near.png");
   opacity: calc(0.05 + 0.95 * var(--load));
   transform: translateY(calc((1 - var(--load)) * 96px));
-  translate: 0 calc(var(--sy) * 0.40px);
+  translate: var(--dx, 0) calc(var(--sy) * 0.40px);
 }
 
-.ink-shore { --m: url("ink/ink-shore.png"); }
+.ink-shore {
+  --m: url("ink/ink-shore.png");
+  translate: var(--dx, 0);
+}
+
+/* ---------- 水：两层细波对着走，碰上了亮一下，错开了就没 ---------- */
+.ink-water {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 36px;
+  z-index: -2;
+  overflow: hidden;
+  border-radius: inherit;
+  opacity: var(--ink-glint);
+  -webkit-mask: linear-gradient(to bottom, transparent, #000 5px);
+  mask: linear-gradient(to bottom, transparent, #000 5px);
+  pointer-events: none;
+}
+
+.ink-water > i {
+  position: absolute;
+  left: 0;
+  top: -2px;
+  width: calc(100% + 480px);
+  height: 40px;
+  background: var(--on-bank);
+  -webkit-mask: url("ink/ink-ripple.png") 0 0 / 480px 40px repeat-x;
+  mask: url("ink/ink-ripple.png") 0 0 / 480px 40px repeat-x;
+  will-change: transform;
+}
+
+.ink-water > i + i { top: 1px; opacity: 0.7; }
 
 /* ---------- 雾：留白本身在走，山被它一段段藏起来（由 ink-live.js 推着走） ---------- */
 .ink-mist {
@@ -77,7 +113,8 @@
 
 /* 打开没有底栏的页面时，近岸沉到窗口外，别压着字 */
 .todo-widget:has(> #listView.hidden) .ink-shore { transform: translateY(40px); }
-.todo-widget.is-shaded .ink-scene { display: none; }
+.todo-widget:has(> #listView.hidden) .ink-water { visibility: hidden; }
+.todo-widget.is-shaded :is(.ink-scene, .ink-water) { display: none; }
 
 /* 清空之后，水面上来一叶舟，走到停住为止 */
 .ink-boat {

@@ -51,6 +51,7 @@ html[data-theme="graphite"] {
 
   --ink: #C9CDCC;
   --ink-hills: 0.30;
+  --ink-glint: 0.34;                      /* 水面上的细波 */
   --on-bank: #E4E4DF;                      /* 压在近岸墨色上的字 */
   --on-bank-dim: rgba(228, 228, 223, 0.66);
   --wash-qing: rgba(20, 22, 26, 0.10);
@@ -95,6 +96,7 @@ html[data-theme="ceramic"] {
 
   --ink: #1D2024;
   --ink-hills: 0.86;
+  --ink-glint: 0.30;                      /* 水面上的细波 */
   --on-bank: #E9E8E3;
   --on-bank-dim: rgba(233, 232, 227, 0.68);
   --wash-qing: rgba(240, 239, 235, 0.10);

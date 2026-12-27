@@ -1,6 +1,6 @@
 /**
- * 画里一直在动的部分：每条任务线上划船的人、山间的雾、偶尔过的一行雁。
- * 一格一格画，跟老水墨动画片一样：鼠标在窗口上或正用着时一秒 8 格，晾在一边时减半，雾再减半。
+ * 画里一直在动的部分：每条任务线上划船的人、缓缓漂着的山、水上的细波、山间的雾、偶尔过的一行雁。
+ * 一格一格画，跟老水墨动画片一样：鼠标在窗口上或正用着时一秒 8 格，晾在一边时减半，山水和雾再减半。
  * 看不见的不画；窗口收起、挡住、进了别的页或换天时全停。
  */
 (() => {
@@ -17,6 +17,13 @@
     { el: $('mistLow'), speed: 9, x: 0 }
   ];
   const MIST_TILE = 720; // 与 ink.css 里雾的图宽一致
+
+  // 山像坐在船上看：几层往同一边漂，越近漂得越多（宽 480 时最多这么多像素）
+  const hills = [['ink-far', 5], ['ink-mid', 11], ['ink-near', 19], ['ink-shore', 28]]
+    .map(([name, reach]) => ({ el: widget.querySelector(`.${name}`), reach }));
+  const waves = [...$('inkWater').children].map((el, i) => ({ el, speed: i ? 7 : -4, x: i ? 210 : 0, lift: i * 2 }));
+  const WAVE_TILE = 480; // 与 ink.css 里水纹的图宽一致
+  let drift = 0;
 
   const ease = (u) => u * u * (3 - 2 * u);
   const half = (v) => Math.round(v * 2) / 2; // 对齐到半个像素，小图不发虚
@@ -136,10 +143,19 @@
       boat.style.rotate = `${(Math.sin(sway * 1.4) * 1.6).toFixed(2)}deg`;
     }
     beat ^= 1;
-    if (beat) return; // 雾软，走得慢，隔一格画一次就够
+    if (beat) return; // 山、水、雾都走得慢，隔一格画一次就够
+    const slow = (pace / FPS.near) * dt * 2; // 晾着时走慢些，步子不变大
     for (const m of mists) {
-      m.x = (m.x + m.speed * (pace / FPS.near) * dt * 2) % MIST_TILE; // 晾着时雾也走慢些，步子不变大
+      m.x = (m.x + m.speed * slow) % MIST_TILE;
       m.el.style.transform = `translate3d(${-half(m.x)}px, 0, 0)`;
+    }
+    drift += slow;
+    const side = 0.7 * Math.sin(drift / 11) + 0.3 * Math.sin(drift / 6.3); // 两个节拍叠着，看不出来回
+    const scale = Math.max(480, widget.clientWidth) / 480;
+    for (const h of hills) h.el.style.setProperty('--dx', `${half(side * h.reach * scale)}px`);
+    for (const w of waves) {
+      w.x = (w.x + w.speed * slow + WAVE_TILE) % WAVE_TILE;
+      w.el.style.transform = `translate3d(${-half(w.x)}px, ${(Math.sin(drift * 0.9 + w.lift) * 0.8).toFixed(1)}px, 0)`;
     }
   }
 

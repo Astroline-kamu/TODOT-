@@ -129,8 +129,9 @@ button {
   inset: auto 0 0 0;
   height: 46vh;
   background: var(--wash);
-  -webkit-mask: var(--m) 0 0 / 100% 100% no-repeat;
-  mask: var(--m) 0 0 / 100% 100% no-repeat;
+  /* 图左右各多画了 1/12 给主窗口漂着用，这里只取中间 */
+  -webkit-mask: var(--m) 50% 0 / 116.667% 100% no-repeat;
+  mask: var(--m) 50% 0 / 116.667% 100% no-repeat;
   animation: hillsRise 1.2s cubic-bezier(0.16, 0.8, 0.24, 1) var(--late, 0s) backwards;
 }
 
