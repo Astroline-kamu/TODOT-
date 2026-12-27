@@ -1,6 +1,6 @@
 /**
  * 水墨外观的画与动。
- * 只对比列表重画前后的差别来配动画，不碰数据和业务逻辑；你不动，画就不动。
+ * 只对比列表重画前后的差别来配动画，不碰数据和业务逻辑。一直在动的雾、船、雁在 ink-live.js。
  */
 (() => {
   'use strict';
@@ -67,6 +67,7 @@
           spawn('ink-blot', `left:${x}px;top:${y}px`, 1300);
         } else if (old && !old.done && v.done) {
           playing.set(id, { cls: 'ink-struck', at: t });
+          v.li.style.setProperty('--was', old.li.querySelector('.card-time-fill')?.style.width || '0%');
         } else if (old && !old.important && v.important) {
           playing.set(id, { cls: 'ink-stamped', at: t });
         }

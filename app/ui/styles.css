@@ -360,7 +360,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   transform: rotate(180deg);
 }
 
-/* 顶部今日进度：一天是一笔，起笔饱，越到晚上越飞白，笔尖一点朱砂 */
+/* 顶部今日进度：一天是一笔，起笔饱，越到晚上越飞白，一轮红日顺着这一笔从早走到晚 */
 .day-light-rail {
   position: relative;
   height: 5px;
@@ -403,12 +403,12 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .day-light-tip {
   position: absolute;
-  top: 0;
-  left: var(--day-pct, 0%);
-  width: 5px;
-  height: 5px;
+  top: -1px;                /* 横线在 2–3px 处，圆心正好压在线上 */
+  left: clamp(4px, var(--day-pct, 0%), calc(100% - 4px));
+  width: 7px;
+  height: 7px;
+  margin-left: -3.5px;
   border-radius: 50%;
-  transform: translateX(-50%);
   background: var(--signal);
   transition: left 0.6s ease;
   pointer-events: none;
@@ -1257,6 +1257,27 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .todo-item.is-important .card-time-fill { background: var(--signal); opacity: 0.8; }
 .todo-item.is-done .card-time-fill { opacity: 0.35; }
+
+/* 一舟一人，划到哪儿就是时间过到哪儿；到点还没做完就靠在右岸。船夫的动作在 ink-live.js */
+.ferry {
+  position: absolute;
+  left: clamp(12px, var(--at), calc(100% - 12px));
+  bottom: 0;
+  width: 25px;
+  height: 14.7px;
+  margin-left: -12.5px;
+  overflow: visible;
+  color: var(--ink);
+  will-change: transform;   /* 单独一层，划一下只重画这一小块 */
+}
+
+.ferry-lantern { fill: none; stroke: currentColor; stroke-width: 0.8; }
+.ferry-ripple { opacity: 0.5; }
+.ferry.is-moored .ferry-ripple { display: none; }
+/* 重点和到点的，船头点灯 */
+.todo-item.is-important .ferry-lantern,
+.ferry.is-moored .ferry-lantern { fill: var(--signal); stroke: none; }
+.todo-item:not(.is-done):has(.ferry) { padding-bottom: 15px; }
 
 .sub-sep {
   opacity: 0.45;

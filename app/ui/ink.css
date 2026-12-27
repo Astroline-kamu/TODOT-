@@ -46,6 +46,35 @@
 
 .ink-shore { --m: url("ink/ink-shore.png"); }
 
+/* ---------- 雾：留白本身在走，山被它一段段藏起来（由 ink-live.js 推着走） ---------- */
+.ink-mist {
+  --span: max(480px, 100vw);
+  position: absolute;
+  left: 0;
+  width: calc(100% + 720px);
+  background: var(--surface);
+  -webkit-mask: url("ink/ink-mist.png") 0 0 / 720px 100% repeat-x;
+  mask: url("ink/ink-mist.png") 0 0 / 720px 100% repeat-x;
+  will-change: transform;
+}
+
+.ink-mist.is-high { bottom: calc(var(--span) * 0.17); height: calc(var(--span) * 0.31); }
+.ink-mist.is-low { bottom: calc(var(--span) * 0.06); height: calc(var(--span) * 0.22); }
+
+/* 偶尔过一行雁 */
+.ink-geese {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 92px;
+  height: 34px;
+  z-index: -2;
+  overflow: visible;
+  color: var(--ink);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
 /* 打开没有底栏的页面时，近岸沉到窗口外，别压着字 */
 .todo-widget:has(> #listView.hidden) .ink-shore { transform: translateY(40px); }
 .todo-widget.is-shaded .ink-scene { display: none; }
@@ -145,6 +174,8 @@
 /* 完成：一笔从头划到尾，再化进水里 */
 .ink-struck { animation: inkDilute 1.3s ease calc(var(--late, 0s) + 0.3s) both; }
 .ink-struck .ink-line { animation: inkStroke 0.46s cubic-bezier(0.3, 0.1, 0.2, 1) calc(var(--late, 0s) + 0.06s) both; }
+.ink-struck .card-time-fill { animation: inkArrive 0.9s cubic-bezier(0.3, 0.1, 0.2, 1) var(--late, 0s) both; }
+@keyframes inkArrive { from { width: var(--was, 0%); } }
 @keyframes inkStroke { from { background-size: 0% 3.5px; } to { background-size: 100% 3.5px; } }
 @keyframes inkDilute { from { background-color: var(--wash-wet); } to { background-color: var(--wash-qing); } }
 html[data-theme="ceramic"] .ink-struck { --wash-wet: rgba(30, 33, 38, 0.28); }

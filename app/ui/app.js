@@ -544,6 +544,23 @@
   /* ========================================================================
      渲染逻辑
      ======================================================================== */
+  /** 任务进度线上的一舟一人，pct 是时间过去的百分比；到点就靠岸 */
+  function ferrySvg(pct, moored) {
+    return `
+      <svg class="ferry ${moored ? 'is-moored' : ''}" style="--at:${pct}%" viewBox="0 0 34 20" fill="currentColor" aria-hidden="true">
+        <path class="ferry-ripple" d="M-3.5 18.4q1.7-.9 3.4 0t3.4 0" fill="none" stroke="currentColor" stroke-width=".9" stroke-linecap="round"/>
+        <path d="M1.2 12.6C2.6 13.6 5 14.3 9 14.5 18 14.9 27 13.9 33 11 30.6 17.2 6.6 18.6 1.2 12.6Z"/>
+        <path d="M16.2 13.9C16.6 8.6 25.4 8.2 26.4 13.2Z" opacity=".62"/>
+        <path d="M30 12.2V8.6" fill="none" stroke="currentColor" stroke-width=".8"/>
+        <circle class="ferry-lantern" cx="30" cy="6.8" r="1.9"/>
+        <g class="ferry-man">
+          <path d="M6.3 14.2 7.6 6.6Q8.8 5.2 10 6.6L11.4 14.4Z"/>
+          <path d="M4.2 6.3Q8.7 -.6 13.3 6.3 8.8 4.9 4.2 6.3Z"/>
+        </g>
+        <path class="ferry-oar" d="M11 6.4 3 19" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>
+      </svg>`;
+  }
+
   function buildCardTimeBar(item) {
     if (!item.dueAt) return '';
     if (item.done) {
@@ -564,7 +581,10 @@
     }
 
     const pct = (ratio * 100).toFixed(1);
-    return `<div class="card-time-rail"><div class="card-time-fill" style="width:${pct}%"></div></div>`;
+    return `<div class="card-time-rail">
+      <div class="card-time-fill" style="width:max(0px, calc(${pct}% - 9px))"></div>
+      ${ferrySvg(pct, ratio >= 1)}
+    </div>`;
   }
 
   function itemHtml(item, idx, options = {}) {

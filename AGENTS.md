@@ -18,7 +18,7 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
   - `src/alert.rs` — Background overdue watcher and full-screen transparent HUD warning overlay (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
-  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink/` for the ink-wash scene, textures and motion, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `spotlight.*`, `alert.*`).
+  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `spotlight.*`, `alert.*`).
   - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js` from `app/`).
 - `prototype/` — Legacy standalone HTML prototype (keep intact as reference; active product work targets `app/`).
 
@@ -60,6 +60,7 @@ All changes MUST uphold these three foundational requirements:
   - 墨分五色: each region gets its own frosting, wetter = blurrier and lighter, drier = crisper and darker — 清 (header, done) → 淡 (normal items) → 重 (important, carried over) → 浓 (input box) → 焦 (footer, text, lines). Use the `--mist-*` / `--wash-*` tokens in `styles.css`, never one-off blur or colour values.
   - Cinnabar (`--signal`) is reserved for important, overdue and the seal in the header.
   - Motion answers what the user did (drop = new, stroke = done, seal = important, wash = deleted) and must respect `prefers-reduced-motion`.
+  - Only the scene moves by itself (`ink-live.js`: mist, the rower on each item's time line, passing geese), drawn at 8 frames a second, 4 when nobody is at the window, and stopped whenever the list is not visible. Measure CPU before adding anything that moves continuously.
 - **Typography**: `LXGW WenKai` (`霞鹜文楷`) for UI/body text, `LXGW WenKai Mono` (`霞鹜文楷等宽`) for timestamps, counters, and telemetry.
 - **Themes**: Dual theme via `html[data-theme]`: `ceramic` = 宣纸 (light), `graphite` = 夜墨 (dark, mountains inverted like a rubbing). The stored values keep their original names so existing databases stay valid. Every new view or component MUST support both themes cleanly.
 - **Time UX**:

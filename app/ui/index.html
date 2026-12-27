@@ -11,9 +11,9 @@
   <main class="todo-widget" id="todoWidget" aria-label="TODOT 桌面清单">
     <!-- 背景山水：远山、中山、近山、近岸；待办全部做完时来一叶舟 -->
     <div class="ink-scene" id="inkScene" aria-hidden="true">
-      <i class="ink-far"></i><i class="ink-mid"></i><i class="ink-near"></i><i class="ink-shore"></i>
+      <i class="ink-far"></i><b class="ink-mist is-high" id="mistHigh"></b><i class="ink-mid"></i><b class="ink-mist is-low" id="mistLow"></b><i class="ink-near"></i><i class="ink-shore"></i>
     </div>
-    <svg class="ink-boat" viewBox="0 0 60 30" fill="currentColor" aria-hidden="true">
+    <svg class="ink-boat" id="inkBoat" viewBox="0 0 60 30" fill="currentColor" aria-hidden="true">
       <path d="M1.5 15.5C13 20.5 44 21.5 58.5 12 52 23.5 13 25.5 1.5 15.5Z"/>
       <path d="M18.5 16.6C19.5 8.6 36 8.2 38 16 32 17.6 24.5 17.8 18.5 16.6Z" opacity=".82"/>
       <path d="M46.2 13.4 47.2 6.2C47.6 4.4 50 4.4 50.4 6.2L51 12.4Z"/>
@@ -79,7 +79,7 @@
       </div>
     </header>
 
-    <!-- 今日时间光条（00:00 蓝绿 → 12:00 黄 → 17:30 橙红 → 24:00 红） -->
+    <!-- 今日进度：一天是一笔，红日顺着这一笔从早走到晚 -->
     <div class="day-light-rail" id="dayLightRail" title="今日时间进度">
       <div class="day-light-fill" id="dayLightFill"></div>
       <span class="day-tick tick-noon" aria-hidden="true"></span>
@@ -606,6 +606,7 @@
   <script defer src="timepicker.js"></script>
   <script defer src="quickparse.js"></script>
   <script defer src="ink.js"></script>
+  <script defer src="ink-live.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>
