@@ -51,10 +51,11 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 - **Recurring Tasks**: Repeat rules (`Daily`, `Weekdays`, `Weekly`) that automatically spawn the next occurrence upon completion.
 
 ### Tabbed Tag Notepad, Search, Review & Local-First Data
-- **Tabbed Tag Notepad (`记事`)**: Write Markdown and see it laid out as you type: headings, bold, italics, highlights, lists, tick boxes, quotes, tables, code blocks and links. The marks stay hidden until the caret reaches them, and what gets saved is always the plain Markdown text. Pages sit on horizontal Tag tabs (`Ctrl+N` for a fresh page named after its first line, `+` to name it first, double-click rename, undoable soft-delete, per-page undo history, debounced SQLite auto-save, 1-click copy, `.txt/.md` export, and snippet-to-todo conversion).
+- **Tabbed Tag Notepad (`记事`)**: Write Markdown and see it laid out as you type: headings, bold, italics, highlights, lists, tick boxes, quotes, tables, code blocks and links. The marks stay hidden until the caret reaches them, and what gets saved is always the plain Markdown text. Pages sit on horizontal Tag tabs (`Ctrl+N` for a fresh page named after its first line, `+` to name it first, double-click rename, undoable soft-delete, per-page undo history, debounced SQLite auto-save, and snippet-to-todo conversion).
 - **Daily Retention, Review & Export**:
   - Historical unfinished tasks stay pinned in the top **Carryover** section until closed.
-  - **History (`历史`)** view preserves every recorded day with a **7 / 30-day pure-SVG review trend chart** and 1-click daily `.txt / .md` export or clipboard copy.
+  - **History (`历史`)** view preserves every recorded day with a **7 / 30-day pure-SVG review trend chart** and exports any day on its own.
+  - **Export (`导出`)** comes in two kinds everywhere, for today's list, a past day or a notepad page: straight to the clipboard, or to a `.txt / .md` file in a folder you pick.
   - **`Ctrl + F` Cross-Day Search**: Filter across titles, notes, and attachment filenames with status/date filters and match highlighting.
 - **Local-First & Resilient**:
   - Data lives in local SQLite (`WAL` mode + incremental row writes + `WAL checkpoint` on clean exit). Defaults to `D:\TODOT` on Windows (`%APPDATA%\TODOT` fallback) and `~/Documents/TODOT` on macOS, freely switchable in Settings with auto-migration.

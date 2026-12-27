@@ -105,12 +105,12 @@
     footerCount: $('footerCount'),
     btnOpenNotes: $('btnOpenNotes'),
     btnExportToday: $('btnExportToday'),
+    exportMenu: $('exportMenu'),
     btnOpenHistory: $('btnOpenHistory'),
     btnOpenSettings: $('btnOpenSettings'),
 
     notesView: $('notesView'),
     btnNotesBack: $('btnNotesBack'),
-    btnNoteCopy: $('btnNoteCopy'),
     btnNoteExport: $('btnNoteExport'),
     notesTagStrip: $('notesTagStrip'),
     notesNewTagWrap: $('notesNewTagWrap'),
@@ -2084,38 +2084,76 @@
       store.hideToTray().catch(() => {});
     });
 
-    async function triggerExportDay(dateStr) {
-      const target = dateStr || todayDateStr();
+    // ---- 导出：到剪贴板，或存成文件 ----
+
+    /** text 可以是还没到手的 Promise：WebKit 只认点下去那一刻发起的复制，等拿到字再写就被拦了 */
+    async function exportToClipboard(text) {
       try {
-        const savedPath = await store.exportDailyText(target);
-        if (savedPath) {
-          const shortName = savedPath.split(/[/\\]/).pop() || savedPath;
-          showUndo(`已导出至 ${shortName}`, false);
-        }
+        const blob = Promise.resolve(text).then((t) => new Blob([t], { type: 'text/plain' }));
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+        showUndo('已导出到剪贴板，直接粘贴就行', false);
+      } catch (_err) {
+        showUndo('没能放进剪贴板', false);
+      }
+    }
+
+    /** save() 会弹系统的存储窗口，返回存好的路径；点了取消就是空的 */
+    async function exportToFile(save) {
+      try {
+        const path = await save();
+        if (path) showUndo(`已导出至 ${path.split(/[/\\]/).pop() || path}`, false);
       } catch (err) {
         showUndo(String(err.message || err || '导出失败'), false);
       }
     }
 
-    async function triggerCopyDay(dateStr) {
-      const target = dateStr || todayDateStr();
-      try {
-        const text = await store.getDailyExportText(target);
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(text);
-        } else {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
-        }
-        showUndo(`已复制 ${target} 文本清单`, false);
-      } catch (err) {
-        showUndo(String(err.message || err || '复制失败'), false);
+    const copyDay = (date) => exportToClipboard(store.getDailyExportText(date));
+    const saveDay = (date) => exportToFile(() => store.exportDailyText(date));
+
+    let exportChoice = null; // 菜单开着时：{ anchor, copy, save }
+    const closeExportMenu = () => {
+      exportChoice = null;
+      el.exportMenu.classList.add('hidden');
+    };
+    function toggleExportMenu(anchor, actions) {
+      if (exportChoice) {
+        closeExportMenu();
+        return;
       }
+      exportChoice = { anchor, ...actions };
+      const menu = el.exportMenu;
+      menu.classList.remove('hidden');
+      const box = menu.offsetParent.getBoundingClientRect();
+      const at = anchor.getBoundingClientRect();
+      const up = at.top - box.top > box.height / 2; // 按钮在下半截就往上弹
+      menu.style.top = `${up ? at.top - box.top - menu.offsetHeight - 6 : at.bottom - box.top + 6}px`;
+      menu.style.left = `${Math.max(8, Math.min(at.right - box.left, box.width - 8) - menu.offsetWidth)}px`;
+      menu.querySelector('button').focus({ preventScroll: true });
     }
+
+    el.exportMenu.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-export]');
+      if (!btn || !exportChoice) return;
+      const run = exportChoice[btn.dataset.export];
+      closeExportMenu();
+      run();
+    });
+    el.exportMenu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const { anchor } = exportChoice;
+        closeExportMenu();
+        anchor.focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const other = [...el.exportMenu.children].find((b) => b !== document.activeElement);
+        other.focus();
+      } else return;
+      e.preventDefault();
+      e.stopPropagation(); // 只收菜单，别连整页一起关了
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (exportChoice && !el.exportMenu.contains(e.target) && !exportChoice.anchor.contains(e.target)) closeExportMenu();
+    }, true);
+    window.addEventListener('blur', closeExportMenu);
 
     el.btnOpenNotes.addEventListener('click', openNotes);
     el.btnNotesBack.addEventListener('click', closeNotes);
@@ -2273,36 +2311,17 @@
       }
     });
 
-    el.btnNoteCopy.addEventListener('click', async () => {
-      await flushActiveNoteNow();
-      const cur = getActiveTagNote();
-      const txt = el.notesEditor.value || '';
-      if (!txt) {
-        showUndo('当前标签页还没有内容', false);
-        return;
-      }
-      try {
-        await navigator.clipboard.writeText(txt);
-        showUndo(`已复制「${cur ? cur.name : '记事'}」全文`, false);
-      } catch (_e) {
-        showUndo('复制失败', false);
-      }
-    });
-
-    el.btnNoteExport.addEventListener('click', async () => {
-      await flushActiveNoteNow();
-      const cur = getActiveTagNote();
-      if (!cur) return;
-      try {
-        const saved = await store.exportTagNoteText(cur.id);
-        if (saved) {
-          const shortName = saved.split(/[/\\]/).pop() || saved;
-          showUndo(`已导出至 ${shortName}`, false);
-        }
-      } catch (err) {
-        showUndo(String(err.message || err || '导出失败'), false);
-      }
-    });
+    el.btnNoteExport.addEventListener('click', () => toggleExportMenu(el.btnNoteExport, {
+      copy: () => {
+        const text = el.notesEditor.value;
+        if (text.trim()) exportToClipboard(text);
+        else showUndo('这一页还没有内容', false);
+      },
+      save: () => exportToFile(async () => {
+        await flushActiveNoteNow();
+        return store.exportTagNoteText(activeNoteTagId);
+      })
+    }));
 
     el.btnNoteToTodo.addEventListener('click', async () => {
       await flushActiveNoteNow();
@@ -2338,9 +2357,12 @@
       }
     });
 
-    el.btnExportToday.addEventListener('click', () => triggerExportDay(todayDateStr()));
-    el.btnHistoryExportText.addEventListener('click', () => triggerExportDay(selectedHistoryDate || todayDateStr()));
-    el.btnHistoryCopyText.addEventListener('click', () => triggerCopyDay(selectedHistoryDate || todayDateStr()));
+    el.btnExportToday.addEventListener('click', () => toggleExportMenu(el.btnExportToday, {
+      copy: () => copyDay(todayDateStr()),
+      save: () => saveDay(todayDateStr())
+    }));
+    el.btnHistoryExportText.addEventListener('click', () => saveDay(selectedHistoryDate || todayDateStr()));
+    el.btnHistoryCopyText.addEventListener('click', () => copyDay(selectedHistoryDate || todayDateStr()));
 
     el.btnOpenHistory.addEventListener('click', openHistory);
     el.btnHistoryBack.addEventListener('click', closeHistory);

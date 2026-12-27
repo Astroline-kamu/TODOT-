@@ -221,7 +221,7 @@
         <span class="footer-count" id="footerCount">00 待办</span>
         <div class="footer-right">
           <button type="button" class="footer-btn" id="btnOpenNotes" title="Tag 标签页记事本">记事</button>
-          <button type="button" class="footer-btn" id="btnExportToday" title="导出当日待办清单为文本文件">导出</button>
+          <button type="button" class="footer-btn" id="btnExportToday" aria-haspopup="menu" title="导出今天的清单：到剪贴板，或存成文件">导出</button>
           <button type="button" class="footer-btn" id="btnOpenHistory" title="按天查看历史留存记录">历史</button>
           <button type="button" class="footer-btn" id="btnOpenSettings" title="本地数据库与窗口设置">设置</button>
         </div>
@@ -323,8 +323,7 @@
         </button>
         <span class="detail-serial">TAG NOTES</span>
         <div class="notes-top-actions">
-          <button type="button" class="notes-mini-btn" id="btnNoteCopy" title="复制当前标签页全文（Markdown 原文）">复制</button>
-          <button type="button" class="notes-mini-btn" id="btnNoteExport" title="导出当前标签页为 .txt（Markdown 原文）">导出</button>
+          <button type="button" class="notes-mini-btn" id="btnNoteExport" aria-haspopup="menu" title="导出这一页：到剪贴板，或存成文件">导出</button>
         </div>
       </div>
 
@@ -389,8 +388,8 @@
         <div class="history-day-strip" id="historyDayList"></div>
         <div class="history-day-summary" id="historyDaySummary"></div>
         <div class="history-export-row">
-          <button type="button" class="time-chip" id="btnHistoryCopyText" title="复制所选日期的文本清单到剪贴板">复制当日文本</button>
-          <button type="button" class="time-chip history-export-primary" id="btnHistoryExportText" title="将所选日期清单导出为 .txt 文本文件">导出当日文本 (.txt)</button>
+          <button type="button" class="time-chip" id="btnHistoryCopyText" title="把这一天的清单放进剪贴板，直接去粘贴">导出到剪贴板</button>
+          <button type="button" class="time-chip history-export-primary" id="btnHistoryExportText" title="把这一天的清单存成 .txt 或 .md，自己挑地方">导出到文件夹</button>
         </div>
         <ul class="todo-list" id="historyItemList"></ul>
       </div>
@@ -570,6 +569,12 @@
       <div class="lightbox-stage">
         <img id="lightboxImg" alt="附件预览" />
       </div>
+    </div>
+
+    <!-- 按“导出”弹出来的两选一，几处共用 -->
+    <div class="export-menu hidden" id="exportMenu" role="menu" aria-label="导出到">
+      <button type="button" role="menuitem" data-export="copy"><b>剪贴板</b><span>直接去别处粘贴</span></button>
+      <button type="button" role="menuitem" data-export="save"><b>文件夹</b><span>存成文件，自己挑地方</span></button>
     </div>
 
     <!-- 轻量撤销条 -->
