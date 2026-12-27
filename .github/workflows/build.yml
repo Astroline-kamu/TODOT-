@@ -1,0 +1,102 @@
+# 每次推送到 main：两个系统各跑一遍测试，再编出 Windows 的 TODOT.exe 和 Mac 的 TODOT.dmg
+# 下载：仓库的 Actions 页 → 点进最新一次 → 最底下的 Artifacts
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 连着推几次时只留最后一次
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    working-directory: app
+    shell: bash
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: ${{ runner.os }}-test-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-test-
+      - run: node ui-tests/quickparse.test.js
+      - run: node ui-tests/notetext.test.js
+      - run: cargo test --lib --locked
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: ${{ runner.os }}-release-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-release-
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          path: app/target/release/TODOT.exe
+          archive: false # 不打包，下下来就是 exe
+          if-no-files-found: error
+          retention-days: 30
+
+  # Apple 芯片和 Intel 合成一份；没有开发者证书，只做本地签名（见 tauri.conf.json）
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: ${{ runner.os }}-release-${{ hashFiles('app/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-release-
+      - run: rm -rf target/universal-apple-darwin/release/bundle
+      - run: npx --yes @tauri-apps/cli@2.13.1 build --target universal-apple-darwin --bundles app,dmg -- --locked
+      - run: |
+          app=target/universal-apple-darwin/release/bundle/macos/TODOT.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo "$app/Contents/MacOS/TODOT" -verify_arch arm64 x86_64
+      - uses: actions/upload-artifact@v7
+        with:
+          path: app/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          archive: false
+          if-no-files-found: error
+          retention-days: 30

@@ -128,7 +128,9 @@ cargo build --release
 - **Windows**：`app/target/release/TODOT.exe`
 - **macOS**：`app/target/release/TODOT`（或使用 `cargo tauri build` 打包 `.app / .dmg`）
 
-**不想自己编 Windows 版**：每次推送到 `main`，GitHub 都会在 Windows 上跑测试并编好一份。打开 [Actions 页](https://github.com/Astroline-kamu/TODOT-/actions/workflows/windows.yml) 里最新的一次，在最底下下载 `TODOT-windows`（要登录 GitHub，保留 30 天）。
+**不想自己编**：每次推送到 `main`，GitHub 都会在 Windows 和 macOS 上各跑一遍测试，再编好两份。打开 [Actions 页](https://github.com/Astroline-kamu/TODOT-/actions/workflows/build.yml) 里最新的一次，在最底下下载（要登录 GitHub，保留 30 天）：
+- **Windows**：`TODOT.exe`，双击就能用，不用安装。
+- **macOS**：打开 `.dmg`，把 TODOT 拖进「应用程序」。Apple 芯片和 Intel 通用。没有 Apple 开发者签名，第一次打开会被系统拦下，到「系统设置 → 隐私与安全性」最底下点「仍要打开」。
 
 > **字体建议**：推荐在系统安装 [霞鹜文楷 (LXGW WenKai)](https://github.com/lxgw/LxgwWenKai) 及 `LXGW WenKai Mono` 以获得最佳排版观感（未安装时会自动优雅回退系统字体）。
 

@@ -213,7 +213,8 @@ mod tests {
 
     #[test]
     fn blocks_second_instance_and_signals_first_to_activate() {
-        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        // macOS 的 socket 路径最长 104 字节，临时目录已占掉一半，随机码只取一截
+        let suffix = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
         let m = format!("Local\\TODOT_Test_Mutex_{}", suffix);
         let e = format!("Local\\TODOT_Test_Event_{}", suffix);
 

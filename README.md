@@ -129,7 +129,9 @@ Output binary:
 - **Windows**: `app/target/release/TODOT.exe`
 - **macOS**: `app/target/release/TODOT` (or bundle via `cargo tauri build`)
 
-**Prebuilt Windows binary**: every push to `main` is tested and built on GitHub. Open the latest run on the [Actions page](https://github.com/Astroline-kamu/TODOT-/actions/workflows/windows.yml) and download `TODOT-windows` at the bottom (GitHub sign-in required, kept for 30 days).
+**Prebuilt binaries**: every push to `main` is tested and built on GitHub for both Windows and macOS. Open the latest run on the [Actions page](https://github.com/Astroline-kamu/TODOT-/actions/workflows/build.yml) and download at the bottom (GitHub sign-in required, kept for 30 days):
+- **Windows**: `TODOT.exe`, runs as is, no installation needed.
+- **macOS**: open the `.dmg` and drag TODOT to Applications. Universal (Apple silicon and Intel). It is not signed with an Apple developer certificate, so macOS blocks the first launch: go to System Settings → Privacy & Security and choose Open Anyway.
 
 > **Tip**: Install [LXGW WenKai](https://github.com/lxgw/LxgwWenKai) and `LXGW WenKai Mono` for the intended typography (gracefully falls back to system fonts if unavailable).
 
