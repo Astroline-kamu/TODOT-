@@ -15,7 +15,7 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/storage.rs` — SQLite WAL database, migrations, incremental CRUD, daily retention (`daily_logs`, `item_events`), draft/attachment storage, daily `.txt` export.
   - `src/hotkey.rs` — Native global hotkey listener (Win32 `RegisterHotKey`, macOS Carbon `RegisterEventHotKey`, default `Ctrl+Space`).
   - `src/spotlight.rs` — Centered quick-add Spotlight popup (`quick-add` window, solid high-contrast surface, persistent drafts).
-  - `src/screen.rs` — macOS only: puts the popup and the reminder on the screen that has keyboard focus.
+  - `src/screen.rs` — macOS only: puts the popup and the reminder on the screen that has keyboard focus, and keeps every window visible on all Spaces and over other apps' full-screen Spaces. Create new floating windows through `screen::build_floating`: macOS decides that at creation time.
   - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
   - `src/alert.rs` — Background overdue watcher and full-screen transparent ink reminder (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).

@@ -1695,7 +1695,8 @@ pub fn run() {
     );
     let spotlight_state = ManagedSpotlight::default();
 
-    let app = tauri::Builder::default()
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(ManagedStore(Mutex::new(storage)))
         .manage(anim_state)
@@ -1719,6 +1720,11 @@ pub fn run() {
             app.manage(single_instance);
 
             if let Some(win) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                {
+                    screen::follow_spaces(&win);
+                    let _ = app.handle().set_activation_policy(tauri::ActivationPolicy::Regular);
+                }
                 let anim = app.state::<WindowAnimState>();
                 apply_all_window_state(&win, Some(&anim), &initial_settings, false);
 
@@ -1973,6 +1979,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("启动 TODOT 桌面程序失败");
+
+    // 主窗口得在“小工具”身份下建出来，才能浮在别的软件的全屏桌面上（见 screen::build_floating）；
+    // 它在 setup 之前就建好了，所以从启动起就换上，setup 里再转回普通软件
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {

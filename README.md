@@ -37,6 +37,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
   - Every open item has a small boat and a rower on its own time line, moored on the far bank once it is due. The mountains sway slowly, nearer ridges further than distant ones, as if seen from a boat; fine ripples cross the water below, mist drifts between the peaks, and now and then geese pass.
   - A thin stroke under each card tracks elapsed time from creation to deadline (cinnabar for important items).
 - **Screen-Edge Auto-Docking & 4-Corner Resize**: Drag near the left, right, or top screen edge to auto-snap and retract into a `10px` ink-mark edge handle (hover to glide out). Drag any of the 4 corners to resize freely (`300×320` to `960×1200`), with size and position persisted across restarts.
+- **Stays With You Across Desktops** (macOS): switch desktops or put another app in full screen and the list, the popup and the reminder are still there.
 
 ### Instant Capture & Rich Attachments
 - **`Ctrl + Space` Spotlight Center Popup**: Customizable cross-platform global hotkey (`RegisterHotKey` on Windows, Carbon `RegisterEventHotKey` on macOS) opens a centered quick-input bar on your active monitor. Click outside or press `Esc` to dismiss — unfinished draft text, due time, priority, and pasted attachments persist to SQLite even if you quit the app.
@@ -97,7 +98,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 │   │   ├── storage.rs     # SQLite WAL persistence, incremental CRUD, backup & export
 │   │   ├── hotkey.rs      # Native Win32 / macOS Carbon global hotkey engine
 │   │   ├── spotlight.rs   # Centered quick-add Spotlight popup controller
-│   │   ├── screen.rs      # macOS: place popups on the screen in use
+│   │   ├── screen.rs      # macOS: follow the screen in use and every desktop
 │   │   ├── dock.rs        # Screen-edge auto-snap & retract/hover-expand engine
 │   │   ├── alert.rs       # Overdue watcher & full-screen ink reminder
 │   │   ├── clipboard.rs   # Native clipboard reader (images + file drops)

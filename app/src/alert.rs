@@ -270,7 +270,12 @@ pub fn show_alert_overlay(app: &tauri::AppHandle, payload: AlertPayload) {
         .resizable(false)
         .visible(false);
 
-        if let Ok(win) = builder.build() {
+        #[cfg(target_os = "macos")]
+        let built = crate::screen::build_floating(&app_handle, || builder.build());
+        #[cfg(not(target_os = "macos"))]
+        let built = builder.build();
+
+        if let Ok(win) = built {
             place_overlay(&app_handle, &win, prev_hwnd);
             let _ = win.show();
             if let Some(h) = get_win_hwnd(&win) {

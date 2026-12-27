@@ -227,7 +227,12 @@ where
         .resizable(false)
         .visible(false);
 
-        if let Ok(win) = builder.build() {
+        #[cfg(target_os = "macos")]
+        let built = crate::screen::build_floating(&app_handle, || builder.build());
+        #[cfg(not(target_os = "macos"))]
+        let built = builder.build();
+
+        if let Ok(win) = built {
             let spot_hwnd = win_hwnd(&win);
             if let Some(sm) = app_handle.try_state::<ManagedSpotlight>() {
                 if let Ok(mut g) = sm.inner.lock() {
