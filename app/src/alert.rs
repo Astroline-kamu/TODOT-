@@ -208,6 +208,48 @@ fn configure_overlay_win32(win: &WebviewWindow) {
 #[cfg(not(target_os = "windows"))]
 fn configure_overlay_win32(_win: &WebviewWindow) {}
 
+/// macOS：铺满键盘焦点所在的那块屏，并抬到菜单栏和程序坞上面。
+/// 直接用系统坐标，不经过物理像素换算：几块屏缩放不同时，按窗口原来那块屏的比例换算会落错地方。
+#[cfg(target_os = "macos")]
+fn cover_active_screen(win: &WebviewWindow) -> bool {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSPopUpMenuWindowLevel, NSScreen, NSWindow, NSWindowCollectionBehavior,
+    };
+
+    let Some(screen) = MainThreadMarker::new().and_then(NSScreen::mainScreen) else {
+        return false;
+    };
+    let Ok(ptr) = win.ns_window() else {
+        return false;
+    };
+    if ptr.is_null() {
+        return false;
+    }
+    // SAFETY: 指针来自仍然存活的 Tauri 窗口，且上面已确认身处主线程
+    let ns_window = unsafe { &*(ptr as *const NSWindow) };
+    ns_window.setLevel(NSPopUpMenuWindowLevel);
+    ns_window.setCollectionBehavior(
+        ns_window.collectionBehavior()
+            | NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
+    ns_window.setFrame_display(screen.frame(), true);
+    true
+}
+
+/// 把提醒铺满用户正在用的那块屏
+fn place_overlay(app: &tauri::AppHandle, win: &WebviewWindow, prev_hwnd: isize) {
+    #[cfg(target_os = "macos")]
+    if cover_active_screen(win) {
+        return;
+    }
+    let rect = active_monitor_rect(app, prev_hwnd).unwrap_or((0, 0, 1920, 1079));
+    let _ = win.set_position(PhysicalPosition::new(rect.0, rect.1));
+    let _ = win.set_size(PhysicalSize::new(rect.2, rect.3));
+    configure_overlay_win32(win);
+}
+
 /// 在主线程上弹出（或刷新）全屏提醒
 pub fn show_alert_overlay(app: &tauri::AppHandle, payload: AlertPayload) {
     let prev_hwnd = hotkey::get_foreground_hwnd();
@@ -232,12 +274,8 @@ pub fn show_alert_overlay(app: &tauri::AppHandle, payload: AlertPayload) {
             }
         }
 
-        let rect = active_monitor_rect(&app_handle, prev_hwnd).unwrap_or((0, 0, 1920, 1079));
-
         if let Some(existing) = app_handle.get_webview_window(ALERT_WINDOW_LABEL) {
-            let _ = existing.set_position(PhysicalPosition::new(rect.0, rect.1));
-            let _ = existing.set_size(PhysicalSize::new(rect.2, rect.3));
-            configure_overlay_win32(&existing);
+            place_overlay(&app_handle, &existing, prev_hwnd);
             let _ = existing.show();
             let _ = existing.unminimize();
             if let Some(h) = get_win_hwnd(&existing) {
@@ -263,9 +301,7 @@ pub fn show_alert_overlay(app: &tauri::AppHandle, payload: AlertPayload) {
         .visible(false);
 
         if let Ok(win) = builder.build() {
-            let _ = win.set_position(PhysicalPosition::new(rect.0, rect.1));
-            let _ = win.set_size(PhysicalSize::new(rect.2, rect.3));
-            configure_overlay_win32(&win);
+            place_overlay(&app_handle, &win, prev_hwnd);
             let _ = win.show();
             if let Some(h) = get_win_hwnd(&win) {
                 hotkey::force_foreground_hwnd(h);
