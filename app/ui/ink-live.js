@@ -1,6 +1,7 @@
 /**
  * 画里一直在动的部分：每条任务线上划船的人、一直往左退的山、水上的细波、山间的雾、偶尔过的一行雁。
- * 一格一格画，跟老水墨动画片一样：鼠标在窗口上或正用着时一秒 12 格，晾在一边时 4 格，山水也跟着放慢。
+ * 一格一格画，跟老水墨动画片一样：鼠标在窗口上或正用着时一秒 12 格，晾在一边时 4 格。
+ * 格数会变，速度不变：山水什么时候看都是同一个慢步子。
  * 看不见的不画；窗口收起、挡住、进了别的页或换天时全停。
  */
 (() => {
@@ -13,20 +14,22 @@
 
   const boat = $('inkBoat');
   const mists = [
-    { el: $('mistHigh'), speed: 5, x: 260 },
-    { el: $('mistLow'), speed: 9, x: 0 }
+    { el: $('mistHigh'), speed: 1.6, x: 260 },
+    { el: $('mistLow'), speed: 2.6, x: 0 }
   ];
   const MIST_TILE = 720; // 与 ink.css 里雾的图宽一致
 
   // 坐船往右走，山一直往左退：越近越快（宽 480 时每秒这么多像素）；tile 与 ink.css 里的 --w 一致
-  const hills = [['ink-far', 1200, 1.6], ['ink-mid', 1080, 4], ['ink-near', 960, 8], ['ink-shore', 1020, 14]]
-    .map(([name, tile, speed]) => ({ el: widget.querySelector(`.${name}`), tile, speed, x: 0 }));
-  const waves = [...$('inkWater').children].map((el, i) => ({ el, speed: i ? 20 : 11, x: i ? 210 : 0, lift: i * 2 }));
+  // 近处两层边缘利落，停在半个像素上会一虚一实地闪，所以只走整像素；速度能整除每秒的格数，步子才匀
+  const hills = [['ink-far', 1200, 0.4], ['ink-mid', 1080, 1], ['ink-near', 960, 2, true], ['ink-shore', 1020, 4, true]]
+    .map(([name, tile, speed, crisp]) => ({ el: widget.querySelector(`.${name}`), tile, speed, crisp, x: 0 }));
+  const waves = [...$('inkWater').children].map((el, i) => ({ el, speed: i ? 6 : 3.5, x: i ? 210 : 0, lift: i * 2 }));
   const WAVE_TILE = 480; // 与 ink.css 里水纹的图宽一致
   let drift = 0;
 
   const ease = (u) => u * u * (3 - 2 * u);
   const half = (v) => Math.round(v * 2) / 2; // 对齐到半个像素，小图不发虚
+  const whole = (v) => Math.floor(v * devicePixelRatio + 0.01) / devicePixelRatio; // 对齐到屏幕的整像素
 
   // ---- 船夫：入水、往后推、提桨、送回，船跟着一窜一缓；各划各的，时不时歇一口气
   const crew = new Map(); // 任务 id → { stroke, rest }，列表重画后接着原来的动作划
@@ -133,28 +136,34 @@
   }
 
   let sway = 0;
+  let clock = 0; // 画到哪一刻了
   function tick() {
-    const dt = 1 / pace;
+    // 按钟走、不按次数走：定时器早一点晚一点，速度都不变
+    const cel = 1000 / FPS.near;
+    const cels = Math.min(FPS.near, Math.round((performance.now() - clock) / cel));
+    if (cels < 1) return;
+    clock = cels < FPS.near ? clock + cels * cel : performance.now();
+    const dt = cels / FPS.near;
     row(dt);
     flyGeese(dt);
     if (widget.classList.contains('is-clear')) {
       sway += dt;
       boat.style.rotate = `${(Math.sin(sway * 1.4) * 1.6).toFixed(2)}deg`;
     }
-    const slow = (pace / FPS.near) * dt; // 晾着时走慢些，步子不变大
-    drift += slow;
+    drift += dt;
     const scale = Math.max(480, widget.clientWidth) / 480;
     for (const h of hills) {
-      h.x = (h.x + h.speed * slow) % h.tile;
-      h.el.style.setProperty('--dx', `${(-h.x * scale).toFixed(2)}px`);
+      h.x = (h.x + h.speed * dt) % h.tile;
+      const at = h.x * scale;
+      h.el.style.setProperty('--dx', `${-(h.crisp ? whole(at) : at).toFixed(2)}px`);
     }
     for (const m of mists) {
-      m.x = (m.x + m.speed * slow) % MIST_TILE;
+      m.x = (m.x + m.speed * dt) % MIST_TILE;
       m.el.style.transform = `translate3d(${-m.x.toFixed(2)}px, 0, 0)`;
     }
     for (const w of waves) {
-      w.x = (w.x + w.speed * slow) % WAVE_TILE;
-      w.el.style.transform = `translate3d(${-w.x.toFixed(2)}px, ${(Math.sin(drift * 0.9 + w.lift) * 0.8).toFixed(1)}px, 0)`;
+      w.x = (w.x + w.speed * dt) % WAVE_TILE;
+      w.el.style.transform = `translate3d(${-w.x.toFixed(2)}px, ${(Math.sin(drift * 0.5 + w.lift) * 0.8).toFixed(1)}px, 0)`;
     }
   }
 
@@ -170,6 +179,7 @@
     const want = rest ? 0 : attended() || geeseUp ? FPS.near : FPS.away;
     if (want === pace) return;
     clearInterval(timer);
+    if (!pace) clock = performance.now(); // 停过再走，接着原来的地方，不补课
     pace = want;
     if (pace) timer = setInterval(tick, 1000 / pace);
   }
