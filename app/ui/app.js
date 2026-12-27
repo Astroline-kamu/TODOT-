@@ -990,6 +990,7 @@
     const s = state.settings;
 
     document.documentElement.setAttribute('data-theme', s.theme === 'ceramic' ? 'ceramic' : 'graphite');
+    if (isMacPlatform()) document.documentElement.setAttribute('data-platform', 'mac');
     el.btnPin.classList.toggle('active', Boolean(s.alwaysOnTop));
     el.btnSearch.classList.toggle('active', Boolean(searchOpen && !s.shaded && !settingsOpen && !historyOpen && !notesOpen && !activeDetailId));
     el.widget.classList.toggle('is-translucent', Boolean(s.translucent));

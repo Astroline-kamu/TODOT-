@@ -275,6 +275,49 @@ mod win_acrylic {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod mac_glass {
+    use std::sync::Mutex;
+    use tauri::{Theme, WebviewWindow};
+    use window_vibrancy::{
+        apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
+    };
+
+    /// 主窗口当前生效的 (毛玻璃开关, 深色主题)
+    static APPLIED: Mutex<Option<(bool, bool)>> = Mutex::new(None);
+
+    /// 让主窗口底下始终只有一层与主题匹配的毛玻璃，须在主线程调用。
+    ///
+    /// `apply_vibrancy` 每次都会新插一层视图且不撤旧层，所以只在开关或主题变化时重建，
+    /// 重建前先清空；窗口缩放由视图自动跟随，无需重新应用。
+    pub fn sync(window: &WebviewWindow, translucent: bool, is_dark: bool) {
+        let wanted = Some((translucent, is_dark));
+        match APPLIED.lock() {
+            Ok(mut applied) if *applied != wanted => *applied = wanted,
+            _ => return,
+        }
+
+        // 系统材质的深浅取决于应用外观，不设的话浅色系统下石墨主题会透出浅色玻璃
+        let _ = window.set_theme(Some(if is_dark { Theme::Dark } else { Theme::Light }));
+
+        while matches!(clear_vibrancy(window), Ok(true)) {}
+        if translucent {
+            let material = if is_dark {
+                NSVisualEffectMaterial::HudWindow
+            } else {
+                NSVisualEffectMaterial::Popover
+            };
+            let state = Some(NSVisualEffectState::Active);
+            // 圆角与 styles.css 的 .todo-widget 保持一致
+            if apply_vibrancy(window, material, state, Some(6.0)).is_err() {
+                if let Ok(mut applied) = APPLIED.lock() {
+                    *applied = None;
+                }
+            }
+        }
+    }
+}
+
 fn apply_spotlight_glass(window: &WebviewWindow, theme: &str) {
     let is_dark = theme != "ceramic";
 
@@ -303,19 +346,9 @@ fn apply_vibrancy_effect(window: &WebviewWindow, translucent: bool, theme: &str)
 
     #[cfg(target_os = "macos")]
     {
-        use window_vibrancy::{
-            apply_vibrancy, clear_vibrancy, NSVisualEffectMaterial, NSVisualEffectState,
-        };
-        if translucent {
-            let mat = if is_dark {
-                NSVisualEffectMaterial::HudWindow
-            } else {
-                NSVisualEffectMaterial::Popover
-            };
-            let _ = apply_vibrancy(window, mat, Some(NSVisualEffectState::Active), Some(8.0));
-        } else {
-            let _ = clear_vibrancy(window);
-        }
+        // 视图操作只能在主线程；收起/展开动画会从后台线程走到这里
+        let win = window.clone();
+        let _ = window.run_on_main_thread(move || mac_glass::sync(&win, translucent, is_dark));
     }
 }
 

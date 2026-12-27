@@ -121,6 +121,20 @@ input, textarea {
   background-color: var(--surface-translucent);
 }
 
+/* macOS 的系统毛玻璃不带底色，这里补足到与 Windows 亚克力（自带 tint）相同的浓度，保证小灰字可读 */
+html[data-platform="mac"] {
+  --surface-translucent: rgba(16, 18, 22, 0.65);
+}
+
+html[data-platform="mac"][data-theme="ceramic"] {
+  --surface-translucent: rgba(238, 240, 237, 0.72);
+}
+
+/* 石墨主题的玻璃比实底亮，最淡一档灰字随之提亮，让对比度接近实底 */
+html[data-platform="mac"][data-theme="graphite"] .todo-widget.is-translucent {
+  --text-muted: #7C848F;
+}
+
 /* 四角缩放句柄（兼作极细航天仪器校准角标） */
 .resize-corner {
   position: absolute;
