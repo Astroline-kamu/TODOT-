@@ -2192,24 +2192,168 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 .notes-editor {
   flex: 1;
   min-height: 0;
-  width: 100%;
-  padding: 13px 15px;
-  border: none;
-  outline: none;
-  resize: none;
-  background: transparent;
   color: var(--text);
+}
+
+.notes-editor .cm-editor { height: 100%; background: transparent; }
+.notes-editor .cm-editor.cm-focused { outline: none; }
+
+.notes-editor .cm-scroller {
   font-family: var(--font-ui);
   font-size: 15px;
   line-height: 1.68;
-  overflow-y: auto;
-  tab-size: 2;
+  overflow-x: hidden;
 }
 
-.notes-editor::placeholder {
-  color: var(--text-muted);
-  font-size: 14px;
+.notes-editor .cm-content {
+  padding: 13px 0 40px;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
 }
+
+.notes-editor .cm-line { padding: 0 15px; }
+.notes-editor .cm-cursor { border-left: 1.5px solid var(--text); margin-left: -0.75px; }
+.notes-editor .cm-selectionLayer .cm-selectionBackground { background: var(--note-pick) !important; border-radius: 2px; }
+.notes-editor .nm-hint { white-space: pre-wrap; color: var(--text-muted); font-size: 14px; }
+
+/* ---------- 记事本里的 Markdown（noteeditor.js 画的） ---------- */
+:root, html[data-theme="graphite"] {
+  --note-pick: rgba(157, 183, 196, 0.26);
+  --note-wash: rgba(226, 228, 224, 0.07);     /* 代码、表头底下那层淡墨 */
+  --note-hl: rgba(217, 160, 79, 0.30);        /* ==标亮==，藤黄 */
+}
+html[data-theme="ceramic"] {
+  --note-pick: rgba(53, 85, 106, 0.20);
+  --note-wash: rgba(28, 30, 33, 0.07);
+  --note-hl: rgba(214, 158, 46, 0.34);
+}
+
+/* 露出来的记号 */
+.nm-raw, .nm-raw * { color: var(--text-muted) !important; font-weight: 400; font-style: normal; -webkit-text-stroke: 0; }
+
+.notes-editor .nm-h {
+  font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold);
+  font-weight: 700;
+  line-height: 1.4;
+  padding-top: 0.5em;
+  padding-bottom: 0.15em;
+}
+.notes-editor .nm-h:first-child { padding-top: 0; }
+.nm-h.is-h1 { font-size: 23px; }
+.nm-h.is-h2 { font-size: 20px; }
+.nm-h.is-h3 { font-size: 17.5px; }
+.nm-h.is-h4, .nm-h.is-h5, .nm-h.is-h6 { font-size: 15.5px; }
+.nm-h.is-h5, .nm-h.is-h6 { color: var(--text-sub); }
+
+.nm-strong { font-weight: 700; -webkit-text-stroke: var(--brush-bold); }
+.nm-em { font-style: italic; }
+.nm-strike { text-decoration: line-through; color: var(--text-muted); }
+.nm-hl { background: var(--note-hl); border-radius: 3px; padding: 1px 0; }
+.nm-code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: var(--note-wash);
+  border-radius: 3px;
+  padding: 1px 3px;
+}
+.nm-link { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.nm-link.is-open { cursor: text; }
+
+/* 列表：点和方框都占同样宽，折行的字跟第一行对齐 */
+.notes-editor .nm-li {
+  --hang: calc((var(--deep) + 1) * 1.6em);
+  padding-left: calc(15px + var(--hang));
+  text-indent: calc(var(--hang) * -1);
+}
+.notes-editor .nm-li.is-num { --hang: calc((var(--deep) + 1) * 1.6em + 0.35em); }
+.nm-lead {
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: var(--hang);
+  padding-right: 0.45em;
+  text-indent: 0;
+  text-align: right;
+  white-space: pre;
+}
+.nm-num { color: var(--text-sub); font-family: var(--font-mono); font-size: 0.94em; }
+.nm-num + .nm-box { margin-left: 0.4em; }
+.nm-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 0.18em;
+  vertical-align: 0.2em;
+  border-radius: 58% 42% 52% 48% / 46% 56% 44% 54%;  /* 点的一滴墨，不正圆 */
+  background: var(--text);
+}
+.nm-dot.is-1 { background: transparent; border: 1.3px solid var(--text); }
+.nm-dot.is-2 { width: 7px; height: 2px; vertical-align: 0.32em; border-radius: 1px; }
+
+.nm-box {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 15px;
+  height: 15px;
+  vertical-align: -0.14em;
+  border: 1.4px solid var(--text-muted);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.nm-box:hover { border-color: var(--accent); background: var(--accent-soft); }
+.nm-box.is-on { border-color: var(--done); background: var(--done); position: relative; }
+.nm-box.is-on::after {
+  content: "";
+  position: absolute;
+  left: 3.6px;
+  top: 0.6px;
+  width: 4px;
+  height: 7.5px;
+  border: solid var(--surface);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(42deg);
+}
+.nm-li.is-done { color: var(--text-muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.nm-li.is-done .nm-lead { text-decoration: none; }
+
+/* 引用：左边竖一笔 */
+.notes-editor .nm-quote {
+  position: relative;
+  margin-left: calc(15px + (var(--deep) - 1) * 12px);
+  padding: 1px 15px 1px 11px;
+  border-left: 2.5px solid var(--text-muted);
+  color: var(--text-sub);
+}
+
+/* 分隔线：横着扫一笔 */
+.nm-rule {
+  display: inline-block;
+  width: 100%;
+  height: 4px;
+  vertical-align: middle;
+  background: var(--text-muted);
+  -webkit-mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+  mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+}
+
+.notes-editor .nm-pre {
+  margin: 0 12px;
+  padding: 0 10px;
+  background: var(--note-wash);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+}
+.nm-pre.is-top { border-radius: 5px 5px 0 0; }
+.nm-pre.is-end { border-radius: 0 0 5px 5px; }
+.nm-pre.is-top.is-end { border-radius: 5px; }
+.nm-lang { color: var(--text-muted); font-size: 12px; }
+.nm-mono { font-family: var(--font-mono); font-size: 13.5px; }
+
+.nm-table { padding: 5px 15px 7px; overflow-x: auto; }
+.nm-table table { border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+.nm-table :is(th, td) { min-width: 34px; padding: 3px 9px; border: 1px solid var(--border-strong); text-align: left; vertical-align: top; cursor: text; }
+.nm-table th { background: var(--note-wash); font-weight: 700; }
 
 .notes-footer {
   height: 32px;

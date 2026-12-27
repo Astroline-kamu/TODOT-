@@ -1,8 +1,8 @@
 /**
  * 记事本的打字手感：列表续行、编号顺延、缩进、打勾、挪行，写法照 Markdown。
  *
- * 上半是纯函数：吃进 { text, start, end }，吐出新的 { text, start, end }；
- * 不归它管就返回 null，交还给输入框自己处理。下半的 attach 把它们接到 textarea 上。
+ * 全是纯函数：吃进 { text, start, end }，吐出新的 { text, start, end }；
+ * 不归它管就返回 null，交还给编辑器自己处理。接到界面上是 noteeditor.js 的事。
  */
 (function (root) {
   'use strict';
@@ -211,7 +211,15 @@
     for (let i = o.first; i <= o.last; i += 1) if (o.first === o.last || !isBlank(lines[i])) rows.push(i);
     if (!rows.length) return null;
     change(lines, rows, rows.map((i) => parse(lines[i])));
-    return close(o, lines);
+    const next = close(o, lines);
+    // 记号换了样，光标别留在记号中间，挪到正文开头
+    const line = lines[o.first];
+    if (s.start === s.end && line !== o.lines[o.first]) {
+      const it = parse(line);
+      const at = lines.slice(0, o.first).reduce((n, l) => n + l.length + 1, 0) + (it ? it.len : 0);
+      if (next.start < at) next.start = next.end = at;
+    }
+    return next;
   }
 
   const bare = (line, it) => line.slice(it ? it.len : padOf(line));
@@ -247,15 +255,6 @@
       });
       if (!off && kind === 'number') renumber(lines, rows[0], new Set(rows));
     });
-  }
-
-  /** 鼠标点在方框里：返回打过勾的结果，没点中返回 null */
-  function clickBox(text, pos) {
-    const o = open({ text, start: pos, end: pos });
-    const it = parse(o.lines[o.first]);
-    if (!it || !it.box) return null;
-    const at = it.pad + it.inner;
-    return o.a.col > at && o.a.col < at + 3 ? check({ text, start: pos, end: pos }) : null;
   }
 
   /** 去掉行首的列表、标题记号，只留字 */
@@ -318,136 +317,7 @@
     }
   }
 
-  // ---- 以下接到输入框 ----
-
-  const isHigh = (c) => c >= 0xd800 && c < 0xdc00;
-
-  /** 只替换变了的那一截；走浏览器自己的编辑命令，菜单里的“撤销”才点得动 */
-  function apply(el, next) {
-    const old = el.value;
-    if (next.text !== old) {
-      const max = Math.min(old.length, next.text.length);
-      let a = 0;
-      while (a < max && old[a] === next.text[a]) a += 1;
-      if (a && isHigh(old.charCodeAt(a - 1))) a -= 1;
-      let b = 0;
-      while (b < max - a && old[old.length - 1 - b] === next.text[next.text.length - 1 - b]) b += 1;
-      if (b && isHigh(old.charCodeAt(old.length - b - 1))) b -= 1;
-      const mid = next.text.slice(a, next.text.length - b);
-      const top = el.scrollTop;
-      el.setSelectionRange(a, old.length - b);
-      document.execCommand(mid ? 'insertText' : 'delete', false, mid);
-      if (el.value !== next.text) {
-        el.value = next.text;
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-      el.scrollTop = top;
-    }
-    el.setSelectionRange(next.start, next.end);
-    reveal(el);
-  }
-
-  /** 把光标所在的那一行滚进视野 */
-  function reveal(el) {
-    const style = getComputedStyle(el);
-    const ghost = document.createElement('div');
-    for (const k of ['fontFamily', 'fontSize', 'fontWeight', 'letterSpacing', 'lineHeight', 'tabSize', 'padding']) ghost.style[k] = style[k];
-    Object.assign(ghost.style, { position: 'absolute', visibility: 'hidden', left: '0', top: '0', boxSizing: 'border-box', width: `${el.clientWidth}px`, whiteSpace: 'pre-wrap', overflowWrap: 'break-word' });
-    ghost.textContent = el.value.slice(0, el.selectionEnd);
-    const caret = ghost.appendChild(document.createElement('span'));
-    caret.textContent = '\u200b';
-    el.parentNode.appendChild(ghost);
-    const top = caret.offsetTop;
-    const bottom = top + caret.offsetHeight;
-    ghost.remove();
-    const edge = 8;
-    if (top - edge < el.scrollTop) el.scrollTop = top - edge;
-    else if (bottom + edge > el.scrollTop + el.clientHeight) el.scrollTop = bottom + edge - el.clientHeight;
-  }
-
-  /** 返回 load(页号)：换了页、或正文被整个换掉之后叫一声，撤销记录跟着换 */
-  function attach(el) {
-    const read = () => ({ text: el.value, start: el.selectionStart, end: el.selectionEnd });
-    const pages = new Map();
-    let history = new History(read());
-    let applying = null;
-    let composing = 0;
-
-    const change = (next) => {
-      applying = next;
-      history.caret(el.selectionStart, el.selectionEnd);
-      apply(el, next);
-      applying = null;
-      history.push(next);
-    };
-    const travel = (back) => {
-      const to = history.step(back);
-      if (!to) return;
-      applying = to;
-      apply(el, to);
-      applying = null;
-    };
-
-    el.addEventListener('beforeinput', () => {
-      if (!applying && !composing) history.caret(el.selectionStart, el.selectionEnd);
-    });
-    el.addEventListener('compositionstart', () => {
-      history.caret(el.selectionStart, el.selectionEnd);
-      composing = Date.now();
-    });
-    el.addEventListener('compositionend', () => {
-      composing = 0;
-    });
-    el.addEventListener('input', (e) => {
-      if (applying) return;
-      const type = e.inputType || '';
-      if (type === 'historyUndo' || type === 'historyRedo') {
-        // 从菜单点的撤销拦不住，它动完再换成这一页自己的那一步
-        const to = history.step(type === 'historyUndo') || history.now;
-        el.value = to.text;
-        el.setSelectionRange(to.start, to.end);
-        return;
-      }
-      // 输入法从起笔到上屏算一步；连着打、连着删各算一步
-      if (composing) history.push(read(), `ime${composing}`, composing);
-      else history.push(read(), type === 'insertText' || /^delete/.test(type) ? type : null, Date.now());
-    });
-    el.addEventListener('keydown', (e) => {
-      if (e.isComposing || e.keyCode === 229) return; // 输入法正在选字
-      const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
-      if (mod && !e.altKey && (key === 'z' || (key === 'y' && e.ctrlKey))) {
-        e.preventDefault();
-        travel(key === 'z' && !e.shiftKey);
-        return;
-      }
-      let next = null;
-      if (e.key === 'Enter' && !e.shiftKey && !e.altKey) next = mod ? check(read()) : enter(read());
-      else if (e.key === 'Tab' && !mod && !e.altKey) next = indent(read(), e.shiftKey);
-      else if (e.key === 'Backspace' && !mod && !e.altKey && !e.shiftKey) next = backspace(read());
-      else if (e.altKey && !mod && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) next = move(read(), e.key === 'ArrowUp' ? -1 : 1);
-      else if (mod && e.shiftKey && !e.altKey) {
-        const kind = { Digit7: 'number', Digit8: 'bullet', Digit9: 'box' }[e.code];
-        if (kind) next = list(read(), kind);
-      }
-      if (!next) return;
-      e.preventDefault();
-      change(next);
-    });
-    el.addEventListener('click', (e) => {
-      if (e.detail !== 1 || el.selectionStart !== el.selectionEnd) return;
-      const next = clickBox(el.value, el.selectionStart);
-      if (next) change(next);
-    });
-
-    return (page) => {
-      const kept = pages.get(page);
-      history = kept && kept.now.text === el.value ? kept : new History(read());
-      pages.set(page, history);
-    };
-  }
-
-  const api = { parse, enter, indent, backspace, move, check, list, clickBox, plain, nameFrom, History, attach };
+  const api = { parse, enter, indent, backspace, move, check, list, plain, nameFrom, History };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TodotNoteText = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

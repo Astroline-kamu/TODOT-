@@ -51,7 +51,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 - **Recurring Tasks**: Repeat rules (`Daily`, `Weekdays`, `Weekly`) that automatically spawn the next occurrence upon completion.
 
 ### Tabbed Tag Notepad, Search, Review & Local-First Data
-- **Tabbed Tag Notepad (`记事`)**: Lightweight notepad view organized by horizontal Tag tabs (`Ctrl+N` for a fresh page named after its first line, `+` to name it first, double-click rename, undoable soft-delete, per-page undo history, debounced SQLite auto-save, 1-click copy, `.txt/.md` export, and snippet-to-todo conversion).
+- **Tabbed Tag Notepad (`记事`)**: Write Markdown and see it laid out as you type: headings, bold, italics, highlights, lists, tick boxes, quotes, tables, code blocks and links. The marks stay hidden until the caret reaches them, and what gets saved is always the plain Markdown text. Pages sit on horizontal Tag tabs (`Ctrl+N` for a fresh page named after its first line, `+` to name it first, double-click rename, undoable soft-delete, per-page undo history, debounced SQLite auto-save, 1-click copy, `.txt/.md` export, and snippet-to-todo conversion).
 - **Daily Retention, Review & Export**:
   - Historical unfinished tasks stay pinned in the top **Carryover** section until closed.
   - **History (`历史`)** view preserves every recorded day with a **7 / 30-day pure-SVG review trend chart** and 1-click daily `.txt / .md` export or clipboard copy.
@@ -78,6 +78,8 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 | `Ctrl + Enter` | Tag Notepad | Tick / untick `- [ ]` (or click the box); turns a plain line into one |
 | `Alt + ↑` / `Alt + ↓` | Tag Notepad | Move the line up / down |
 | `Ctrl + Shift + 7` / `8` / `9` | Tag Notepad | Toggle numbered / bulleted / checkbox list |
+| `Ctrl + B` / `I` / `E` / `K` | Tag Notepad | Bold / italic / inline code / link (`Cmd` on macOS); with text selected, typing `*` `_` `` ` `` `~` `=` wraps it |
+| `Ctrl + Shift + X` / `H` | Tag Notepad | Strikethrough / highlight |
 | `Ctrl + Tab`, `Ctrl + 1`–`9` | Tag Notepad | Next page (`Shift` for previous) / jump to page N |
 | `F2` | Tag Notepad | Rename the page |
 | `Ctrl + Shift + Enter` | Tag Notepad | Turn the selection or current line into a task |

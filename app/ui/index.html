@@ -323,8 +323,8 @@
         </button>
         <span class="detail-serial">TAG NOTES</span>
         <div class="notes-top-actions">
-          <button type="button" class="notes-mini-btn" id="btnNoteCopy" title="复制当前标签页全文">复制</button>
-          <button type="button" class="notes-mini-btn" id="btnNoteExport" title="导出当前标签页为 .txt">导出</button>
+          <button type="button" class="notes-mini-btn" id="btnNoteCopy" title="复制当前标签页全文（Markdown 原文）">复制</button>
+          <button type="button" class="notes-mini-btn" id="btnNoteExport" title="导出当前标签页为 .txt（Markdown 原文）">导出</button>
         </div>
       </div>
 
@@ -345,11 +345,7 @@
       </div>
 
       <!-- 全高记事本正文区 -->
-      <textarea
-        id="notesEditor"
-        class="notes-editor"
-        spellcheck="false"
-      ></textarea>
+      <div id="notesEditor" class="notes-editor"></div>
 
       <footer class="notes-footer">
         <span class="notes-status" id="notesStatusText">0 字 · 1 行</span>
@@ -586,7 +582,10 @@
   <script defer src="backend.js"></script>
   <script defer src="timepicker.js"></script>
   <script defer src="quickparse.js"></script>
+  <script defer src="vendor/codemirror.js"></script>
   <script defer src="notetext.js"></script>
+  <script defer src="notemark.js"></script>
+  <script defer src="noteeditor.js"></script>
   <script defer src="ink.js"></script>
   <script defer src="ink-live.js"></script>
   <script defer src="app.js"></script>

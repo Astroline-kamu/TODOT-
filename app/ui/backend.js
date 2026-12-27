@@ -80,6 +80,10 @@
       return invoke('read_clipboard_attachments');
     }
 
+    async openLink(url) {
+      return invoke('open_link', { url });
+    }
+
     async openAttachment(kind, fileName) {
       return invoke('open_attachment', { kind, fileName });
     }

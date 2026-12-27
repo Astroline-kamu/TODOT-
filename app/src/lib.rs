@@ -577,6 +577,41 @@ fn open_dir_in_os(dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 只放行能直接交给浏览器或邮件软件的地址：记事本里的链接是随手贴进来的，别让它带着别的东西跑起来
+fn is_plain_link(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let known = ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|p| lower.len() > p.len() && lower.starts_with(p));
+    known
+        && url.len() <= 2048
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '`' | '\\' | '^' | '|'))
+}
+
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !is_plain_link(&url) {
+        return Err("只能打开 http、https 和 mailto 链接".to_string());
+    }
+    // Windows 上不走 cmd /C start：网址里的 & 会被它当成下一条命令
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = Command::new("open");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = Command::new("xdg-open");
+    cmd.arg(&url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打开链接失败: {}", e))
+}
+
 #[tauri::command]
 fn open_data_dir(store: State<'_, ManagedStore>) -> Result<(), String> {
     let dir = {
@@ -1932,6 +1967,7 @@ pub fn run() {
             reset_data_dir,
             pick_data_dir,
             open_data_dir,
+            open_link,
             backup_data_dir,
             open_last_backup_dir,
             read_clipboard_attachments,
@@ -2015,4 +2051,37 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plain_link;
+
+    #[test]
+    fn only_plain_web_and_mail_links_open() {
+        for ok in [
+            "https://example.com/a?b=1&c=2#d",
+            "HTTP://example.com",
+            "https://例子.中国/路径",
+            "mailto:a@example.com",
+        ] {
+            assert!(is_plain_link(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "https://",
+            "example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "/Applications/Calculator.app",
+            "-a Calculator",
+            "https://a.com\" & calc",
+            "https://a.com calc",
+            "https://a.com\ncalc",
+            "https://a.com|calc",
+        ] {
+            assert!(!is_plain_link(bad), "{bad}");
+        }
+        assert!(!is_plain_link(&format!("https://a.com/{}", "x".repeat(2048))));
+    }
 }

@@ -25,7 +25,6 @@
   let renamingTagId = null;
   let noteSaveTimer = null;
   let newPageBusy = false;
-  let loadNoteHistory = () => {};
   let noteNaming = null;
   const noteCarets = new Map(); // 每页离开时光标停在哪、滚到哪
   const UNNAMED_NOTE = /^新记 \d+$/;
@@ -117,7 +116,7 @@
     notesNewTagWrap: $('notesNewTagWrap'),
     notesNewTagInput: $('notesNewTagInput'),
     btnAddNoteTag: $('btnAddNoteTag'),
-    notesEditor: $('notesEditor'),
+    notesEditor: null, // 编辑器，bindEvents 里装上（noteeditor.js）
     notesStatusText: $('notesStatusText'),
     btnNoteToTodo: $('btnNoteToTodo'),
 
@@ -1640,6 +1639,10 @@
   /* ========================================================================
      视图五：Tag 标签页记事本
      ======================================================================== */
+  function isTypingIn(node) {
+    return Boolean(node && (/^(input|textarea)$/i.test(node.tagName || '') || node.isContentEditable));
+  }
+
   function getActiveTagNote() {
     return tagNotes.find((n) => n.id === activeNoteTagId) || tagNotes[0] || null;
   }
@@ -1737,24 +1740,17 @@
     }
 
     const activeContent = cur ? cur.content || '' : '';
-    const turned = el.notesEditor.dataset.boundTagId !== activeNoteTagId;
-    if (turned || (document.activeElement !== el.notesEditor && el.notesEditor.value !== activeContent)) {
-      el.notesEditor.value = activeContent;
-      el.notesEditor.dataset.boundTagId = activeNoteTagId;
-      loadNoteHistory(activeNoteTagId);
-    }
-    if (turned) {
-      const spot = noteCarets.get(activeNoteTagId) || { start: activeContent.length, end: activeContent.length, top: el.notesEditor.scrollHeight };
-      el.notesEditor.setSelectionRange(spot.start, spot.end);
-      el.notesEditor.scrollTop = spot.top;
+    if (el.notesEditor.page !== activeNoteTagId || (!el.notesEditor.focused && el.notesEditor.value !== activeContent.replace(/\r\n?/g, '\n'))) {
+      el.notesEditor.open(activeNoteTagId, activeContent, noteCarets.get(activeNoteTagId));
     }
     const mod = isMacPlatform() ? '⌘' : 'Ctrl+';
     el.notesEditor.placeholder = [
       '直接写，自动保存',
       '',
-      '- 减号加空格，回车接着列',
-      '1. 编号也自动往下排',
-      `- [ ] 要打勾的，${mod}${isMacPlatform() ? '↩' : 'Enter'} 或点方框`,
+      '写法照 Markdown，写完就变样：',
+      '# 标题　**重点**　==标亮==',
+      '- 列表　1. 编号　- [ ] 打勾',
+      '> 引用　[字](网址)　``` 代码',
       '',
       `${mod}N 新的一页，名字取自第一行`
     ].join('\n');
@@ -1789,10 +1785,7 @@
 
   /** 离开这一页之前：存好、记住光标，没起名的按第一行取名 */
   async function leaveNotePage() {
-    if (el.notesEditor.dataset.boundTagId === activeNoteTagId) {
-      const { selectionStart: start, selectionEnd: end, scrollTop: top } = el.notesEditor;
-      noteCarets.set(activeNoteTagId, { start, end, top });
-    }
+    if (el.notesEditor.page === activeNoteTagId) noteCarets.set(activeNoteTagId, el.notesEditor.place());
     await flushActiveNoteNow();
     await nameNoteByFirstLine();
   }
@@ -1810,7 +1803,7 @@
   async function giveNoteItsName() {
     const cur = getActiveTagNote();
     if (!cur || renamingTagId || !UNNAMED_NOTE.test(cur.name)) return;
-    const name = window.TodotNoteText.nameFrom(cur.content || '');
+    const name = window.TodotNoteText.nameFrom(window.TodotNoteMark.clean(cur.content || ''));
     if (!name) return;
     try {
       await store.renameTagNote(cur.id, name);
@@ -2018,16 +2011,10 @@
 
     // 同步编辑焦点与悬停态给边缘吸附引擎（输入期间不自动收起）
     document.addEventListener('focusin', (e) => {
-      const tag = (e.target && e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea') {
-        store.setDockEditing(true).catch(() => {});
-      }
+      if (isTypingIn(e.target)) store.setDockEditing(true).catch(() => {});
     });
     document.addEventListener('focusout', () => {
-      setTimeout(() => {
-        const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
-        store.setDockEditing(tag === 'input' || tag === 'textarea').catch(() => {});
-      }, 30);
+      setTimeout(() => store.setDockEditing(isTypingIn(document.activeElement)).catch(() => {}), 30);
     });
     document.documentElement.addEventListener('mouseenter', () => {
       store.setDockHover(true).catch(() => {});
@@ -2270,12 +2257,20 @@
       }, 60);
     });
 
-    // 记事本正文区：边写边存；列表续行、缩进、打勾这些在 notetext.js
-    loadNoteHistory = window.TodotNoteText.attach(el.notesEditor);
-    el.notesEditor.addEventListener('input', scheduleNoteSave);
-    el.notesEditor.addEventListener('blur', async () => {
-      await flushActiveNoteNow();
-      await nameNoteByFirstLine();
+    // 记事本正文区：边写边渲染、边写边存
+    el.notesEditor = window.TodotNoteEditor.create($('notesEditor'), {
+      onInput: scheduleNoteSave,
+      onBlur: async () => {
+        await flushActiveNoteNow();
+        await nameNoteByFirstLine();
+      },
+      onOpen: async (url) => {
+        try {
+          await store.openLink(url);
+        } catch (err) {
+          showUndo(String(err.message || err || '打不开这个链接'), false);
+        }
+      }
     });
 
     el.btnNoteCopy.addEventListener('click', async () => {
@@ -2287,12 +2282,7 @@
         return;
       }
       try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(txt);
-        } else {
-          el.notesEditor.select();
-          document.execCommand('copy');
-        }
+        await navigator.clipboard.writeText(txt);
         showUndo(`已复制「${cur ? cur.name : '记事'}」全文`, false);
       } catch (_e) {
         showUndo('复制失败', false);
@@ -2333,7 +2323,7 @@
         return;
       }
       const lines = snippet.replace(/\r\n/g, '\n').split('\n');
-      const title = window.TodotNoteText.plain(lines[0] || '');
+      const title = window.TodotNoteMark.clean(lines[0] || '', true).trim();
       const notes = lines.slice(1).join('\n').trim();
       try {
         state = await store.add({
@@ -3138,8 +3128,7 @@
         return;
       }
 
-      const tag = (e.target.tagName || '').toLowerCase();
-      const editing = tag === 'input' || tag === 'textarea';
+      const editing = isTypingIn(e.target);
 
       // 非输入框焦点下直接 Ctrl+V / Cmd+V 也能秒粘剪贴板里的图片和文件
       if (

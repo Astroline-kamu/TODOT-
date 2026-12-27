@@ -20,8 +20,9 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/edge.rs` — macOS only: a docked list tucks into a small mark (`ui/mark.*`, window `edge-mark`) that follows the pointer from screen to screen and opens the list on the screen where it is touched. It replaces the slide-out in `dock.rs`, which would slide onto the neighbouring display. Keep the mark still: tucked away, TODOT should cost almost nothing.
   - `src/alert.rs` — Background overdue watcher and full-screen transparent ink reminder (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
-  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `notetext.js` for list editing and per-page undo in the notepad, `spotlight.*`, `alert.*`).
-  - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js` and `node ui-tests/notetext.test.js` from `app/`).
+  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `notetext.js` for list editing and per-page undo in the notepad, `notemark.js` for reading Markdown, `noteeditor.js` for drawing it while you type, `vendor/` for CodeMirror 6, `spotlight.*`, `alert.*`).
+  - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js`, `node ui-tests/notetext.test.js` and `node ui-tests/notemark.test.js` from `app/`).
+  - `scripts/vendor-codemirror.py` — Rebuilds `ui/vendor/codemirror.js`, the only third-party code in the UI: pinned npm packages, checksum-verified, joined into one plain script (no bundler, no Node). Never edit the output by hand; change the pinned versions and rerun `python3 -I scripts/vendor-codemirror.py` from `app/`.
 - `prototype/` — Legacy standalone HTML prototype (keep intact as reference; active product work targets `app/`).
 
 ---
@@ -86,7 +87,7 @@ All changes MUST uphold these three foundational requirements:
   2. Stop any running `TODOT.exe` before building release (`Stop-Process -Name 'TODOT' -Force -ErrorAction SilentlyContinue`) to avoid MSVC linker `Access is denied (os error 5)`.
   3. Run `cargo test --lib` (must pass with **0 errors and 0 warnings**).
   4. Run `cargo build --release` in `app/` and verify `app/target/release/TODOT.exe`.
-- **CI**: `.github/workflows/build.yml` runs both UI test files and the Rust tests on Windows and macOS, then builds `TODOT.exe` and a universal `TODOT.dmg` (ad-hoc signed, no Apple certificate), for every push to `main` that touches `app/`. Pushing a `v*` tag also publishes a GitHub release: bump the version in `app/tauri.conf.json` and `app/Cargo.toml` (they must match the tag) and rewrite `.github/release-notes.md` first.
+- **CI**: `.github/workflows/build.yml` runs the three UI test files and the Rust tests on Windows and macOS, then builds `TODOT.exe` and a universal `TODOT.dmg` (ad-hoc signed, no Apple certificate), for every push to `main` that touches `app/`. Pushing a `v*` tag also publishes a GitHub release: bump the version in `app/tauri.conf.json` and `app/Cargo.toml` (they must match the tag) and rewrite `.github/release-notes.md` first.
 - **Local Git Discipline**:
   - Repository root is the project root (`main` branch).
   - Commit each completed feature/optimization as a focused, buildable commit using Conventional Commits (`feat(...)`, `fix(...)`, `perf(...)`, `docs(...)`, `chore(...)`).
