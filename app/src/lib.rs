@@ -184,15 +184,18 @@ mod win_acrylic {
             };
             let _ = DwmEnableBlurBehindWindow(hwnd, &bb);
 
-            // 2. 扩展 DWM 客户区帧并应用 Windows 11 原生小圆角
+            // 2. 系统边框只在实底时铺满整窗。开毛玻璃时必须收回去：
+            //    铺着的话 DWM 会把边框画在亚克力上面，背后的窗口几乎透不出来
+            let inset = if enabled { 0 } else { -1 };
             let margins = MARGINS {
-                cx_left_width: -1,
-                cx_right_width: -1,
-                cy_top_height: -1,
-                cy_bottom_height: -1,
+                cx_left_width: inset,
+                cx_right_width: inset,
+                cy_top_height: inset,
+                cy_bottom_height: inset,
             };
             let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
 
+            // Windows 11 原生小圆角
             let corner_pref: u32 = 2; // DWMWCP_ROUND
             let _ = DwmSetWindowAttribute(
                 hwnd,
