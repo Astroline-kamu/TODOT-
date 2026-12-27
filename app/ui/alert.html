@@ -8,9 +8,10 @@
 </head>
 <body>
   <div class="alert-stage" id="alertStage" role="alertdialog" aria-modal="true" aria-labelledby="alertTaskTitle">
-    <!-- 墨从屏幕四边洇进来，底下起一道山，惊起一行雁 -->
+    <!-- 四边先铺一圈纸的留白，墨洇进来，底下起一道山，惊起一行雁 -->
+    <div class="paper" aria-hidden="true"></div>
     <div class="seep" aria-hidden="true">
-      <i></i><i></i><i></i><i></i><i></i><i></i>
+      <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
     </div>
     <div class="hills" aria-hidden="true"><i class="far"></i><i class="mid"></i><i class="near"></i></div>
     <svg class="geese" viewBox="-4 -6 76 40" aria-hidden="true">
@@ -22,7 +23,7 @@
         <g style="--d:-0.05s" transform="translate(43 24.0)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
         <g style="--d:-0.42s" transform="translate(58 26.4)"><path class="up" d="M0 -2.4q2.6 -.6 4 3.4q1.4 -3.4 4 -3.4"/><path class="down" d="M0 2.4q2.6 -.6 4 -1.4q1.4 1.4 4 1.4"/></g>
     </svg>
-    <!-- 朱砂绕着屏幕一呼一吸 -->
+    <!-- 四边的墨一浓一淡 -->
     <div class="breath" aria-hidden="true"></div>
 
     <!-- 中央的纸条 -->

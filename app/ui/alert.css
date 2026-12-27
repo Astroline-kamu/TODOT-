@@ -1,11 +1,12 @@
-/* 到期全屏提醒：墨从四边洇进来，朱砂呼吸。纸条的色值与 styles.css 里的宣纸 / 夜墨保持一致 */
+/* 到期全屏提醒：四边先铺一圈宣纸的白，墨再洇进来，绕屏幕一整圈。纸条的色值与 styles.css 里的宣纸 / 夜墨保持一致 */
 :root {
   --brush-bold: 0.2px;                     /* 系统楷体笔画细，描粗一点才读得清 */
   --font-ui: "LXGW WenKai", "霞鹜文楷", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei UI", monospace;
   --font-brush: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "Palatino", "Palatino Linotype", "Kaiti SC", "STKaiti", "KaiTi", serif;
   --wash: #17191D;                          /* 屏幕四边的墨，两种天色都是黑的 */
-  --cinnabar: 190, 58, 36;
+  --wash-rgb: 23, 25, 29;
+  --paper-rgb: 233, 232, 227;
 }
 
 @media (-webkit-max-device-pixel-ratio: 1.5) {
@@ -23,8 +24,6 @@ html[data-theme="graphite"] {
   --accent: #B0C8D4;
   --accent-soft: rgba(157, 183, 196, 0.14);
   --signal: #D9694F;
-  --signal-ink: #F6A089;                    /* 写成字的朱砂，比色块亮一档 */
-  --signal-soft: rgba(217, 105, 79, 0.13);
   --done: #86AC9A;
   --on-done: #15171A;
   --ink: #C9CDCC;
@@ -42,8 +41,6 @@ html[data-theme="ceramic"] {
   --accent: #2B485B;
   --accent-soft: rgba(53, 85, 106, 0.12);
   --signal: #A93A26;
-  --signal-ink: #7F2415;                    /* 写成字的朱砂，比色块深一档 */
-  --signal-soft: rgba(169, 58, 38, 0.10);
   --done: #4F7466;
   --on-done: #F3F2EE;
   --ink: #1D2024;
@@ -86,7 +83,7 @@ button {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: radial-gradient(ellipse at center, rgba(20, 22, 26, 0.10) 40%, rgba(20, 22, 26, 0.42) 100%);
+  background: radial-gradient(ellipse at center, rgba(20, 22, 26, 0.14) 40%, rgba(20, 22, 26, 0.26) 100%);
   animation: stageEnter 0.28s ease-out backwards;
 }
 
@@ -126,6 +123,9 @@ button {
 .seep > :nth-child(4) { --m: url("ink/ink-spread.png"); --size: 52vmin; left: -38vmin; top: 42vh; --late: 0.16s; }
 .seep > :nth-child(5) { --m: url("ink/ink-wet.png"); --size: 48vmin; right: -34vmin; top: 34vh; --late: 0.28s; }
 .seep > :nth-child(6) { --m: url("ink/ink-splat.png"); --size: 34vmin; left: 66vw; top: -22vmin; --late: 0.34s; }
+.seep > :nth-child(7) { --m: url("ink/ink-burst.png"); --size: 40vmin; left: -27vmin; top: 74vh; --late: 0.30s; }
+.seep > :nth-child(8) { --m: url("ink/ink-spread.png"); --size: 44vmin; right: -31vmin; top: 70vh; --late: 0.38s; }
+.seep > :nth-child(9) { --m: url("ink/ink-wet.png"); --size: 30vmin; left: 18vw; top: -21vmin; --late: 0.42s; }
 
 @keyframes seepIn { from { transform: scale(0.12); opacity: 0; } }
 
@@ -172,19 +172,29 @@ button {
   to { transform: translate(-220px, -36vh); }
 }
 
-/* ---------- 朱砂绕着屏幕呼吸：只变透明度，不费电 ---------- */
+/* ---------- 一圈水墨 ---------- */
+/* 纸的留白垫在墨底下：桌面是深色时，靠它把墨衬出来；桌面是浅色时看不见它 */
+.paper {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 20vmin 8vmin rgba(var(--paper-rgb), 0.66),
+    inset 0 0 8vmin 3vmin rgba(var(--paper-rgb), 0.60);
+}
+
+/* 墨沿着四边积成一圈，一浓一淡地呼吸：只变透明度，不费电 */
 .breath {
   inset: 0;
   box-shadow:
-    inset 0 0 130px 20px rgba(var(--cinnabar), 0.66),
-    inset 0 0 34px 3px rgba(var(--cinnabar), 0.72),
-    inset 0 0 0 3px rgba(var(--cinnabar), 0.92);
-  animation: breathe 2.4s ease-in-out infinite;
+    inset 0 0 11vmin 1vmin rgba(var(--wash-rgb), 0.58),
+    inset 0 0 2.6vmin 0.5vmin rgba(var(--wash-rgb), 0.86);
+  animation: breathe 3.6s ease-in-out infinite;
   will-change: opacity;
 }
 
 @keyframes breathe {
-  0%, 100% { opacity: 0.45; }
+  0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
 }
 
@@ -220,7 +230,7 @@ button {
   justify-content: space-between;
   gap: 10px;
   font-size: 14px;
-  color: var(--signal-ink);
+  color: var(--text-sub);
 }
 
 .slip-kicker {
@@ -267,7 +277,7 @@ button {
   color: var(--text-sub);
 }
 
-.task-meta-row .is-priority { color: var(--signal-ink); }
+.task-meta-row .is-priority { color: var(--text); font-weight: 600; }
 
 .task-notes {
   margin: 10px 0 0;
@@ -310,10 +320,7 @@ button {
   overflow: visible;
 }
 
-.ferry-lantern {
-  fill: var(--signal);
-  animation: breathe 2.4s ease-in-out infinite;
-}
+.ferry-lantern { animation: breathe 3.6s ease-in-out infinite; }
 
 /* 同时到点的几条 */
 .queue-block { margin: 12px 16px 0; }
