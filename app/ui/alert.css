@@ -133,17 +133,17 @@ button {
 .hills > i {
   position: absolute;
   inset: auto 0 0 0;
-  height: 46vh;
+  height: calc(46vh * var(--h) / 380);
   background: var(--wash);
-  /* 图左右各多画了 1/12 给主窗口漂着用，这里只取中间 */
-  -webkit-mask: var(--m) 50% 0 / 116.667% 100% no-repeat;
-  mask: var(--m) 50% 0 / 116.667% 100% no-repeat;
+  /* 与主窗口同一套长卷，横着拉开些，坡更缓；--h 是图高，见 ink.css */
+  -webkit-mask: var(--m) var(--x) 0 / var(--w) 100% repeat-x;
+  mask: var(--m) var(--x) 0 / var(--w) 100% repeat-x;
   animation: hillsRise 1.2s cubic-bezier(0.16, 0.8, 0.24, 1) var(--late, 0s) backwards;
 }
 
-.hills > .far { --m: url("ink/ink-far.png"); --late: 0.24s; }
-.hills > .mid { --m: url("ink/ink-mid.png"); --late: 0.12s; }
-.hills > .near { --m: url("ink/ink-near.png"); }
+.hills > .far { --m: url("ink/ink-far.png"); --h: 380; --w: 190vw; --x: 24vw; --late: 0.24s; }
+.hills > .mid { --m: url("ink/ink-mid.png"); --h: 315; --w: 170vw; --x: 14vw; --late: 0.12s; }
+.hills > .near { --m: url("ink/ink-near.png"); --h: 245; --w: 150vw; --x: 26vw; }
 
 @keyframes hillsRise { from { transform: translateY(16vh); opacity: 0; } }
 

@@ -4,8 +4,9 @@
 
 /* ---------- 山：分四层，远近各自能动 ----------
    --load 是未完成的多少（0 空 1 满），待办越多山越浓越近；--sy 是列表滚动；
-   --dx 是像坐在船上那样左右缓缓漂，越近漂得越多（ink-live.js 推着走）。
-   图比画面左右各宽 1/12，漂到头也不露边 */
+   --dx 是坐船往右走、山一直往左退，越近退得越快（ink-live.js 推着走）。
+   每层是一幅首尾相接的长卷，长短（--w）各不相同，远近凑出来的画面很久才重一次。
+   --w、--h 是图在宽 480 时的大小 */
 .ink-scene {
   position: absolute;
   inset: 0;
@@ -17,19 +18,24 @@
 }
 
 .ink-scene > i {
-  --span: max(480px, 100vw);
+  --unit: calc(max(480px, 100vw) / 480);
+  --tile: calc(var(--unit) * var(--w));
   position: absolute;
-  inset: 0 calc(var(--span) / -12) -40px auto;
-  width: calc(var(--span) * 7 / 6);
+  left: 0;
+  bottom: 0;
+  width: calc(100vw + var(--tile));
+  height: calc(var(--unit) * var(--h));
   background: var(--ink);
-  -webkit-mask: var(--m) right bottom 40px / 100% auto no-repeat;
-  mask: var(--m) right bottom 40px / 100% auto no-repeat;
+  -webkit-mask: var(--m) 0 0 / var(--tile) 100% repeat-x;
+  mask: var(--m) 0 0 / var(--tile) 100% repeat-x;
   will-change: transform, translate;
   transition: transform 1.5s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 1.5s ease;
 }
 
 .ink-far {
   --m: url("ink/ink-far.png");
+  --w: 1200;
+  --h: 380;
   opacity: calc(0.45 + 0.55 * var(--load));
   transform: translateY(calc((1 - var(--load)) * 26px));
   translate: var(--dx, 0) calc(var(--sy) * 0.10px);
@@ -37,6 +43,8 @@
 
 .ink-mid {
   --m: url("ink/ink-mid.png");
+  --w: 1080;
+  --h: 315;
   opacity: calc(0.12 + 0.88 * var(--load));
   transform: translateY(calc((1 - var(--load)) * 62px));
   translate: var(--dx, 0) calc(var(--sy) * 0.22px);
@@ -44,6 +52,8 @@
 
 .ink-near {
   --m: url("ink/ink-near.png");
+  --w: 960;
+  --h: 245;
   opacity: calc(0.05 + 0.95 * var(--load));
   transform: translateY(calc((1 - var(--load)) * 96px));
   translate: var(--dx, 0) calc(var(--sy) * 0.40px);
@@ -51,10 +61,12 @@
 
 .ink-shore {
   --m: url("ink/ink-shore.png");
+  --w: 1020;
+  --h: 150;
   translate: var(--dx, 0);
 }
 
-/* ---------- 水：两层细波对着走，碰上了亮一下，错开了就没 ---------- */
+/* ---------- 水：两层细波一快一慢往左流，碰上了亮一下，错开了就没 ---------- */
 .ink-water {
   position: absolute;
   inset: auto 0 0 0;
