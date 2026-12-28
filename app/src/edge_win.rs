@@ -1,7 +1,7 @@
 //! Windows：贴边的 TODOT 收成屏边一小道墨痕（与 macOS `edge.rs` 体验一致）。
 //! - 拖动主窗口靠近左 / 右 / 上屏边松手自动吸附；展开时主窗口严丝合缝贴齐屏边（抵消 Win11 隐形缩放边，零缝隙）
-//! - 鼠标移开后隐藏主窗口，在屏边浮现 `mark.html` 墨痕小把手；悬停 130ms 即在当前屏平滑展开清单并收起墨痕
-//! - 收起态下按住墨痕能拖着换地方，左、右、上三条外边从头到尾都行，自动跳过两屏共享接缝并记住落点
+//! - 收起态仅显示屏边 `mark.html` 墨痕小把手；悬停 160ms 或轻点后展开清单，鼠标仍在抓手上时抓手浮于清单之上并行显示，移入清单后抓手自动隐藏不挡内容
+//! - 无论收起态还是鼠标停在抓手上展开态，按住抓手都能直接拖到左、右、上三条外边任意位置，自动跳过两屏共享接缝并记住落点
 //! - 墨痕窗口是工具窗、不夺焦点，不占任务栏、不进 Alt+Tab；收起态下现身于屏边，支持即时拖拽与轻点展开
 //! - 全程使用 Win32 物理屏幕像素 + `rcWork`（自动避开任务栏）+ Per-Monitor DPI 缩放
 
@@ -26,8 +26,8 @@ const DRAG_START_LOGICAL: f64 = 4.0;
 const EDGE_STICK_LOGICAL: f64 = 24.0;
 /// 鼠标在墨痕这么近的地方动着时看得勤一些，按下去才接得住
 const NEAR_LOGICAL: f64 = 60.0;
-/// 鼠标停够这么久才算“碰一下”；多屏之间路过不会误开，也留出足够时间按住抓手拖动
-const DWELL: Duration = Duration::from_millis(320);
+/// 鼠标停够这么久才算“碰一下”；多屏之间路过不会误开，展开后抓手仍保留在鼠标下随时可拖
+const DWELL: Duration = Duration::from_millis(160);
 /// 展开、收起时顺着屏边挪的一小段（逻辑像素）
 const SLIDE_LOGICAL: f64 = 14.0;
 
@@ -462,6 +462,32 @@ fn track_press(was_down: &mut bool, down: bool) -> bool {
     down && !prev
 }
 
+/// 展开态下抓手的显隐策略：
+/// - 鼠标在抓手上 -> 抓手与弹出窗口并行存在（抓手浮在窗口之上，随时可拖）
+/// - 鼠标不在抓手上但在窗口上（或正忙/等鼠标进入） -> 隐藏抓手，不遮挡内容
+/// - 鼠标既不在抓手上也不在窗口上 -> 保持现状等待窗口收起，避免收起前闪隐再闪现
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpandedMarkAction {
+    Show,
+    Hide,
+    Keep,
+}
+
+fn expanded_mark_action(
+    on_mark: bool,
+    in_panel: bool,
+    busy: bool,
+    awaiting: bool,
+) -> ExpandedMarkAction {
+    if on_mark {
+        ExpandedMarkAction::Show
+    } else if in_panel || busy || awaiting {
+        ExpandedMarkAction::Hide
+    } else {
+        ExpandedMarkAction::Keep
+    }
+}
+
 /// 检查主窗口是否正被模态对话框（文件/目录选择框）禁用或正在使用其他自有浮窗
 fn is_main_modal_busy(win: &WebviewWindow) -> bool {
     let Ok(hwnd) = win.hwnd() else {
@@ -768,6 +794,31 @@ fn put_mark(win: &WebviewWindow, rect: &WinRect) {
                 rect.height(),
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+        }
+    }
+}
+
+/// 清单展开时把仍可见的墨痕保持在清单之上（仅抬升 Z 序，不重播入场动画也不夺焦点）
+fn raise_mark(app: &tauri::AppHandle) {
+    let shown = app
+        .try_state::<ManagedEdge>()
+        .is_some_and(|s| s.mark_shown.load(Ordering::SeqCst));
+    if !shown {
+        return;
+    }
+    if let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) {
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd.0 as isize,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
         }
     }
 }
@@ -1251,7 +1302,10 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
             let _ = win.show();
             return;
         };
-        hide_mark(&handle);
+        // 鼠标触发展开时保留抓手与清单并行显示（鼠标移入清单后再隐藏）；快捷键/托盘唤出则先藏起抓手
+        if !by_mouse {
+            hide_mark(&handle);
+        }
 
         // 先挂起 animating 标志，避免展开恢复尺寸时 WindowEvent::Resized 覆盖用户配置
         dock.animating.store(true, Ordering::SeqCst);
@@ -1262,9 +1316,15 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
         let start = slide_from(edge, home, slide_px, 1.0);
 
         show_main_without_stealing_focus(&win, start, outer_size, !by_mouse);
+        if by_mouse {
+            raise_mark(&handle);
+        }
         notify_frontend_dock(&win, edge, false);
-        glide(&handle, &win, edge, home, outer_size, slide_px, true, move |_, w| {
+        glide(&handle, &win, edge, home, outer_size, slide_px, true, move |app, w| {
             set_main_rect_no_activate(w, home, outer_size);
+            if by_mouse {
+                raise_mark(app);
+            }
         });
     });
 }
@@ -1482,6 +1542,7 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
 
     // 若因历史配置或新接副屏，当前吸附侧已变成两屏中间接缝，自动解除吸附避免窗口跨屏乱跑
     if is_inner_seam(edge, &area, &all) {
+        hide_mark(app);
         if let Ok(mut g) = dock.inner.lock() {
             g.edge = DockEdge::None;
             g.retracted = false;
@@ -1495,8 +1556,7 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
         return;
     }
 
-    // 3. 展开态：严丝合缝贴齐屏边并收起墨痕，不留多余空条；鼠标离开后再切回可拖动的屏边墨痕
-    hide_mark(app);
+    // 3. 展开态：清单严丝合缝贴齐屏边；鼠标在抓手上时抓手与清单并行显示，鼠标在清单上且不在抓手上时隐藏抓手
     let insets = window_frame_insets(&win);
     let bounds = padded_work(&area.work, insets);
     let (known, placed) = state
@@ -1525,9 +1585,18 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
         }
     }
 
-    // 鼠标挪开一会儿就缩回屏边墨痕；打字、模态弹窗或刚被非鼠标唤醒时不收
+    // 鼠标在抓手上：抓手浮在清单之上并行显示；离开抓手进入清单：立刻隐藏抓手；都离开后延迟收起清单只留抓手
     let pad = (6.0 * area.scale).round() as i32;
-    let inside = frame.contains(mx, my, pad);
+    let in_panel = frame.contains(mx, my, pad);
+    let viewer_open = crate::viewer::is_open(app);
+    let mark_box = mark_rect(edge, &area, along);
+    let mark_pad = if state.mark_shown.load(Ordering::SeqCst) {
+        (2.0 * area.scale).round() as i32
+    } else {
+        0
+    };
+    let on_mark = !viewer_open && mark_box.contains(mx, my, mark_pad);
+    let inside = in_panel || on_mark;
     let is_focused = win.is_focused().unwrap_or(false);
     let awaiting = state
         .inner
@@ -1540,7 +1609,13 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             g.await_entry
         })
         .unwrap_or(false);
-    let busy = (is_focused && editing) || is_main_modal_busy(&win) || crate::viewer::is_open(app);
+    let busy = (is_focused && editing) || is_main_modal_busy(&win) || viewer_open;
+
+    match expanded_mark_action(on_mark, in_panel, busy, awaiting) {
+        ExpandedMarkAction::Show => show_mark(app, edge, &area, along),
+        ExpandedMarkAction::Hide => hide_mark(app),
+        ExpandedMarkAction::Keep => {}
+    }
 
     let leave = dock
         .inner
@@ -1757,6 +1832,38 @@ mod tests {
         // 停靠在 Top 时两屏顶边都是外边缘，随鼠标平滑跟到右屏顶边
         let resolved_top = resolve_outer_area(DockEdge::Top, right_mon, &all, (2800, 500));
         assert_eq!(resolved_top.monitor, right_mon.monitor);
+    }
+
+    #[test]
+    fn expanded_mark_parallel_visibility_rules() {
+        // 鼠标在抓手上：无论是否同时在窗口框内，抓手与弹出窗口并行存在
+        assert_eq!(
+            expanded_mark_action(true, true, false, false),
+            ExpandedMarkAction::Show
+        );
+        assert_eq!(
+            expanded_mark_action(true, false, false, false),
+            ExpandedMarkAction::Show
+        );
+        // 鼠标离开抓手落在窗口内：抓手隐藏，不遮挡清单内容
+        assert_eq!(
+            expanded_mark_action(false, true, false, false),
+            ExpandedMarkAction::Hide
+        );
+        // 快捷键刚唤出或正在编辑/弹窗且鼠标不在抓手上：抓手隐藏
+        assert_eq!(
+            expanded_mark_action(false, false, true, false),
+            ExpandedMarkAction::Hide
+        );
+        assert_eq!(
+            expanded_mark_action(false, false, false, true),
+            ExpandedMarkAction::Hide
+        );
+        // 鼠标既不在抓手也不在窗口（等待 360ms 自动收起）：保持现状不闪隐再闪现
+        assert_eq!(
+            expanded_mark_action(false, false, false, false),
+            ExpandedMarkAction::Keep
+        );
     }
 
     #[test]

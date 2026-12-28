@@ -1,5 +1,5 @@
 //! macOS：贴边的 TODOT 收成屏边一小道墨痕。鼠标在哪块屏，墨痕就在哪块屏；碰一下，清单就在这块屏上紧贴屏边展开。
-//! 收起态下按住墨痕能拖着换地方，左、右、上三条边从头到尾都行；清单展开时收起墨痕、紧贴屏边不留缝隙。
+//! 鼠标停在抓手上时，抓手浮在展开的清单之上并行显示、随时可拖；鼠标移入清单后抓手自动隐藏；都移开后收起清单只留抓手。
 //! 两块屏中间那条接缝不算边，吸附、跟随、拖动都跳过它。Windows 的写法在 edge_win.rs，规矩一样。
 //! 全程用系统坐标（单位是点，y 轴朝上），不经过物理像素换算。
 
@@ -27,8 +27,8 @@ const DRAG_START: f64 = 4.0;
 const EDGE_STICK: f64 = 24.0;
 /// 鼠标在墨痕这么近的地方动着时看得勤一些，按下去才接得住
 const NEAR: f64 = 60.0;
-/// 鼠标停够这么久才算“碰一下”；两块屏之间路过不会误开，也留出按住抓手拖动的时间
-const DWELL: Duration = Duration::from_millis(320);
+/// 鼠标停够这么久才算“碰一下”；两块屏之间路过不会误开，展开后抓手仍保留在鼠标下随时可拖
+const DWELL: Duration = Duration::from_millis(160);
 /// 展开、收起时顺着屏边挪的一小段
 const SLIDE: f64 = 14.0;
 
@@ -96,6 +96,28 @@ fn pointer() -> (NSPoint, bool) {
 fn track_press(was_down: &mut bool, down: bool) -> bool {
     let prev = std::mem::replace(was_down, down);
     down && !prev
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpandedMarkAction {
+    Show,
+    Hide,
+    Keep,
+}
+
+fn expanded_mark_action(
+    on_mark: bool,
+    in_panel: bool,
+    busy: bool,
+    awaiting: bool,
+) -> ExpandedMarkAction {
+    if on_mark {
+        ExpandedMarkAction::Show
+    } else if in_panel || busy || awaiting {
+        ExpandedMarkAction::Hide
+    } else {
+        ExpandedMarkAction::Keep
+    }
 }
 
 fn contains(r: &NSRect, p: NSPoint, pad: f64) -> bool {
@@ -363,6 +385,19 @@ fn hide_mark(app: &tauri::AppHandle) {
     catch_clicks(app, false);
 }
 
+/// 清单展开时把仍可见的墨痕保持在清单之上
+fn raise_mark(app: &tauri::AppHandle) {
+    let shown = app
+        .try_state::<ManagedEdge>()
+        .is_some_and(|s| s.mark_shown.load(Ordering::SeqCst));
+    if !shown {
+        return;
+    }
+    if let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) {
+        with_window(&win, |ns_window, _| ns_window.orderFrontRegardless());
+    }
+}
+
 /// 鼠标在墨痕上时由它接着，免得拖它的同时拖到了底下的软件；挪开就放行
 fn catch_clicks(app: &tauri::AppHandle, on: bool) {
     let changed = app
@@ -613,17 +648,25 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
             let Some(area) = area_for_edge(edge, pointer().0, main_thread) else {
                 return;
             };
-            hide_mark(&handle);
+            if !by_mouse {
+                hide_mark(&handle);
+            }
             let home = panel_home(edge, &area, ns_window.frame().size, along);
             if !ns_window.isVisible() {
                 ns_window.setAlphaValue(0.0);
                 ns_window.setFrameOrigin(slide_from(edge, home, 1.0));
             }
             ns_window.orderFrontRegardless();
+            if by_mouse {
+                raise_mark(&handle);
+            }
             notify_frontend_dock(&win, edge, false);
-            glide(&handle, &win, edge, home, true, move |_, ns_window| {
+            glide(&handle, &win, edge, home, true, move |app, ns_window| {
                 ns_window.setAlphaValue(1.0);
                 ns_window.setFrameOrigin(home);
+                if by_mouse {
+                    raise_mark(app);
+                }
             });
         });
     });
@@ -815,6 +858,7 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             return;
         }
         if is_inner_seam(edge, &cur_screen, &all_screens) {
+            hide_mark(app);
             if let Ok(mut g) = dock.inner.lock() {
                 g.edge = DockEdge::None;
                 g.retracted = false;
@@ -830,8 +874,7 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             return;
         }
 
-        // 展开着：紧贴屏边并隐藏墨痕，不留空条；鼠标移开后再切回可拖动的屏边墨痕
-        hide_mark(app);
+        // 展开着：清单紧贴屏边；鼠标在抓手上时抓手与清单并行显示，鼠标在清单上且不在抓手上时隐藏抓手
         let (known, placed) = state
             .inner
             .lock()
@@ -846,8 +889,17 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             ns_window.setFrameOrigin(panel_home(edge, &area, frame.size, along));
         }
 
-        // 鼠标挪开一会儿就收；正在打字、开着系统对话框时不收
-        let inside = contains(&frame, mouse, 6.0);
+        // 鼠标在抓手上：抓手浮在清单之上并行显示；移入清单：隐藏抓手；都挪开一会儿后收起清单只留抓手
+        let in_panel = contains(&frame, mouse, 6.0);
+        let viewer_open = crate::viewer::is_open(app);
+        let mark_box = rect_at_edge(edge, &area, mark_size(edge), along, 0.0);
+        let mark_pad = if state.mark_shown.load(Ordering::SeqCst) {
+            2.0
+        } else {
+            0.0
+        };
+        let on_mark = !viewer_open && contains(&mark_box, mouse, mark_pad);
+        let inside = in_panel || on_mark;
         let is_key = ns_window.isKeyWindow();
         let awaiting = state
             .inner
@@ -860,7 +912,12 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
                 g.await_entry
             })
             .unwrap_or(false);
-        let busy = ns_window.attachedSheet().is_some() || (is_key && editing) || crate::viewer::is_open(app);
+        let busy = ns_window.attachedSheet().is_some() || (is_key && editing) || viewer_open;
+        match expanded_mark_action(on_mark, in_panel, busy, awaiting) {
+            ExpandedMarkAction::Show => show_mark(app, edge, &area, along),
+            ExpandedMarkAction::Hide => hide_mark(app),
+            ExpandedMarkAction::Keep => {}
+        }
         let leave = dock
             .inner
             .lock()
