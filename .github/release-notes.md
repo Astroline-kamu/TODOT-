@@ -1,4 +1,4 @@
-这一版补齐了 Windows 的屏边抓手、抽屉式滑出收起动画和铺满整屏体验，同时给记事本加上了自由贴图与全屏看图器，也新增了可自定义的全局唤出快捷键。
+这一版给待办加上了可配置的「完成验证 / 收尾确认」流程：勾选完成时不再一划了之，可以留下一句验证结论或贴一张截图凭证，真正把每件事收好尾。
 
 ### 下载
 
@@ -7,26 +7,18 @@
 
 两边的提示都是因为程序没有买开发者证书。
 
-从 0.2.0 升上来，先在托盘或菜单栏图标上右键退出旧的，再换成新的。待办、记事本和图片都还在。
+从 0.3.0 升上来，先在托盘或菜单栏图标上右键退出旧的，再换成新的。待办、记事本和图片都还在，数据库会自动无感升级。
 
 ### 新的
 
-- **Windows 屏边抓手与顺滑抽屉动画**：Windows 下贴边收起后也会留下屏边墨痕抓手，主窗口常驻系统托盘不再占任务栏页签。鼠标停在抓手上时抓手与展开的窗口并行显示，移入窗口后抓手轻柔滑回隐藏；面板沿屏边抽屉式滑出与收起，按住抓手可拖到左、右、上任意外边缘（自动跳过多屏中缝）。
-- **记事本自由贴图**：支持在记事本页面里直接粘贴、拖入或选择图片，自由拖动位置、拉角缩放，随所挂文字行一起移动并与文字共享撤销；复制或导出时自动转为 Markdown 链接，图片会随备份与数据目录一起迁移。
-- **统一全屏看图器**：待办附件和记事里的图片统一在全屏看图器中打开，支持缩放、拖拽查看。
-- **铺满整屏与自然拖拽还原**：支持一键铺满当前屏幕 / 还原，全屏下拖标题栏会自动缩回原窗口尺寸跟随鼠标，全屏下收起顶条也会保持对应宽度。
-- **全局唤出快捷键与自定义热键**：新增随时唤出 / 收起 TODOT 的全局快捷键，快速输入和唤出两组快捷键都可在设置里自由录制修改。
-
-### 改了的
-
-- 修复 Windows 体验全屏超时提醒弹窗及多次窗口操作后界面偶发卡死的问题。
-- 修复贴边窗口展开时靠边留空条，以及反复收起展开后窗口大小和位置漂移的问题。
-- 修复屏边抓手按住拖拽无响应的问题，并修正宽窗口下待办进度线与小舟对齐。
+- **完成前验证收尾弹窗**：勾选未完成待办（列表卡片、明细页右上角 `✓` 或收起顶条）时弹出收尾窗口，可填写验证结论，并支持拖拽、上传或 `Ctrl+V` 粘贴截图/文件作为凭证；支持 `Ctrl+Enter` 快速确认、`Esc` 取消。取消完成仍直接取消、不弹窗。
+- **设置页自由配置**：在 `VERIFY / 完成验证` 分区中可切换触发范围（**全部任务 / 仅重点任务 / 关闭**），以及是否要求**必须填写结论或附凭证**才允许完成。
+- **全链路留痕与单步撤销**：验证结论存为独立字段，在明细页、历史页卡片、全局搜索结果与每日导出文本中单独展示，凭证附件自动归档到该任务下；按 `Ctrl+Z` / 撤销可单步完整回滚完成态、验证结论、凭证附件和自动生成的下一期周期任务。
 
 ---
 
-This release brings the floating edge handle, smooth drawer-style slide animations, and tray-only mode to Windows, adds free-floating images to the notepad with a unified full-screen image viewer, and introduces fullscreen maximize plus customizable global shortcuts. The interface is in Chinese.
+This release adds a configurable completion verification workflow: marking a todo as done can now prompt a closure dialog to record a verification note and attach proof screenshots or files (drag-and-drop, file picker, or `Ctrl+V`). Scope (`All` / `Important only` / `Off`) and required-field checks are configurable in Settings, and verification notes appear in Detail view, History, Global Search, and Daily Export with single-step undo. The interface is in Chinese.
 
 - **Windows**: run `TODOT.exe`. If SmartScreen appears, choose More info → Run anyway.
 - **macOS**: open the `.dmg` and drag TODOT to Applications (Apple silicon and Intel). On first launch, go to System Settings → Privacy & Security and choose Open Anyway.
-- **Upgrading from 0.2.0**: quit the old copy from the tray or menu bar first. Your tasks, notes, and images stay intact.
+- **Upgrading from 0.3.0**: quit the old copy from the tray or menu bar first. Your data upgrades automatically in place.
