@@ -33,6 +33,8 @@ pub struct TodoItem {
     pub text: String,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub verify_note: String,
     pub created_at: String,
     #[serde(default)]
     pub created_date: String,
@@ -128,6 +130,12 @@ pub struct AppSettings {
     pub overdue_alert_enabled: bool,
     #[serde(default = "default_true")]
     pub overdue_alert_sound: bool,
+    /// 完成未完成待办时是否弹出验证收尾框："all"（全部）| "important"（仅重点）| "off"（关闭）
+    #[serde(default = "default_verify_mode")]
+    pub verify_on_complete: String,
+    /// 弹出验证收尾框时，是否必须填写验证结论或附凭证附件才允许确认完成
+    #[serde(default)]
+    pub verify_required: bool,
     #[serde(default = "default_true")]
     pub edge_dock_enabled: bool,
     #[serde(default = "default_dock_edge")]
@@ -178,6 +186,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_verify_mode() -> String {
+    "all".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -193,6 +205,8 @@ impl Default for AppSettings {
             window_keys: BTreeMap::new(),
             overdue_alert_enabled: true,
             overdue_alert_sound: true,
+            verify_on_complete: default_verify_mode(),
+            verify_required: false,
             edge_dock_enabled: true,
             dock_edge: default_dock_edge(),
             dock_along: None,
@@ -288,6 +302,7 @@ pub struct PendingAttachmentInput {
 pub struct UpdateItemPatch {
     pub text: Option<String>,
     pub notes: Option<String>,
+    pub verify_note: Option<String>,
     pub due_at: Option<String>,
     pub done: Option<bool>,
     pub important: Option<bool>,
@@ -436,6 +451,8 @@ pub struct UpdateSettingsPatch {
     pub window_keys: Option<BTreeMap<String, String>>,
     pub overdue_alert_enabled: Option<bool>,
     pub overdue_alert_sound: Option<bool>,
+    pub verify_on_complete: Option<String>,
+    pub verify_required: Option<bool>,
     pub edge_dock_enabled: Option<bool>,
     pub dock_edge: Option<String>,
     pub window_width: Option<f64>,

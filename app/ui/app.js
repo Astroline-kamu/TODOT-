@@ -53,6 +53,10 @@
   let mainDraftSaveTimer = null;
   let draggedId = null;
   let undoTimer = null;
+  let verifyModalItemId = null;
+  let verifyModalDefaultToast = '';
+  let verifyStagedAttachments = [];
+  let verifySubmitting = false;
 
   const $ = (id) => document.getElementById(id);
   const el = {
@@ -163,6 +167,9 @@
     setAlertToggle: $('setAlertToggle'),
     setAlertSoundToggle: $('setAlertSoundToggle'),
     btnPreviewAlert: $('btnPreviewAlert'),
+    setVerifyStatus: $('setVerifyStatus'),
+    setVerifyModeSeg: $('setVerifyModeSeg'),
+    setVerifyRequiredToggle: $('setVerifyRequiredToggle'),
     setWinSizeMeta: $('setWinSizeMeta'),
     setThemeSeg: $('setThemeSeg'),
     setPinToggle: $('setPinToggle'),
@@ -195,6 +202,9 @@
     detailWhenNote: $('detailWhenNote'),
     detailNotes: $('detailNotes'),
     detailNotesLen: $('detailNotesLen'),
+    detailVerifyBlock: $('detailVerifyBlock'),
+    detailVerifyNote: $('detailVerifyNote'),
+    detailVerifyLen: $('detailVerifyLen'),
     detailImageDropzone: $('detailImageDropzone'),
     detailImageCount: $('detailImageCount'),
     btnPasteAttach: $('btnPasteAttach'),
@@ -206,6 +216,23 @@
     btnDetailNextBar: $('btnDetailNextBar'),
     detailNextTitle: $('detailNextTitle'),
 
+
+    verifyModal: $('verifyModal'),
+    verifyBackdrop: $('verifyBackdrop'),
+    verifyCard: $('verifyCard'),
+    verifyReqBadge: $('verifyReqBadge'),
+    btnVerifyClose: $('btnVerifyClose'),
+    verifyTaskTitle: $('verifyTaskTitle'),
+    verifyNoteInput: $('verifyNoteInput'),
+    verifyDropzone: $('verifyDropzone'),
+    btnVerifyPaste: $('btnVerifyPaste'),
+    btnVerifyPickFile: $('btnVerifyPickFile'),
+    verifyAttachList: $('verifyAttachList'),
+    verifyDropHint: $('verifyDropHint'),
+    verifyFileInput: $('verifyFileInput'),
+    verifyErrorHint: $('verifyErrorHint'),
+    btnVerifyCancel: $('btnVerifyCancel'),
+    btnVerifyConfirm: $('btnVerifyConfirm'),
 
     undoBar: $('undoBar'),
     undoText: $('undoText'),
@@ -490,6 +517,13 @@
 
   async function ingestPreparedAttachments(list, targetMode = 'auto') {
     if (!list || !list.length) return;
+    if (targetMode === 'verify' || (targetMode === 'auto' && Boolean(verifyModalItemId))) {
+      verifyStagedAttachments.push(...list);
+      renderVerifyAttachments();
+      el.verifyErrorHint.classList.add('hidden');
+      showUndo(`已添加 ${list.length} 个验证凭证`, false);
+      return;
+    }
     const isDetailTarget = targetMode === 'detail' || (targetMode === 'auto' && Boolean(activeDetailId));
 
     if (isDetailTarget && activeDetailId) {
@@ -606,6 +640,7 @@
     const numStr = !item.done && options.showIndex !== false ? `<span class="item-index">${pad2(idx + 1)}</span>` : '';
     const ti = getItemTimeInfo(item);
     const hasNotes = Boolean(item.notes && item.notes.trim());
+    const verifyText = (item.verifyNote || '').trim();
     const imgCount = Array.isArray(item.images) ? item.images.length : 0;
     const fileCount = Array.isArray(item.files) ? item.files.length : 0;
     const recurLbl = recurrenceLabel(item.recurrence);
@@ -613,6 +648,9 @@
       ? highlightText(item.text, options.highlightTerms)
       : escapeHtml(item.text);
     const snippetHtml = options.snippetHtml || '';
+    const verifyPreviewHtml = options.showVerify && verifyText && !snippetHtml
+      ? `<div class="item-verify-preview" title="验证结果：${escapeHtml(verifyText)}"><span class="item-verify-tag">验证</span>${escapeHtml(verifyText.replace(/\s+/g, ' '))}</div>`
+      : '';
     const dateBadge = options.showDateBadge && cDate
       ? `<span class="search-date-tag" title="创建日期 ${escapeHtml(cDate)}">${escapeHtml(cDate === today ? '今天' : cDate.slice(5).replace('-', '.'))}</span>`
       : '';
@@ -629,6 +667,7 @@
         <div class="todo-main">
           <span class="todo-text">${item.done ? `<span class="ink-line">${titleHtml}</span>` : titleHtml}</span>
           ${snippetHtml}
+          ${verifyPreviewHtml}
           <div class="todo-subline">
             ${dateBadge}
             ${carry ? `<span class="sub-carry-tag">遗留${carryDays}天</span>` : ''}
@@ -636,6 +675,7 @@
             <span class="sub-time" title="创建时间">${escapeHtml(ti.createdShort)}</span>
             ${item.dueAt ? `<span class="sub-sep">→</span><span class="sub-time ${ti.overdue ? 'is-overdue' : 'is-scheduled'}" title="预计截止">${escapeHtml(ti.dueShort)}</span>` : ''}
             ${ti.completedShort ? `<span class="sub-time is-completed" title="完成时间">✓ ${escapeHtml(ti.completedShort)}</span>` : ''}
+            ${verifyText ? `<span class="sub-verify-badge" title="验证结果：${escapeHtml(verifyText)}">已验</span>` : ''}
             ${hasNotes ? `<span class="sub-badge" title="包含明细">≡</span>` : ''}
             ${imgCount > 0 ? `<span class="sub-badge" title="包含 ${imgCount} 张图片">◫ ${imgCount}</span>` : ''}
             ${fileCount > 0 ? `<span class="sub-badge" title="包含 ${fileCount} 个文件">▤ ${fileCount}</span>` : ''}
@@ -837,6 +877,16 @@
     }
     el.detailNotesLen.textContent = `${(item.notes || '').length} 字`;
 
+    const verifyNote = item.verifyNote || '';
+    const showVerifyBlock = Boolean(item.done || verifyNote.trim());
+    el.detailVerifyBlock.classList.toggle('hidden', !showVerifyBlock);
+    if (showVerifyBlock) {
+      if (switchedItem || document.activeElement !== el.detailVerifyNote) {
+        el.detailVerifyNote.value = verifyNote;
+      }
+      el.detailVerifyLen.textContent = `${verifyNote.length} 字`;
+    }
+
     if (switchedItem) openWhen('');
     const effectiveDue = item.dueAt || defaultDueValue();
     detailTimePicker?.setValue(effectiveDue);
@@ -929,6 +979,21 @@
         return `<div class="search-snippet"><span class="search-snippet-kind">明细</span>${highlightText(excerpt, terms)}</div>`;
       }
     }
+    const verify = String(item.verifyNote || '').replace(/\s+/g, ' ').trim();
+    if (verify) {
+      const low = verify.toLowerCase();
+      let firstIdx = -1;
+      for (const t of terms) {
+        const idx = low.indexOf(t);
+        if (idx !== -1 && (firstIdx === -1 || idx < firstIdx)) firstIdx = idx;
+      }
+      if (firstIdx !== -1) {
+        const start = Math.max(0, firstIdx - 14);
+        const end = Math.min(verify.length, start + 52);
+        const excerpt = `${start > 0 ? '…' : ''}${verify.slice(start, end)}${end < verify.length ? '…' : ''}`;
+        return `<div class="search-snippet"><span class="search-snippet-kind">验证</span>${highlightText(excerpt, terms)}</div>`;
+      }
+    }
     return '';
   }
 
@@ -946,6 +1011,7 @@
       const haystack = [
         item.text || '',
         item.notes || '',
+        item.verifyNote || '',
         item.createdDate || '',
         item.dueAt || '',
         item.completedDate || '',
@@ -1370,6 +1436,18 @@
     el.setAlertSoundToggle.textContent = alertSound ? '已开启' : '静音';
     el.setAlertSoundToggle.disabled = !alertOn;
 
+    const verifyMode = ['all', 'important', 'off'].includes(s.verifyOnComplete) ? s.verifyOnComplete : 'all';
+    const verifyReq = Boolean(s.verifyRequired);
+    el.setVerifyStatus.textContent =
+      verifyMode === 'off' ? '已关闭' : verifyMode === 'important' ? '仅重点任务' : '全部任务';
+    el.setVerifyStatus.className = `block-meta ${verifyMode !== 'off' ? 'is-ok' : ''}`;
+    el.setVerifyModeSeg.querySelectorAll('[data-verify-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.verifyMode === verifyMode);
+    });
+    el.setVerifyRequiredToggle.classList.toggle('active', verifyReq);
+    el.setVerifyRequiredToggle.textContent = verifyReq ? '必填' : '选填';
+    el.setVerifyRequiredToggle.disabled = verifyMode === 'off';
+
     el.setThemeSeg.querySelectorAll('[data-set-theme]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.setTheme === s.theme);
     });
@@ -1624,7 +1702,7 @@
       });
 
     el.historyItemList.innerHTML = dayItems.length
-      ? dayItems.map((it, idx) => itemHtml(it, idx, { showIndex: false, draggable: false })).join('')
+      ? dayItems.map((it, idx) => itemHtml(it, idx, { showIndex: false, draggable: false, showVerify: true })).join('')
       : `<div class="empty-tip" style="padding:36px 12px"><p class="empty-title">当日暂无任务记录</p></div>`;
   }
 
@@ -2112,7 +2190,7 @@
       if (isTypingIn(e.target)) store.setDockEditing(true).catch(() => {});
     });
     document.addEventListener('focusout', () => {
-      setTimeout(() => store.setDockEditing(isTypingIn(document.activeElement)).catch(() => {}), 30);
+      setTimeout(() => store.setDockEditing(Boolean(verifyModalItemId) || isTypingIn(document.activeElement)).catch(() => {}), 30);
     });
     document.documentElement.addEventListener('mouseenter', () => {
       store.setDockHover(true).catch(() => {});
@@ -2674,8 +2752,204 @@
       }
     });
 
+    el.setVerifyModeSeg.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-verify-mode]');
+      if (!btn) return;
+      const mode = btn.dataset.verifyMode;
+      if (!['all', 'important', 'off'].includes(mode)) return;
+      state = await store.updateSettings({ verifyOnComplete: mode });
+      render();
+    });
+
+    el.setVerifyRequiredToggle.addEventListener('click', async () => {
+      const next = !Boolean(state.settings.verifyRequired);
+      state = await store.updateSettings({ verifyRequired: next });
+      render();
+    });
+
+    function shouldPromptVerify(item) {
+      if (!item || item.done) return false;
+      const mode = (state && state.settings && state.settings.verifyOnComplete) || 'all';
+      if (mode === 'off') return false;
+      if (mode === 'important') return Boolean(item.important);
+      return true;
+    }
+
+    function renderVerifyAttachments() {
+      const has = verifyStagedAttachments.length > 0;
+      el.verifyAttachList.classList.toggle('hidden', !has);
+      el.verifyDropHint.classList.toggle('hidden', has);
+      if (!has) {
+        el.verifyAttachList.innerHTML = '';
+        return;
+      }
+      el.verifyAttachList.innerHTML = verifyStagedAttachments
+        .map(
+          (att, idx) => `
+          <span class="qa-attach-chip" title="${escapeHtml(att.name)}">
+            ${att.kind === 'image' && att.dataUrl
+              ? `<img class="qa-attach-thumb" src="${att.dataUrl}" data-verify-pic="${idx}" title="看大图" alt="" />`
+              : `<span class="qa-attach-ext">${escapeHtml(getExtLabel(att.name))}</span>`}
+            <span class="qa-attach-name">${escapeHtml(att.name)}</span>
+            <button type="button" class="qa-attach-rm" data-verify-rm="${idx}" title="移除">×</button>
+          </span>
+        `
+        )
+        .join('');
+    }
+
+    async function openVerifyModal(id, defaultToast = '') {
+      const item = state && state.items.find((x) => x.id === id);
+      if (!item) return;
+      if (state.settings && state.settings.shaded) {
+        state = await store.updateSettings({ shaded: false });
+        render();
+      }
+      verifyModalItemId = id;
+      verifyModalDefaultToast = defaultToast;
+      verifyStagedAttachments = [];
+      verifySubmitting = false;
+
+      const req = Boolean(state.settings && state.settings.verifyRequired);
+      el.verifyReqBadge.textContent = req ? '必填' : '选填';
+      el.verifyReqBadge.classList.toggle('is-req', req);
+      el.verifyTaskTitle.textContent = item.text || '';
+      el.verifyNoteInput.value = item.verifyNote || '';
+      el.verifyErrorHint.textContent = '';
+      el.verifyErrorHint.classList.add('hidden');
+      el.btnVerifyConfirm.disabled = false;
+      renderVerifyAttachments();
+
+      el.verifyModal.classList.remove('hidden');
+      store.setDockEditing(true).catch(() => {});
+      requestAnimationFrame(() => {
+        el.verifyNoteInput.focus();
+        const len = el.verifyNoteInput.value.length;
+        el.verifyNoteInput.setSelectionRange(len, len);
+      });
+    }
+
+    function closeVerifyModal() {
+      if (!verifyModalItemId && el.verifyModal.classList.contains('hidden')) return;
+      verifyModalItemId = null;
+      verifyModalDefaultToast = '';
+      verifyStagedAttachments = [];
+      verifySubmitting = false;
+      el.verifyModal.classList.add('hidden');
+      el.verifyNoteInput.value = '';
+      el.verifyErrorHint.textContent = '';
+      el.verifyErrorHint.classList.add('hidden');
+      el.verifyDropzone.classList.remove('drag-hover');
+      renderVerifyAttachments();
+      store.setDockEditing(isTypingIn(document.activeElement)).catch(() => {});
+    }
+
+    async function submitVerifyModal() {
+      if (!verifyModalItemId || verifySubmitting) return;
+      const note = (el.verifyNoteInput.value || '').trim();
+      const req = Boolean(state && state.settings && state.settings.verifyRequired);
+      if (req && !note && verifyStagedAttachments.length === 0) {
+        el.verifyErrorHint.textContent = '已开启必填校验：请填写验证结论或添加凭证附件后再确认完成';
+        el.verifyErrorHint.classList.remove('hidden');
+        el.verifyNoteInput.focus();
+        return;
+      }
+
+      verifySubmitting = true;
+      el.btnVerifyConfirm.disabled = true;
+      const targetId = verifyModalItemId;
+      const defaultToast = verifyModalDefaultToast;
+      const prev = state && state.items.find((x) => x.id === targetId);
+      const prevSpawnedId = prev ? prev.recurrenceSpawnedId || '' : '';
+      const payload = verifyStagedAttachments.map(toBackendPayload);
+
+      try {
+        state = await store.completeWithVerify(targetId, note, payload);
+        closeVerifyModal();
+        render();
+        if (historyOpen) refreshReviewAnalytics(reviewRangeDays);
+
+        if (prev && prev.recurrence) {
+          const updated = state.items.find((x) => x.id === targetId);
+          const newSpawnId = updated ? updated.recurrenceSpawnedId || '' : '';
+          if (newSpawnId && newSpawnId !== prevSpawnedId) {
+            const spawned = state.items.find((x) => x.id === newSpawnId);
+            const dueLabel = spawned && spawned.dueAt ? formatCompactDateTime(spawned.dueAt) : '下一期';
+            lastDeletedTagId = null;
+            showUndo(`已完成并收尾 · 已自动生成下一期（${dueLabel}）`);
+            return;
+          }
+        }
+        lastDeletedTagId = null;
+        showUndo(note || payload.length ? '已完成并记录验证结果' : (defaultToast || '已完成'));
+      } catch (err) {
+        verifySubmitting = false;
+        el.btnVerifyConfirm.disabled = false;
+        el.verifyErrorHint.textContent = String(err.message || err || '完成收尾失败');
+        el.verifyErrorHint.classList.remove('hidden');
+      }
+    }
+
+    el.verifyBackdrop.addEventListener('click', closeVerifyModal);
+    el.btnVerifyClose.addEventListener('click', closeVerifyModal);
+    el.btnVerifyCancel.addEventListener('click', closeVerifyModal);
+    el.btnVerifyConfirm.addEventListener('click', submitVerifyModal);
+
+    el.verifyNoteInput.addEventListener('input', () => {
+      if (!el.verifyErrorHint.classList.contains('hidden')) {
+        el.verifyErrorHint.classList.add('hidden');
+      }
+    });
+    el.verifyNoteInput.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        submitVerifyModal();
+      }
+    });
+
+    el.btnVerifyPickFile.addEventListener('click', () => el.verifyFileInput.click());
+    el.verifyFileInput.addEventListener('change', async (e) => {
+      await handleBrowserFiles(e.target.files, 'verify');
+      el.verifyFileInput.value = '';
+    });
+    el.btnVerifyPaste.addEventListener('click', async () => {
+      const ok = await pasteFromNativeClipboard('verify');
+      if (!ok) showUndo('剪贴板中没有可粘贴的图片或文件', false);
+    });
+    el.verifyDropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      el.verifyDropzone.classList.add('drag-hover');
+    });
+    el.verifyDropzone.addEventListener('dragleave', () => {
+      el.verifyDropzone.classList.remove('drag-hover');
+    });
+    el.verifyDropzone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      el.verifyDropzone.classList.remove('drag-hover');
+      await handleBrowserFiles(e.dataTransfer?.files, 'verify');
+    });
+    el.verifyAttachList.addEventListener('click', (e) => {
+      const drop = (att) => {
+        verifyStagedAttachments = verifyStagedAttachments.filter((a) => a !== att);
+        renderVerifyAttachments();
+      };
+      const rmBtn = e.target.closest('[data-verify-rm]');
+      if (rmBtn) {
+        drop(verifyStagedAttachments[Number(rmBtn.dataset.verifyRm)]);
+        return;
+      }
+      const pic = e.target.closest('[data-verify-pic]');
+      if (!pic) return;
+      const att = verifyStagedAttachments[Number(pic.dataset.verifyPic)];
+      store.viewImage(att, () => drop(att)).catch(() => showUndo('打不开看图窗口', false));
+    });
+
     async function handleToggleDoneWithFeedback(id, defaultToast = '') {
       const prev = state && state.items.find((x) => x.id === id);
+      if (shouldPromptVerify(prev)) {
+        await openVerifyModal(id, defaultToast);
+        return;
+      }
       const prevSpawnedId = prev ? prev.recurrenceSpawnedId || '' : '';
       const wasUndone = Boolean(prev && !prev.done);
       state = await store.toggleDone(id);
@@ -2987,6 +3261,19 @@
       flushPendingDetailEdit();
     });
 
+    el.detailVerifyNote.addEventListener('input', () => {
+      if (!activeDetailId) return;
+      const val = el.detailVerifyNote.value;
+      el.detailVerifyLen.textContent = `${val.length} 字`;
+      const cur = state && state.items.find((x) => x.id === activeDetailId);
+      if (cur) cur.verifyNote = val;
+      scheduleDetailEdit(activeDetailId, { verifyNote: val });
+    });
+
+    el.detailVerifyNote.addEventListener('blur', () => {
+      flushPendingDetailEdit();
+    });
+
     window.addEventListener('beforeunload', () => {
       flushPendingDetailEdit();
     });
@@ -3024,7 +3311,7 @@
     });
 
     document.addEventListener('paste', async (e) => {
-      if (settingsOpen || notesOpen) return;
+      if (!verifyModalItemId && (settingsOpen || notesOpen)) return;
       if (document.activeElement === el.setDbDirInput || document.activeElement === el.searchInput) return;
 
       const cd = e.clipboardData;
@@ -3042,7 +3329,7 @@
 
       const plainText = cd?.getData('text/plain') || '';
       const hasFilesType = Array.from(cd?.types || []).includes('Files');
-      const targetMode = activeDetailId ? 'detail' : 'main';
+      const targetMode = verifyModalItemId ? 'verify' : activeDetailId ? 'detail' : 'main';
 
       // 纯文本粘贴直接交由输入框原生处理，零延迟
       if (dtFiles.length === 0 && !hasFilesType && plainText) {
@@ -3064,7 +3351,9 @@
           plainText &&
           (document.activeElement === el.addInput ||
             document.activeElement === el.detailTitle ||
-            document.activeElement === el.detailNotes)
+            document.activeElement === el.detailNotes ||
+            document.activeElement === el.detailVerifyNote ||
+            document.activeElement === el.verifyNoteInput)
         ) {
           document.execCommand('insertText', false, plainText);
         }
@@ -3157,6 +3446,32 @@
     document.addEventListener('keydown', async (e) => {
       if (recordingKey) {
         await recordKey(e);
+        return;
+      }
+
+      if (verifyModalItemId) {
+        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          closeVerifyModal();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault();
+          await submitVerifyModal();
+          return;
+        }
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          !e.altKey &&
+          !e.shiftKey &&
+          e.key.toLowerCase() === 'v' &&
+          !isTypingIn(e.target) &&
+          store.isNative()
+        ) {
+          e.preventDefault();
+          const ok = await pasteFromNativeClipboard('verify');
+          if (!ok) showUndo('剪贴板中没有可粘贴的图片或文件', false);
+        }
         return;
       }
 
@@ -3335,6 +3650,15 @@
   window.__todotSyncState = function (nextState) {
     if (!nextState) return;
     state = nextState;
+    if (verifyModalItemId) {
+      const cur = (state.items || []).find((x) => x.id === verifyModalItemId);
+      if (!cur || cur.done) {
+        verifyModalItemId = null;
+        verifyStagedAttachments = [];
+        verifySubmitting = false;
+        el.verifyModal.classList.add('hidden');
+      }
+    }
     render();
   };
 

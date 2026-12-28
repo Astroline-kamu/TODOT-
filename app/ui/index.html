@@ -301,6 +301,19 @@
           ></textarea>
         </div>
 
+        <div class="detail-block verify-detail-block hidden" id="detailVerifyBlock">
+          <div class="block-head">
+            <span class="block-label">VERIFY / 验证结果</span>
+            <span class="block-meta" id="detailVerifyLen">0 字</span>
+          </div>
+          <textarea
+            id="detailVerifyNote"
+            class="detail-notes detail-verify-notes"
+            rows="3"
+            placeholder="补充验证结论、产出链接或收尾说明，输入即自动保存..."
+          ></textarea>
+        </div>
+
         <div class="detail-block" id="detailImageDropzone">
           <div class="block-head">
             <span class="block-label">ATTACH / 图片与文件</span>
@@ -499,6 +512,31 @@
 
         <div class="detail-block">
           <div class="block-head">
+            <span class="block-label">VERIFY / 完成验证</span>
+            <span class="block-meta" id="setVerifyStatus">全部任务</span>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">完成前弹出收尾确认</span>
+            <div class="set-seg" id="setVerifyModeSeg">
+              <button type="button" class="set-seg-btn" data-verify-mode="all">全部</button>
+              <button type="button" class="set-seg-btn" data-verify-mode="important">仅重点</button>
+              <button type="button" class="set-seg-btn" data-verify-mode="off">关闭</button>
+            </div>
+          </div>
+
+          <div class="set-option-row">
+            <span class="set-option-label">必须填写结论或附件</span>
+            <button type="button" class="set-toggle-btn" id="setVerifyRequiredToggle">选填</button>
+          </div>
+
+          <p class="setting-note">
+            勾选完成未完成待办时弹出收尾窗口，记录验证结论或粘贴截图凭证，并自动归档到明细、历史与每日导出；取消勾选不弹窗。
+          </p>
+        </div>
+
+        <div class="detail-block">
+          <div class="block-head">
             <span class="block-label">DISPLAY / 窗口外观</span>
             <span class="block-meta" id="setWinSizeMeta">340 × 580</span>
           </div>
@@ -577,6 +615,54 @@
       <button type="button" role="menuitem" data-pick="copy"><b>复制</b></button>
       <button type="button" role="menuitem" data-pick="cut"><b>剪切</b></button>
       <button type="button" role="menuitem" data-pick="drop"><b>删除</b></button>
+    </div>
+
+    <!-- 完成收尾：验证结果确认弹窗 -->
+    <div class="verify-modal hidden" id="verifyModal" role="dialog" aria-modal="true" aria-labelledby="verifyModalTitle">
+      <div class="verify-backdrop" id="verifyBackdrop"></div>
+      <div class="verify-card" id="verifyCard">
+        <div class="verify-head">
+          <div class="verify-head-left">
+            <span class="block-label" id="verifyModalTitle">VERIFY / 完成收尾</span>
+            <span class="verify-req-badge" id="verifyReqBadge">选填</span>
+          </div>
+          <button type="button" class="hdr-btn verify-close-btn" id="btnVerifyClose" title="取消 (Esc)">×</button>
+        </div>
+
+        <div class="verify-task-preview" id="verifyTaskTitle"></div>
+
+        <div class="verify-field">
+          <textarea
+            id="verifyNoteInput"
+            class="verify-textarea"
+            rows="4"
+            placeholder="记录验证结果、产出链接或收尾说明（支持 Ctrl+V 粘贴截图/文件）..."
+          ></textarea>
+        </div>
+
+        <div class="verify-attach-box" id="verifyDropzone">
+          <div class="verify-attach-head">
+            <span class="verify-attach-label">凭证附件</span>
+            <div class="verify-attach-btns">
+              <button type="button" class="mini-paste-btn" id="btnVerifyPaste" title="粘贴剪贴板里的截图或文件">粘贴</button>
+              <button type="button" class="mini-paste-btn" id="btnVerifyPickFile" title="选择本地图片或文件">上传</button>
+            </div>
+          </div>
+          <div class="verify-attach-list hidden" id="verifyAttachList"></div>
+          <p class="verify-drop-hint" id="verifyDropHint">可拖拽图片 / 文件到此，或直接 Ctrl+V 粘贴</p>
+          <input type="file" id="verifyFileInput" multiple class="hidden" />
+        </div>
+
+        <p class="verify-error hidden" id="verifyErrorHint"></p>
+
+        <div class="verify-footer">
+          <span class="verify-shortcut-hint">Ctrl+↵ 确认 · Esc 取消</span>
+          <div class="verify-footer-actions">
+            <button type="button" class="verify-cancel-btn" id="btnVerifyCancel">取消</button>
+            <button type="button" class="verify-confirm-btn" id="btnVerifyConfirm">确认完成</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 轻量撤销条 -->

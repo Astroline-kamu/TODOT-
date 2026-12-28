@@ -104,6 +104,10 @@
       return invoke('toggle_done', { id });
     }
 
+    async completeWithVerify(id, verifyNote = '', attachments = []) {
+      return invoke('complete_item_with_verify', { id, verifyNote, attachments });
+    }
+
     async toggleImportant(id) {
       return invoke('toggle_important', { id });
     }

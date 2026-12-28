@@ -296,6 +296,7 @@ mod tests {
             id: id.to_string(),
             text: format!("Task {}", id),
             notes: String::new(),
+            verify_note: String::new(),
             created_at: "2026-12-25T09:00".to_string(),
             created_date: "2026-12-25".to_string(),
             due_at: due_at.to_string(),

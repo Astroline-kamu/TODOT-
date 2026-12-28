@@ -1180,9 +1180,37 @@ fn update_item(
 }
 
 #[tauri::command]
-fn toggle_done(store: State<'_, ManagedStore>, id: String) -> Result<AppStateData, String> {
-    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-    guard.toggle_done(&id)
+fn toggle_done(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    id: String,
+) -> Result<AppStateData, String> {
+    let next = {
+        let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.toggle_done(&id)?
+    };
+    dock::refresh_edge_mark(&app);
+    Ok(next)
+}
+
+#[tauri::command]
+fn complete_item_with_verify(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    id: String,
+    verify_note: Option<String>,
+    attachments: Option<Vec<PendingAttachmentInput>>,
+) -> Result<AppStateData, String> {
+    let next = {
+        let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.complete_item_with_verify(
+            &id,
+            verify_note.unwrap_or_default(),
+            attachments.unwrap_or_default(),
+        )?
+    };
+    dock::refresh_edge_mark(&app);
+    Ok(next)
 }
 
 #[tauri::command]
@@ -2685,6 +2713,7 @@ pub fn run() {
             add_attachments,
             update_item,
             toggle_done,
+            complete_item_with_verify,
             toggle_important,
             remove_item,
             reorder_items,

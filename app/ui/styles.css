@@ -3047,3 +3047,276 @@ html[data-theme="ceramic"] {
 
 .todo-widget.is-shaded .undo-bar { bottom: 6px; }
 .undo-btn { color: #8AB4C8; font-weight: 600; padding: 2px 6px; }
+
+/* ==========================================================================
+   完成收尾：验证结果弹窗与卡片/明细展示
+   ========================================================================== */
+.verify-detail-block {
+  border-left: 2px solid var(--done);
+}
+
+.detail-verify-notes {
+  min-height: 68px;
+}
+
+.sub-verify-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: 2px;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--done);
+  background: rgba(111, 158, 128, 0.14);
+  border: 1px solid rgba(111, 158, 128, 0.28);
+}
+
+.item-verify-preview {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-sub);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.item-verify-tag {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 4px;
+  border-radius: 2px;
+  font-size: 10.5px;
+  color: var(--done);
+  background: rgba(111, 158, 128, 0.14);
+  border: 1px solid rgba(111, 158, 128, 0.25);
+  vertical-align: 1px;
+}
+
+.verify-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.verify-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(9, 11, 14, 0.56);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+html[data-theme="ceramic"] .verify-backdrop {
+  background: rgba(28, 30, 33, 0.26);
+}
+
+.verify-card {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 400px;
+  max-height: calc(100% - 12px);
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  animation: verifyPop 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes verifyPop {
+  from { opacity: 0; transform: translateY(6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.verify-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.verify-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.verify-req-badge {
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 3px;
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.verify-req-badge.is-req {
+  color: var(--signal-ink);
+  background: var(--signal-soft);
+  border-color: var(--signal-line);
+}
+
+.verify-close-btn {
+  width: 24px;
+  height: 24px;
+  font-size: 15px;
+}
+
+.verify-task-preview {
+  padding: 7px 9px;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.verify-textarea {
+  width: 100%;
+  min-height: 86px;
+  max-height: 180px;
+  resize: vertical;
+  padding: 8px 9px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  outline: none;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.verify-textarea:focus {
+  border-color: var(--accent);
+}
+
+.verify-attach-box {
+  padding: 8px 9px;
+  border-radius: 4px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.verify-attach-box.drag-hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.verify-attach-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.verify-attach-label {
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.verify-attach-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.verify-attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.verify-drop-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.verify-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--signal-ink);
+}
+
+.verify-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.verify-shortcut-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.verify-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.verify-cancel-btn,
+.verify-confirm-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  transition: all 0.12s;
+}
+
+.verify-cancel-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  color: var(--text-sub);
+}
+
+.verify-cancel-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.verify-confirm-btn {
+  border: 1px solid var(--done);
+  background: var(--done);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.verify-confirm-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.verify-confirm-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

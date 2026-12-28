@@ -261,6 +261,7 @@ fn create_seed_state() -> AppStateData {
             id: new_id("t"),
             text: "历史遗留示例：补全接口压测报告并归档".to_string(),
             notes: "这是一条前天创建但尚未完成的遗留任务，每天会自动展示在顶部「遗留未完成」区块，直到勾选完成。".to_string(),
+            verify_note: String::new(),
             created_at: d2_create.clone(),
             created_date: date_part(&d2_create),
             due_at: d2_due,
@@ -279,6 +280,7 @@ fn create_seed_state() -> AppStateData {
             id: new_id("t"),
             text: "欢迎使用 TODOT 桌面清单".to_string(),
             notes: "支持在主输入框或明细页直接 Ctrl+V / Cmd+V 粘贴剪贴板里的截图和本地文件。".to_string(),
+            verify_note: String::new(),
             created_at: now_str.clone(),
             created_date: today.clone(),
             due_at: default_due_str(),
@@ -297,6 +299,7 @@ fn create_seed_state() -> AppStateData {
             id: new_id("t"),
             text: "下班顺路买牛奶和咖啡豆".to_string(),
             notes: String::new(),
+            verify_note: String::new(),
             created_at: now_str.clone(),
             created_date: today.clone(),
             due_at: default_due_str(),
@@ -315,6 +318,7 @@ fn create_seed_state() -> AppStateData {
             id: new_id("t"),
             text: "昨日已完成示例：核对本地 SQLite 存储结构".to_string(),
             notes: "可在底部「历史」页面按天回看每一天的创建、完成与遗留统计。".to_string(),
+            verify_note: "已核对 WAL 模式与历史日志表，重启读写正常。".to_string(),
             created_at: d1_create.clone(),
             created_date: date_part(&d1_create),
             due_at: d1_due,
@@ -366,6 +370,7 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
             id                    TEXT PRIMARY KEY,
             text                  TEXT NOT NULL,
             notes                 TEXT NOT NULL DEFAULT '',
+            verify_note           TEXT NOT NULL DEFAULT '',
             due_at                TEXT NOT NULL DEFAULT '',
             created_at            TEXT NOT NULL,
             created_date          TEXT NOT NULL DEFAULT '',
@@ -463,6 +468,10 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
         (
             "recurrence_spawned_id",
             "ALTER TABLE items ADD COLUMN recurrence_spawned_id TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "verify_note",
+            "ALTER TABLE items ADD COLUMN verify_note TEXT NOT NULL DEFAULT ''",
         ),
     ] {
         if !table_has_column(&conn, "items", col)? {
@@ -672,7 +681,7 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
     {
         let mut stmt = conn
             .prepare(
-                "SELECT id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id
+                "SELECT id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id, verify_note
                  FROM items
                  WHERE deleted_at = ''
                  ORDER BY sort_order ASC",
@@ -690,6 +699,7 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                     id,
                     text: row.get(1)?,
                     notes: row.get(2)?,
+                    verify_note: row.get(14)?,
                     due_at: row.get(3)?,
                     created_date: if created_date_raw.is_empty() {
                         date_part(&created_at)
@@ -753,6 +763,10 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                 "hotkeyMigratedCtrlSpace" => hotkey_migrated_ctrl_space = v == "1",
                 "overdueAlertEnabled" => settings.overdue_alert_enabled = v != "false",
                 "overdueAlertSound" => settings.overdue_alert_sound = v != "false",
+                "verifyOnComplete" if matches!(v.as_str(), "all" | "important" | "off") => {
+                    settings.verify_on_complete = v;
+                }
+                "verifyRequired" => settings.verify_required = v == "true",
                 "edgeDockEnabled" => settings.edge_dock_enabled = v != "false",
                 "dockAlong" => settings.dock_along = v.parse().ok().filter(|a| (0.0..=1.0).contains(a)),
                 "dockEdge" if matches!(v.as_str(), "none" | "left" | "right" | "top") => {
@@ -839,11 +853,12 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
     {
         let mut item_stmt = tx
             .prepare(
-                "INSERT INTO items (id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '', ?9, ?10, ?11, ?12, ?13)
+                "INSERT INTO items (id, text, notes, verify_note, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT(id) DO UPDATE SET
                    text = excluded.text,
                    notes = excluded.notes,
+                   verify_note = excluded.verify_note,
                    due_at = excluded.due_at,
                    created_at = excluded.created_at,
                    created_date = excluded.created_date,
@@ -897,6 +912,7 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
                     item.id,
                     item.text,
                     item.notes,
+                    item.verify_note,
                     item.due_at,
                     item.created_at,
                     item.created_date,
@@ -970,6 +986,8 @@ fn save_settings_in_tx(tx: &rusqlite::Transaction<'_>, s: &AppSettings) -> Resul
         ),
         ("overdueAlertEnabled", s.overdue_alert_enabled.to_string()),
         ("overdueAlertSound", s.overdue_alert_sound.to_string()),
+        ("verifyOnComplete", s.verify_on_complete.clone()),
+        ("verifyRequired", s.verify_required.to_string()),
         ("edgeDockEnabled", s.edge_dock_enabled.to_string()),
         ("dockEdge", s.dock_edge.clone()),
         (
@@ -1170,20 +1188,22 @@ impl TodoStorage {
                     "UPDATE items SET
                        text = ?1,
                        notes = ?2,
-                       due_at = ?3,
-                       created_at = ?4,
-                       created_date = ?5,
-                       completed_at = ?6,
-                       completed_date = ?7,
-                       done = ?8,
-                       important = ?9,
-                       sort_order = ?10,
-                       recurrence = ?11,
-                       recurrence_spawned_id = ?12
-                     WHERE id = ?13 AND deleted_at = ''",
+                       verify_note = ?3,
+                       due_at = ?4,
+                       created_at = ?5,
+                       created_date = ?6,
+                       completed_at = ?7,
+                       completed_date = ?8,
+                       done = ?9,
+                       important = ?10,
+                       sort_order = ?11,
+                       recurrence = ?12,
+                       recurrence_spawned_id = ?13
+                     WHERE id = ?14 AND deleted_at = ''",
                     params![
                         item.text,
                         item.notes,
+                        item.verify_note,
                         item.due_at,
                         item.created_at,
                         item.created_date,
@@ -1645,6 +1665,7 @@ impl TodoStorage {
             id: id.clone(),
             text: clean,
             notes: clean_notes,
+            verify_note: String::new(),
             created_date: date_part(&now_str),
             created_at: now_str,
             due_at: final_due.clone(),
@@ -1764,6 +1785,12 @@ impl TodoStorage {
                     mutated = true;
                 }
             }
+            if let Some(verify_note) = patch.verify_note {
+                if item.verify_note != verify_note {
+                    item.verify_note = verify_note;
+                    mutated = true;
+                }
+            }
             if let Some(due_at) = patch.due_at {
                 if item.due_at != due_at {
                     due_changed_to = Some(due_at.clone());
@@ -1852,6 +1879,7 @@ impl TodoStorage {
             id: next_id.clone(),
             text: src.text,
             notes: src.notes,
+            verify_note: String::new(),
             created_date: date_part(&now_str),
             created_at: now_str,
             due_at: next_due.clone(),
@@ -1869,8 +1897,8 @@ impl TodoStorage {
 
         self.conn
             .execute(
-                "INSERT INTO items (id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', '', '', 0, ?7, ?8, ?9, '')",
+                "INSERT INTO items (id, text, notes, verify_note, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
+                 VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, '', '', '', 0, ?7, ?8, ?9, '')",
                 params![
                     next_item.id,
                     next_item.text,
@@ -1921,6 +1949,105 @@ impl TodoStorage {
         if let Some(event_type) = ev {
             append_event(&self.conn, id, event_type, "");
             if event_type == "completed" && self.spawn_next_recurrence_if_needed(id)?.is_some() {
+                res = self.state.clone();
+            }
+        }
+        Ok(res)
+    }
+
+    /// 带着验证结果与可选凭证附件原子完成一条待办（单步记入撤销栈，撤销时同时回滚完成状态、验证结论与凭证附件）
+    pub fn complete_item_with_verify(
+        &mut self,
+        id: &str,
+        verify_note: String,
+        attachments: Vec<PendingAttachmentInput>,
+    ) -> Result<AppStateData, String> {
+        let clean_note = verify_note.trim().to_string();
+        if self.state.settings.verify_required && clean_note.is_empty() && attachments.is_empty() {
+            return Err("请填写验证结果或添加凭证附件后再确认完成".to_string());
+        }
+        if !self.state.items.iter().any(|x| x.id == id) {
+            return Err("未找到对应的待办条目".to_string());
+        }
+
+        let mut new_imgs = Vec::new();
+        let mut new_files = Vec::new();
+        for att in &attachments {
+            let (img_opt, file_opt) = self.materialize_attachment(att)?;
+            if let Some(img) = img_opt {
+                new_imgs.push(img);
+            }
+            if let Some(f) = file_opt {
+                new_files.push(f);
+            }
+        }
+
+        self.remember_undo();
+        if !new_imgs.is_empty() || !new_files.is_empty() {
+            let tx = self
+                .conn
+                .transaction()
+                .map_err(|e| format!("开启验证附件事务失败: {}", e))?;
+            {
+                let mut img_stmt = tx
+                    .prepare(
+                        "INSERT INTO item_images (id, item_id, name, file_name, mime, added_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    )
+                    .map_err(|e| e.to_string())?;
+                for img in &new_imgs {
+                    img_stmt
+                        .execute(params![
+                            img.id,
+                            id,
+                            img.name,
+                            img.file_name,
+                            img.mime,
+                            img.added_at,
+                        ])
+                        .map_err(|e| e.to_string())?;
+                }
+                let mut file_stmt = tx
+                    .prepare(
+                        "INSERT INTO item_files (id, item_id, name, file_name, mime, size_bytes, added_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    )
+                    .map_err(|e| e.to_string())?;
+                for f in &new_files {
+                    file_stmt
+                        .execute(params![
+                            f.id,
+                            id,
+                            f.name,
+                            f.file_name,
+                            f.mime,
+                            f.size_bytes as i64,
+                            f.added_at,
+                        ])
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            tx.commit()
+                .map_err(|e| format!("提交验证附件事务失败: {}", e))?;
+        }
+
+        let mut became_done = false;
+        if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
+            item.verify_note = clean_note.clone();
+            item.images.extend(new_imgs);
+            item.files.extend(new_files);
+            if !item.done {
+                item.done = true;
+                let now_str = now_local_str();
+                item.completed_date = date_part(&now_str);
+                item.completed_at = now_str;
+                became_done = true;
+            }
+        }
+        let mut res = self.persist_single_item_by_id(id, true)?;
+        if became_done {
+            append_event(&self.conn, id, "completed", &clean_note);
+            if self.spawn_next_recurrence_if_needed(id)?.is_some() {
                 res = self.state.clone();
             }
         }
@@ -2066,6 +2193,14 @@ impl TodoStorage {
         }
         if let Some(v) = patch.overdue_alert_sound {
             self.state.settings.overdue_alert_sound = v;
+        }
+        if let Some(mode) = patch.verify_on_complete {
+            if matches!(mode.as_str(), "all" | "important" | "off") {
+                self.state.settings.verify_on_complete = mode;
+            }
+        }
+        if let Some(v) = patch.verify_required {
+            self.state.settings.verify_required = v;
         }
         if let Some(v) = patch.edge_dock_enabled {
             self.state.settings.edge_dock_enabled = v;
@@ -2877,6 +3012,19 @@ pub fn format_daily_text_from_items(items: &[TodoItem], target_date: &str, expor
                 }
             }
 
+            let verify = it.verify_note.trim();
+            if !verify.is_empty() {
+                buf.push_str("   验证：");
+                for (li, line) in verify.lines().enumerate() {
+                    if li == 0 {
+                        buf.push_str(line);
+                        buf.push('\n');
+                    } else {
+                        buf.push_str(&format!("         {}\n", line));
+                    }
+                }
+            }
+
             if !it.images.is_empty() || !it.files.is_empty() {
                 let mut parts = Vec::new();
                 if !it.images.is_empty() {
@@ -2911,6 +3059,7 @@ mod export_tests {
             id: id.to_string(),
             text: text.to_string(),
             notes: if id == "2" { "步骤一\n步骤二".to_string() } else { String::new() },
+            verify_note: if id == "3" { "线上回归通过\n已同步群里".to_string() } else { String::new() },
             created_at: c_at.to_string(),
             created_date: date_part(c_at),
             due_at: due.to_string(),
@@ -2942,6 +3091,8 @@ mod export_tests {
         assert!(txt.contains("步骤一"));
         assert!(txt.contains("【当日已完成】(1)"));
         assert!(txt.contains("完成于 11:20"));
+        assert!(txt.contains("验证：线上回归通过"));
+        assert!(txt.contains("         已同步群里"));
     }
 
     #[test]
@@ -3012,6 +3163,7 @@ mod export_tests {
                 id: "t_inc_1".to_string(),
                 text: "原标题".to_string(),
                 notes: "原明细".to_string(),
+                verify_note: String::new(),
                 created_at: "2026-12-26T09:00".to_string(),
                 created_date: "2026-12-26".to_string(),
                 due_at: "2026-12-26T17:30".to_string(),
@@ -3063,6 +3215,7 @@ mod export_tests {
                 UpdateItemPatch {
                     text: Some("增量新标题".to_string()),
                     notes: Some("增量新明细\n第二行".to_string()),
+                    verify_note: None,
                     due_at: None,
                     done: None,
                     important: Some(true),
@@ -3271,6 +3424,7 @@ mod export_tests {
                 UpdateItemPatch {
                     text: None,
                     notes: None,
+                    verify_note: None,
                     due_at: None,
                     done: None,
                     important: Some(true),
@@ -3393,6 +3547,7 @@ mod export_tests {
                     id: "rv_1".to_string(),
                     text: "准时完成的任务".to_string(),
                     notes: String::new(),
+                    verify_note: String::new(),
                     created_at: format!("{}T09:00", today_str),
                     created_date: today_str.clone(),
                     due_at: format!("{}T17:30", today_str),
@@ -3411,6 +3566,7 @@ mod export_tests {
                     id: "rv_2".to_string(),
                     text: "超时完成的任务".to_string(),
                     notes: String::new(),
+                    verify_note: String::new(),
                     created_at: format!("{}T09:00", yest_str),
                     created_date: yest_str.clone(),
                     due_at: format!("{}T12:00", yest_str),
@@ -3460,5 +3616,97 @@ mod export_tests {
 
         drop(storage);
         let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn complete_with_verify_saves_note_attachments_recurrence_and_single_step_undo() {
+        let dir = std::env::temp_dir().join(format!("todot_verify_test_{}", new_id("dir")));
+        let (images_dir, files_dir, drafts_dir) = ensure_subfolders(&dir).unwrap();
+        let db_file = dir.join(DB_FILENAME);
+        let conn = open_and_init_db(&db_file).unwrap();
+        let mut storage = TodoStorage {
+            bootstrap_file: dir.join("bootstrap.txt"),
+            data_dir: dir.clone(),
+            db_file: db_file.clone(),
+            images_dir,
+            files_dir,
+            drafts_dir,
+            conn,
+            state: AppStateData {
+                items: Vec::new(),
+                daily_logs: Vec::new(),
+                settings: AppSettings::default(),
+            },
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
+        };
+
+        let st = storage
+            .add_item_with_attachments(
+                "周报汇总".to_string(),
+                "整理本周进度".to_string(),
+                "2026-12-28T17:30".to_string(),
+                vec![],
+                true,
+                "weekly",
+            )
+            .unwrap();
+        let item_id = st.items[0].id.clone();
+
+        // 开启必填校验时，空结论且无附件必须被拦截
+        storage
+            .update_settings(UpdateSettingsPatch {
+                verify_on_complete: Some("important".to_string()),
+                verify_required: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        let err = storage
+            .complete_item_with_verify(&item_id, "   ".to_string(), vec![])
+            .unwrap_err();
+        assert!(err.contains("验证结果"));
+
+        // 填入验证结论 + 凭证文件后原子完成，并生成下一期（下一期 verify_note 必须为空）
+        let proof = PendingAttachmentInput {
+            kind: "file".to_string(),
+            name: "report.txt".to_string(),
+            mime: "text/plain".to_string(),
+            source_path: None,
+            data_url: Some(format!("data:text/plain;base64,{}", BASE64.encode(b"verified ok"))),
+        };
+        let done_st = storage
+            .complete_item_with_verify(&item_id, "已发出并核对所有数据".to_string(), vec![proof])
+            .unwrap();
+        assert_eq!(done_st.items.len(), 2);
+        let finished = done_st.items.iter().find(|x| x.id == item_id).unwrap();
+        assert!(finished.done);
+        assert_eq!(finished.verify_note, "已发出并核对所有数据");
+        assert_eq!(finished.files.len(), 1);
+        let spawned = done_st
+            .items
+            .iter()
+            .find(|x| x.id == finished.recurrence_spawned_id)
+            .unwrap();
+        assert!(!spawned.done);
+        assert!(spawned.verify_note.is_empty());
+
+        // 重载数据库确认 verify_note 与配置均完整持久化
+        let reloaded = load_state_from_db(&storage.conn).unwrap();
+        assert_eq!(reloaded.settings.verify_on_complete, "important");
+        assert!(reloaded.settings.verify_required);
+        let reloaded_item = reloaded.items.iter().find(|x| x.id == item_id).unwrap();
+        assert_eq!(reloaded_item.verify_note, "已发出并核对所有数据");
+        assert_eq!(reloaded_item.files.len(), 1);
+
+        // 单步撤销同时回滚完成态、验证结论、凭证附件及自动生成的下一期
+        let undone = storage.undo().unwrap().unwrap();
+        assert_eq!(undone.state.items.len(), 1);
+        let reverted = &undone.state.items[0];
+        assert!(!reverted.done);
+        assert!(reverted.verify_note.is_empty());
+        assert!(reverted.files.is_empty());
+
+        drop(storage);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
