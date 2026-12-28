@@ -103,10 +103,43 @@ pub fn put_top_left(win: &WebviewWindow, x: f64, y: f64, points: bool) {
 /// 左上角在 (x, y)（从顶边往下量）的窗口，标题栏露在 `frame` 这块屏上时，换成系统坐标
 fn corner_on(frame: &NSRect, primary_height: f64, width: f64, x: f64, y: f64) -> Option<NSPoint> {
     let top = primary_height - y;
+    title_on(frame, x, top, width).then(|| NSPoint::new(x, top))
+}
+
+/// 上边缘在 `top`（系统坐标）的窗口，标题栏在 `frame` 这块屏上够不够得着
+fn title_on(frame: &NSRect, x: f64, top: f64, width: f64) -> bool {
     let (left, bottom) = (frame.origin.x, frame.origin.y);
-    let seen = (x + width - 80.0 >= left && x + 80.0 <= left + frame.size.width)
-        && (top - 40.0 >= bottom && top <= bottom + frame.size.height + 40.0);
-    seen.then(|| NSPoint::new(x, top))
+    (x + width - 80.0 >= left && x + 80.0 <= left + frame.size.width)
+        && (top - 40.0 >= bottom && top <= bottom + frame.size.height + 40.0)
+}
+
+pub fn frame(win: &WebviewWindow) -> Option<NSRect> {
+    let mut frame = None;
+    with_window(win, |ns_window, _| frame = Some(ns_window.frame()));
+    frame
+}
+
+/// 铺满窗口所在的那块屏，让开菜单栏和程序坞
+pub fn fill(win: &WebviewWindow) {
+    with_window(win, |ns_window, main_thread| {
+        let screen = ns_window.screen().or_else(|| NSScreen::mainScreen(main_thread));
+        if let Some(screen) = screen {
+            ns_window.setFrame_display_animate(screen.visibleFrame(), true, true);
+        }
+    });
+}
+
+/// 把窗口放回 `frame`；标题栏落不到任何一块屏上时返回 false
+pub fn put_frame(win: &WebviewWindow, frame: NSRect) -> bool {
+    let mut seen = false;
+    with_window(win, |ns_window, main_thread| {
+        ns_window.setFrame_display_animate(frame, true, true);
+        let top = frame.origin.y + frame.size.height;
+        seen = NSScreen::screens(main_thread)
+            .iter()
+            .any(|s| title_on(&s.frame(), frame.origin.x, top, frame.size.width));
+    });
+    seen
 }
 
 /// 铺满整块屏，并抬到菜单栏和程序坞上面

@@ -17,6 +17,8 @@
   /* 毛笔字只给正文用，不小于 14px；小号说明字仍走 --font-ui。所有字都不小于 11px，普通屏上再小就糊了 */
   --font-brush: "LXGW WenKai", "霞鹜文楷", "LXGW WenKai Screen", "Palatino", "Palatino Linotype", "Kaiti SC", "STKaiti", "KaiTi", serif;
 
+  --column: 960px;                         /* 正文最宽排到这儿，窗口再宽就居中 */
+
   --mist-qing: 18px;
   --mist-dan: 9px;
   --mist-zhong: 4px;
@@ -233,43 +235,19 @@ html[data-platform="mac"][data-theme="ceramic"] {
   display: none;
 }
 
-.todo-widget.is-maximized {
-  border-radius: 0;
-  border: none;
-}
-
+/* 铺满只是窗口变大，界面还是这一份：is-maximized 只管按钮图标，和此刻做不了的事（拖窗口、拉四角）。
+   宽窄怎么排一律看窗口有多宽，写在各自的规则里 */
 .todo-widget.is-maximized .widget-header {
   cursor: default;
 }
 
-#btnMaximize .icon-restore {
-  display: none;
-}
-
+#btnMaximize .icon-restore,
 .todo-widget.is-maximized #btnMaximize .icon-max {
   display: none;
 }
 
 .todo-widget.is-maximized #btnMaximize .icon-restore {
   display: block;
-}
-
-/* 全屏模式居中阅读列：背景山水与顶底栏铺满整屏，正文区保持克制舒适的阅读宽度 */
-.todo-widget.is-maximized .search-bar,
-.todo-widget.is-maximized .add-wrap {
-  width: min(960px, calc(100% - 24px));
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.todo-widget.is-maximized .list-scroll,
-.todo-widget.is-maximized .detail-scroll,
-.todo-widget.is-maximized .notes-tag-bar,
-.todo-widget.is-maximized .notes-editor {
-  width: 100%;
-  max-width: 960px;
-  margin-left: auto;
-  margin-right: auto;
 }
 
 /* 屏幕边缘吸附收起态：在露出的 10px 边缘留一道墨痕当把手 */
@@ -531,7 +509,8 @@ html[data-platform="mac"][data-theme="ceramic"] {
    视图一：极简清单主视图
    ========================================================================== */
 .search-bar {
-  margin: 10px 12px 6px;
+  width: min(var(--column), 100% - 24px);
+  margin: 10px auto 6px;
   border-radius: 4px;
   background: var(--surface-input);
   border: 1px solid var(--accent);
@@ -699,7 +678,8 @@ html[data-platform="mac"][data-theme="ceramic"] {
   --danger: #E58A72;
 
   position: relative;
-  margin: 10px 12px 8px;
+  width: min(var(--column), 100% - 24px);
+  margin: 10px auto 8px;
   border-radius: 4px;
   color: var(--text);
   background: var(--wash-nong);
@@ -1268,6 +1248,9 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .list-scroll {
   flex: 1;
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
   min-height: 0;
   overflow-y: auto;
   padding: 2px 12px 14px;
@@ -1717,6 +1700,9 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .detail-scroll {
   flex: 1;
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
   min-height: 0;
   overflow-y: auto;
   padding: 10px 14px 14px;
@@ -2110,6 +2096,9 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 }
 
 .notes-tag-bar {
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -2243,6 +2232,9 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .notes-editor {
   flex: 1;
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
   min-height: 0;
   color: var(--text);
 }
@@ -3032,6 +3024,8 @@ html[data-theme="ceramic"] {
   left: 12px;
   right: 12px;
   bottom: 42px;
+  max-width: var(--column);
+  margin-inline: auto;
   z-index: 30;
   display: flex;
   align-items: center;

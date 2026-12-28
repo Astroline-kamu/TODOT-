@@ -53,7 +53,7 @@ All changes MUST uphold these three foundational requirements:
 - **Backend Incremental SQLite Mutations**:
   - Single-record edits (`update_item`, `toggle_done`, `toggle_important`, `snooze_item`, `tag_notes`, single settings keys) MUST execute targeted SQL (`UPDATE ... WHERE id = ?`) instead of calling full-database rewrite `save_state_to_db()`.
   - Only recompute `daily_logs` when date/completion/due state actually changes (`done` or `due_at` mutated), NOT on title/notes/important edits.
-  - Reserve full-state rewrite `save_state_to_db()` strictly for initial seeding, directory migration, and full-snapshot `undo()`.
+  - Reserve full-state rewrite `save_state_to_db()` strictly for initial seeding, directory migration, and full-snapshot `undo()` (which brings back items only: settings such as pin, theme and window size stay as they are now).
   - Never lose data on shutdown: keep SQLite WAL enabled, preserve soft-deleted rows (`deleted_at`) & event telemetry (`item_events`), and execute `PRAGMA wal_checkpoint(TRUNCATE)` on clean exit (`RunEvent::Exit` and tray Quit).
 
 ---
@@ -66,6 +66,10 @@ All changes MUST uphold these three foundational requirements:
   - Cinnabar (`--signal`) is reserved for important, overdue and the seal in the header. Use `--signal-ink` when it colours text; `--signal` is for shapes.
   - Motion answers what the user did (drop = new, stroke = done, seal = important, wash = deleted) and must respect `prefers-reduced-motion`.
   - Only the scene moves by itself (`ink-live.js`: the hills sliding left without end, nearer layers faster; two layers of ripples on the water; mist; the rower on each item's time line; passing geese), drawn at 12 frames a second, 4 when nobody is at the window (the frame rate may change, the speed must not: slow and constant), and stopped whenever the list is not visible. Measure CPU before adding anything that moves continuously. Each hill image is a scroll whose left and right ends join; the four lengths differ (`--w` in `ink.css`, repeated in `ink-live.js`) so the same view rarely comes round. Replace one only with another seamless image. `spotlight.css` and `alert.css` show a still piece of the same scrolls.
+- **One view, one window**: maximize, pin, collapse and resize change the window, never the interface.
+  - Each window action has one function in `lib.rs` (`pin_window`, `resize_window`, `shade_window`, `fill_screen`). Change settings through `change_settings`, which touches only what differs: pinning never resizes, changing theme never moves the window.
+  - `fill_screen` is the only way in and out of maximized, and `ManagedDock` holds the only flag for it. Never save the window's place or size while it is set.
+  - Layout follows the window's width (`--column`), not its state. `.is-maximized` may only swap the button icon and switch off what cannot be done then (dragging, corner resize).
 - **Typography**: `LXGW WenKai` (`霞鹜文楷`) for UI/body text, `LXGW WenKai Mono` (`霞鹜文楷等宽`) for timestamps, counters, and telemetry.
 - **Themes**: Dual theme via `html[data-theme]`: `ceramic` = 宣纸 (light), `graphite` = 夜墨 (dark, mountains inverted like a rubbing). The stored values keep their original names so existing databases stay valid. Every new view or component MUST support both themes cleanly.
 - **Time UX**:

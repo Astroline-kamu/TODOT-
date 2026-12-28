@@ -1375,9 +1375,17 @@ impl TodoStorage {
         self.state.clone()
     }
 
+    pub fn settings(&self) -> &AppSettings {
+        &self.state.settings
+    }
+
+    /// 退回上一步。只退待办，设置留着现在的：撤一条待办，不该把后来点的置顶、改的窗口大小也撤掉
     pub fn undo(&mut self) -> Result<Option<UndoResult>, String> {
         if let Some(prev) = self.undo_stack.pop_back() {
-            self.state = prev;
+            self.state = AppStateData {
+                settings: std::mem::take(&mut self.state.settings),
+                ..prev
+            };
             let state = self.persist()?;
             Ok(Some(UndoResult {
                 state,
@@ -3069,10 +3077,19 @@ mod export_tests {
         assert_eq!(storage.state.items.len(), 18);
         assert_eq!(storage.undo_stack.len(), MAX_UNDO_STEPS);
 
+        // 撤的是待办，后来改的设置不跟着退
+        storage
+            .update_settings(UpdateSettingsPatch {
+                always_on_top: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+
         for step in 1..=MAX_UNDO_STEPS {
             let res = storage.undo().unwrap().expect("undo step should exist");
             assert_eq!(res.state.items.len(), 18 - step);
             assert_eq!(res.remaining, MAX_UNDO_STEPS - step);
+            assert!(!res.state.settings.always_on_top);
         }
         assert!(storage.undo().unwrap().is_none());
 

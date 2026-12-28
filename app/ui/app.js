@@ -14,7 +14,6 @@
   let storageInfo = null;
   let hotkeyInfo = null;
   let autostartEnabled = false;
-  let isMaximized = false;
   let detailSaveTimer = null;
   let pendingDetailPatch = null; // { id, text?, notes? }
   let recordingKey = '';
@@ -48,7 +47,8 @@
   let detailWhenOpen = '';
   let qaStagedAttachments = [];
   let qaExpanded = false;
-  let qaCompactInputWidth = 188;
+  let qaFormWidth = 314;
+  let qaInputGap = 126; // 单行时，字能占的宽比整条输入框窄多少
   let qaMeasureCtx = null;
   let mainDraftSaveTimer = null;
   let draggedId = null;
@@ -695,10 +695,11 @@
   function syncAddInputMode() {
     const val = el.addInput.value || '';
     const hasNewline = val.includes('\n');
+    if (el.addForm.clientWidth) qaFormWidth = el.addForm.clientWidth;
     if (!qaExpanded && el.addInput.clientWidth > 80) {
-      qaCompactInputWidth = el.addInput.clientWidth;
+      qaInputGap = qaFormWidth - el.addInput.clientWidth;
     }
-    const compactInnerW = Math.max(140, qaCompactInputWidth);
+    const compactInnerW = Math.max(140, qaFormWidth - qaInputGap);
 
     let nextExpanded = qaExpanded;
     if (!val) {
@@ -1982,7 +1983,7 @@
   function bindEvents() {
     // 顶部栏原生拖拽窗口；双击顶部栏空白处切换全屏铺满 / 还原
     el.header.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || e.target.closest('button') || e.detail >= 2 || isMaximized) return;
+      if (e.button !== 0 || e.target.closest('button') || e.detail >= 2) return;
       store.startDrag().catch(() => {});
     });
 
@@ -3045,6 +3046,8 @@
       await triggerUndoAction();
     });
 
+    window.addEventListener('resize', () => syncAddInputMode());
+
     window.addEventListener('blur', () => {
       flushActiveNoteNow();
       if (recordingKey) {
@@ -3190,15 +3193,11 @@
     el.widget.classList.toggle('dock-top', edge === 'top');
   };
 
-  // 供全屏铺满 / 还原命令同步按钮图标与宽屏布局态
+  // 窗口铺满或还原了。这里只换按钮，排版跟着窗口宽度自己走
   window.__todotMaximizeState = function (maximized) {
-    isMaximized = Boolean(maximized);
-    el.widget.classList.toggle('is-maximized', isMaximized);
-    if (el.btnMaximize) {
-      el.btnMaximize.classList.toggle('active', isMaximized);
-      el.btnMaximize.title = isMaximized ? '还原窗口大小 (F11)' : '全屏铺满窗口 (F11)';
-    }
-    syncAddInputMode();
+    el.widget.classList.toggle('is-maximized', maximized);
+    el.btnMaximize.classList.toggle('active', maximized);
+    el.btnMaximize.title = maximized ? '还原窗口大小 (F11)' : '全屏铺满窗口 (F11)';
   };
 
   // 供原生缩放事件同步设置页尺寸读数
