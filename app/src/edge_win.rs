@@ -56,8 +56,9 @@ impl WinRect {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct MonitorArea {
+    monitor: WinRect,
     work: WinRect,
     scale: f64,
 }
@@ -109,6 +110,12 @@ extern "system" {
     fn GetAsyncKeyState(vkey: i32) -> i16;
     fn MonitorFromPoint(pt: POINT, dw_flags: u32) -> isize;
     fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
+    fn EnumDisplayMonitors(
+        hdc: isize,
+        lprc_clip: *const RECT,
+        lpfn_enum: unsafe extern "system" fn(isize, isize, *mut RECT, isize) -> i32,
+        dw_data: isize,
+    ) -> i32;
     fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MONITORINFO) -> i32;
     fn GetWindowRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
     fn SetWindowPos(
@@ -227,8 +234,15 @@ fn monitor_area_from_handle(hmon: isize) -> Option<MonitorArea> {
             dw_flags: 0,
         };
         if GetMonitorInfoW(hmon, &mut info) != 0 {
+            let m = info.rc_monitor;
             let r = info.rc_work;
             return Some(MonitorArea {
+                monitor: WinRect {
+                    left: m.left,
+                    top: m.top,
+                    right: m.right,
+                    bottom: m.bottom,
+                },
                 work: WinRect {
                     left: r.left,
                     top: r.top,
@@ -240,6 +254,102 @@ fn monitor_area_from_handle(hmon: isize) -> Option<MonitorArea> {
         }
     }
     None
+}
+
+fn all_monitor_areas() -> Vec<MonitorArea> {
+    unsafe extern "system" fn enum_cb(
+        hmon: isize,
+        _hdc: isize,
+        _rc: *mut RECT,
+        lparam: isize,
+    ) -> i32 {
+        let list = &mut *(lparam as *mut Vec<MonitorArea>);
+        if let Some(area) = monitor_area_from_handle(hmon) {
+            list.push(area);
+        }
+        1
+    }
+
+    let mut list = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            0,
+            std::ptr::null(),
+            enum_cb,
+            &mut list as *mut Vec<MonitorArea> as isize,
+        );
+    }
+    list
+}
+
+const SEAM_GAP_PX: i32 = 16;
+
+fn spans_overlap(a0: i32, a1: i32, b0: i32, b1: i32) -> bool {
+    a0.max(b0) + SEAM_GAP_PX < a1.min(b1)
+}
+
+/// 判断 `target` 的某条边是不是与另一块屏幕相邻的共享内接缝（用完整屏幕物理框判断，不受任务栏缩进影响）
+fn is_inner_seam(edge: DockEdge, target: &MonitorArea, all: &[MonitorArea]) -> bool {
+    if edge == DockEdge::None || all.len() <= 1 {
+        return false;
+    }
+    let a = target.monitor;
+    all.iter().any(|other| {
+        let b = other.monitor;
+        if b == a {
+            return false;
+        }
+        match edge {
+            DockEdge::Left => {
+                (b.right - a.left).abs() <= SEAM_GAP_PX && spans_overlap(a.top, a.bottom, b.top, b.bottom)
+            }
+            DockEdge::Right => {
+                (b.left - a.right).abs() <= SEAM_GAP_PX && spans_overlap(a.top, a.bottom, b.top, b.bottom)
+            }
+            DockEdge::Top => {
+                (b.bottom - a.top).abs() <= SEAM_GAP_PX && spans_overlap(a.left, a.right, b.left, b.right)
+            }
+            DockEdge::None => false,
+        }
+    })
+}
+
+/// 仅允许吸附到多屏外轮廓上的真实外边缘；两屏中间的共享接缝绝不触发吸附
+fn detect_snap_edge(frame: &WinRect, area: &MonitorArea, all: &[MonitorArea]) -> DockEdge {
+    let snap_px = (SNAP_LOGICAL * area.scale).round() as i32;
+    let candidates = [
+        (DockEdge::Left, frame.left <= area.work.left + snap_px),
+        (DockEdge::Right, frame.right >= area.work.right - snap_px),
+        (DockEdge::Top, frame.top <= area.work.top + snap_px),
+    ];
+    for (edge, near) in candidates {
+        if near && !is_inner_seam(edge, area, all) {
+            return edge;
+        }
+    }
+    DockEdge::None
+}
+
+/// 为屏边墨痕挑选落脚屏幕：当前屏该侧是外边缘就跟过去，若是两屏中间接缝则稳稳留在最近的外边缘屏上
+fn resolve_outer_area(
+    edge: DockEdge,
+    preferred: MonitorArea,
+    all: &[MonitorArea],
+    cursor: (i32, i32),
+) -> MonitorArea {
+    if !is_inner_seam(edge, &preferred, all) {
+        return preferred;
+    }
+    all.iter()
+        .copied()
+        .filter(|m| !is_inner_seam(edge, m, all))
+        .min_by_key(|m| {
+            let (cx, cy) = m.work.center();
+            let dx = (cx - cursor.0) as i64;
+            let dy = (cy - cursor.1) as i64;
+            dx * dx + dy * dy
+        })
+        .unwrap_or(preferred)
 }
 
 fn area_under_point(x: i32, y: i32) -> Option<MonitorArea> {
@@ -662,9 +772,15 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
         };
         hide_mark(&handle);
 
-        let area = cursor_and_lbutton()
-            .and_then(|(x, y, _)| area_under_point(x, y))
-            .or_else(|| area_for_window(&win));
+        let all = all_monitor_areas();
+        let cursor_pt = cursor_and_lbutton().map(|(x, y, _)| (x, y));
+        let area = cursor_pt
+            .and_then(|(x, y)| area_under_point(x, y))
+            .or_else(|| area_for_window(&win))
+            .map(|a| {
+                let pt = cursor_pt.unwrap_or_else(|| a.work.center());
+                resolve_outer_area(edge, a, &all, pt)
+            });
         let Some(area) = area else {
             let _ = win.show();
             return;
@@ -672,12 +788,17 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
 
         let cur_scale = win.scale_factor().unwrap_or(area.scale).max(0.5);
         let cur_size = win.outer_size().ok();
-        let win_w = cur_size
+        let raw_w = cur_size
             .map(|s| ((s.width as f64 / cur_scale) * area.scale).round() as i32)
             .unwrap_or((340.0 * area.scale).round() as i32);
-        let win_h = cur_size
+        let raw_h = cur_size
             .map(|s| ((s.height as f64 / cur_scale) * area.scale).round() as i32)
             .unwrap_or((580.0 * area.scale).round() as i32);
+        let win_w = raw_w.clamp(300, area.work.width().max(300));
+        let win_h = raw_h.clamp(88, area.work.height().max(88));
+        if (cur_scale - area.scale).abs() > 0.01 || raw_w > area.work.width() || raw_h > area.work.height() {
+            let _ = win.set_size(PhysicalSize::new(win_w as u32, win_h as u32));
+        }
 
         let home_rect = rect_at_edge(edge, &area.work, win_w, win_h, along);
         let home = (home_rect.left, home_rect.top);
@@ -755,9 +876,15 @@ fn place_mark(app: &tauri::AppHandle, edge: DockEdge) {
         .try_state::<ManagedEdge>()
         .and_then(|s| s.inner.lock().ok().and_then(|g| g.along))
         .unwrap_or(0.5);
-    let area = cursor_and_lbutton()
-        .and_then(|(x, y, _)| area_under_point(x, y))
-        .or_else(|| app.get_webview_window("main").and_then(|w| area_for_window(&w)));
+    let all = all_monitor_areas();
+    let cursor_pt = cursor_and_lbutton().map(|(x, y, _)| (x, y));
+    let area = cursor_pt
+        .and_then(|(x, y)| area_under_point(x, y))
+        .or_else(|| app.get_webview_window("main").and_then(|w| area_for_window(&w)))
+        .map(|a| {
+            let pt = cursor_pt.unwrap_or_else(|| a.work.center());
+            resolve_outer_area(edge, a, &all, pt)
+        });
     if let Some(area) = area {
         show_mark(app, edge, &area, along);
     }
@@ -797,15 +924,17 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
         return;
     };
 
-    // 1. 收起态：墨痕跟着鼠标换屏，在墨痕上停够 DWELL(130ms) 即在该屏展开
+    // 1. 收起态：墨痕只在真实外边缘跟随换屏，绝不落到两屏中间接缝；停够 DWELL(130ms) 即展开
     if enabled && retracted && edge != DockEdge::None {
-        let Some(area) = area_under_point(mx, my) else {
+        let Some(cursor_area) = area_under_point(mx, my) else {
             return;
         };
+        let all = all_monitor_areas();
+        let target_area = resolve_outer_area(edge, cursor_area, &all, (mx, my));
         let mark = state.inner.lock().ok().and_then(|g| g.mark);
         match mark {
-            Some(rect) if area.work.contains(rect.center().0, rect.center().1, 0) => {
-                let pad = (3.0 * area.scale).round() as i32;
+            Some(rect) if target_area.work.contains(rect.center().0, rect.center().1, 0) => {
+                let pad = (3.0 * target_area.scale).round() as i32;
                 let ready = state.inner.lock().map(|mut g| {
                     if !rect.contains(mx, my, pad) {
                         g.touched_since = None;
@@ -817,7 +946,15 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
                     open(app, true);
                 }
             }
-            _ => place_mark(app, edge),
+            _ => {
+                let along = state
+                    .inner
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.along)
+                    .unwrap_or(0.5);
+                show_mark(app, edge, &target_area, along);
+            }
         }
         return;
     }
@@ -834,19 +971,11 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
     let Some(frame) = window_rect(&win) else {
         return;
     };
+    let all = all_monitor_areas();
 
-    // 2. 拖完松手：靠近左 / 右 / 上屏边就贴上去并记住相对位置 along
+    // 2. 拖完松手：仅吸附真实外边缘（左 / 右 / 上），跳过两屏中间共享接缝
     if pending_snap && last_move.elapsed() >= Duration::from_millis(160) {
-        let snap_px = (SNAP_LOGICAL * area.scale).round() as i32;
-        let found = if frame.left <= area.work.left + snap_px {
-            DockEdge::Left
-        } else if frame.right >= area.work.right - snap_px {
-            DockEdge::Right
-        } else if frame.top <= area.work.top + snap_px {
-            DockEdge::Top
-        } else {
-            DockEdge::None
-        };
+        let found = detect_snap_edge(&frame, &area, &all);
 
         if let Ok(mut g) = dock.inner.lock() {
             g.pending_snap_check = false;
@@ -861,6 +990,7 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
         if let Some(along) = along_opt {
             let snapped = rect_at_edge(found, &area.work, frame.width(), frame.height(), along);
             move_main_no_activate(&win, (snapped.left, snapped.top));
+            dock.touch_programmatic();
             notify_frontend_dock(&win, found, false);
             persist(found, snapped.left, snapped.top);
         } else {
@@ -871,6 +1001,21 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
     }
 
     if edge == DockEdge::None {
+        return;
+    }
+
+    // 若因历史配置或新接副屏，当前吸附侧已变成两屏中间接缝，自动解除吸附避免窗口跨屏乱跑
+    if is_inner_seam(edge, &area, &all) {
+        if let Ok(mut g) = dock.inner.lock() {
+            g.edge = DockEdge::None;
+            g.retracted = false;
+            g.outside_since = None;
+        }
+        if let Ok(mut g) = state.inner.lock() {
+            g.along = None;
+        }
+        notify_frontend_dock(&win, DockEdge::None, false);
+        persist(DockEdge::None, frame.left, frame.top);
         return;
     }
 
@@ -996,5 +1141,73 @@ mod tests {
         let mon = area_under_point(0, 0).expect("primary monitor work area should be readable");
         assert!(mon.work.width() > 300 && mon.work.height() > 200);
         assert!(mon.scale >= 0.75 && mon.scale <= 4.0);
+        assert!(!all_monitor_areas().is_empty());
+    }
+
+    #[test]
+    fn inner_seam_blocks_snap_and_keeps_mark_on_outer_edge() {
+        let left_mon = MonitorArea {
+            monitor: WinRect { left: 0, top: 0, right: 1920, bottom: 1080 },
+            work: WinRect { left: 0, top: 0, right: 1920, bottom: 1032 },
+            scale: 1.0,
+        };
+        let right_mon = MonitorArea {
+            monitor: WinRect { left: 1920, top: 0, right: 3840, bottom: 1080 },
+            work: WinRect { left: 1920, top: 0, right: 3840, bottom: 1032 },
+            scale: 1.0,
+        };
+        let all = [left_mon, right_mon];
+
+        // 共享中缝（左屏右边、右屏左边）必须识别为内接缝，不吸附
+        assert!(is_inner_seam(DockEdge::Right, &left_mon, &all));
+        assert!(is_inner_seam(DockEdge::Left, &right_mon, &all));
+        assert!(!is_inner_seam(DockEdge::Left, &left_mon, &all));
+        assert!(!is_inner_seam(DockEdge::Right, &right_mon, &all));
+        assert!(!is_inner_seam(DockEdge::Top, &left_mon, &all));
+        assert!(!is_inner_seam(DockEdge::Top, &right_mon, &all));
+
+        // 拖到左屏最右（中缝旁）不吸附；拖到右屏最左（中缝旁）也不吸附
+        let near_seam_on_left = WinRect { left: 1575, top: 200, right: 1915, bottom: 780 };
+        assert_eq!(detect_snap_edge(&near_seam_on_left, &left_mon, &all), DockEdge::None);
+        let near_seam_on_right = WinRect { left: 1925, top: 200, right: 2265, bottom: 780 };
+        assert_eq!(detect_snap_edge(&near_seam_on_right, &right_mon, &all), DockEdge::None);
+
+        // 但拖到真正外侧左边 / 右边 / 顶边正常吸附
+        let near_outer_left = WinRect { left: 8, top: 200, right: 348, bottom: 780 };
+        assert_eq!(detect_snap_edge(&near_outer_left, &left_mon, &all), DockEdge::Left);
+        let near_outer_right = WinRect { left: 3494, top: 200, right: 3834, bottom: 780 };
+        assert_eq!(detect_snap_edge(&near_outer_right, &right_mon, &all), DockEdge::Right);
+        // 在右屏左上角（左侧是中缝，顶侧是外边缘）自动跳过中缝并吸附到顶边
+        let seam_top_corner = WinRect { left: 1924, top: 6, right: 2264, bottom: 586 };
+        assert_eq!(detect_snap_edge(&seam_top_corner, &right_mon, &all), DockEdge::Top);
+
+        // 墨痕落点：停靠在 Left 时即便鼠标移去右屏，墨痕稳稳留在左屏外侧，绝不跳到中缝
+        let resolved_left = resolve_outer_area(DockEdge::Left, right_mon, &all, (2800, 500));
+        assert_eq!(resolved_left.monitor, left_mon.monitor);
+        // 停靠在 Right 时即便鼠标移去左屏，墨痕稳稳留在右屏外侧
+        let resolved_right = resolve_outer_area(DockEdge::Right, left_mon, &all, (500, 500));
+        assert_eq!(resolved_right.monitor, right_mon.monitor);
+        // 停靠在 Top 时两屏顶边都是外边缘，随鼠标平滑跟到右屏顶边
+        let resolved_top = resolve_outer_area(DockEdge::Top, right_mon, &all, (2800, 500));
+        assert_eq!(resolved_top.monitor, right_mon.monitor);
+    }
+
+    #[test]
+    fn stacked_monitors_treat_horizontal_seam_as_inner() {
+        let top_mon = MonitorArea {
+            monitor: WinRect { left: 0, top: -1080, right: 1920, bottom: 0 },
+            work: WinRect { left: 0, top: -1080, right: 1920, bottom: 0 },
+            scale: 1.0,
+        };
+        let bot_mon = MonitorArea {
+            monitor: WinRect { left: 0, top: 0, right: 1920, bottom: 1080 },
+            work: WinRect { left: 0, top: 0, right: 1920, bottom: 1032 },
+            scale: 1.0,
+        };
+        let all = [top_mon, bot_mon];
+        assert!(is_inner_seam(DockEdge::Top, &bot_mon, &all));
+        assert!(!is_inner_seam(DockEdge::Top, &top_mon, &all));
+        let near_middle_top = WinRect { left: 600, top: 5, right: 940, bottom: 585 };
+        assert_eq!(detect_snap_edge(&near_middle_top, &bot_mon, &all), DockEdge::None);
     }
 }

@@ -87,12 +87,105 @@ fn slide_from(edge: DockEdge, at: NSPoint, share: f64) -> NSPoint {
     }
 }
 
-/// 鼠标所在的屏幕，可用区域已去掉菜单栏和程序坞
-fn area_under(mouse: NSPoint, main_thread: MainThreadMarker) -> Option<NSRect> {
-    let screens = NSScreen::screens(main_thread);
-    let hit = screens.iter().find(|s| contains(&s.frame(), mouse, 0.5));
-    hit.or_else(|| NSScreen::mainScreen(main_thread))
-        .map(|s| s.visibleFrame())
+/// 鼠标所在的屏幕信息：完整屏框（判断邻屏接缝）与可用区域（去掉菜单栏和程序坞）
+#[derive(Clone, Copy)]
+struct ScreenArea {
+    frame: NSRect,
+    visible: NSRect,
+}
+
+fn all_screen_areas(main_thread: MainThreadMarker) -> Vec<ScreenArea> {
+    NSScreen::screens(main_thread)
+        .iter()
+        .map(|s| ScreenArea {
+            frame: s.frame(),
+            visible: s.visibleFrame(),
+        })
+        .collect()
+}
+
+fn screen_under(mouse: NSPoint, all: &[ScreenArea], main_thread: MainThreadMarker) -> Option<ScreenArea> {
+    all.iter()
+        .copied()
+        .find(|s| contains(&s.frame, mouse, 0.5))
+        .or_else(|| {
+            NSScreen::mainScreen(main_thread).map(|s| ScreenArea {
+                frame: s.frame(),
+                visible: s.visibleFrame(),
+            })
+        })
+}
+
+fn rects_equal(a: &NSRect, b: &NSRect) -> bool {
+    (a.origin.x - b.origin.x).abs() < 1.0
+        && (a.origin.y - b.origin.y).abs() < 1.0
+        && (a.size.width - b.size.width).abs() < 1.0
+        && (a.size.height - b.size.height).abs() < 1.0
+}
+
+fn spans_overlap_f64(a0: f64, a1: f64, b0: f64, b1: f64) -> bool {
+    a0.max(b0) + 16.0 < a1.min(b1)
+}
+
+/// 判断某块屏的这一侧是否贴着另一块屏（共享内接缝）
+fn is_inner_seam(edge: DockEdge, target: &ScreenArea, all: &[ScreenArea]) -> bool {
+    if edge == DockEdge::None || all.len() <= 1 {
+        return false;
+    }
+    let a = target.frame;
+    let a_right = a.origin.x + a.size.width;
+    let a_top = a.origin.y + a.size.height;
+    all.iter().any(|other| {
+        let b = other.frame;
+        if rects_equal(&a, &b) {
+            return false;
+        }
+        let b_right = b.origin.x + b.size.width;
+        let b_top = b.origin.y + b.size.height;
+        match edge {
+            DockEdge::Left => {
+                (b_right - a.origin.x).abs() <= 16.0
+                    && spans_overlap_f64(a.origin.y, a_top, b.origin.y, b_top)
+            }
+            DockEdge::Right => {
+                (b.origin.x - a_right).abs() <= 16.0
+                    && spans_overlap_f64(a.origin.y, a_top, b.origin.y, b_top)
+            }
+            DockEdge::Top => {
+                (b.origin.y - a_top).abs() <= 16.0
+                    && spans_overlap_f64(a.origin.x, a_right, b.origin.x, b_right)
+            }
+            DockEdge::None => false,
+        }
+    })
+}
+
+fn resolve_outer_area(
+    edge: DockEdge,
+    preferred: ScreenArea,
+    all: &[ScreenArea],
+    mouse: NSPoint,
+) -> ScreenArea {
+    if !is_inner_seam(edge, &preferred, all) {
+        return preferred;
+    }
+    all.iter()
+        .copied()
+        .filter(|s| !is_inner_seam(edge, s, all))
+        .min_by(|a, b| {
+            let ca = rect_center(&a.visible);
+            let cb = rect_center(&b.visible);
+            let da = (ca.x - mouse.x).powi(2) + (ca.y - mouse.y).powi(2);
+            let db = (cb.x - mouse.x).powi(2) + (cb.y - mouse.y).powi(2);
+            da.total_cmp(&db)
+        })
+        .unwrap_or(preferred)
+}
+
+fn area_for_edge(edge: DockEdge, mouse: NSPoint, main_thread: MainThreadMarker) -> Option<NSRect> {
+    let all = all_screen_areas(main_thread);
+    let cur = screen_under(mouse, &all, main_thread)?;
+    Some(resolve_outer_area(edge, cur, &all, mouse).visible)
 }
 
 fn mark_window(app: &tauri::AppHandle, edge: DockEdge) -> Option<WebviewWindow> {
@@ -257,7 +350,7 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
         };
         hide_mark(&handle);
         with_window(&win, |ns_window, main_thread| {
-            let Some(area) = area_under(NSEvent::mouseLocation(), main_thread) else {
+            let Some(area) = area_for_edge(edge, NSEvent::mouseLocation(), main_thread) else {
                 return;
             };
             let home = rect_at_edge(edge, &area, ns_window.frame().size, along).origin;
@@ -327,7 +420,7 @@ fn place_mark(app: &tauri::AppHandle, edge: DockEdge) {
         .try_state::<ManagedEdge>()
         .and_then(|s| s.inner.lock().ok().and_then(|g| g.along))
         .unwrap_or(0.5);
-    if let Some(area) = area_under(NSEvent::mouseLocation(), main_thread) {
+    if let Some(area) = area_for_edge(edge, NSEvent::mouseLocation(), main_thread) {
         show_mark(app, edge, &area, along);
     }
 }
@@ -361,9 +454,9 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
     let mouse = NSEvent::mouseLocation();
 
     with_window(&win, |ns_window, main_thread| {
-        // 收着：墨痕跟着鼠标换屏，停够了就展开
+        // 收着：墨痕只在真实外边缘跟随换屏，不落两屏中缝；停够了就展开
         if enabled && retracted && edge != DockEdge::None {
-            let Some(area) = area_under(mouse, main_thread) else {
+            let Some(area) = area_for_edge(edge, mouse, main_thread) else {
                 return;
             };
             let mark = state.inner.lock().ok().and_then(|g| g.mark);
@@ -392,23 +485,29 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
         if ns_window.alphaValue() < 1.0 {
             ns_window.setAlphaValue(1.0); // 动画半路被打断，别留个半透明的
         }
-        let Some(area) = ns_window.screen().map(|s| s.visibleFrame()) else {
+        let Some(cur_screen) = ns_window.screen().map(|s| ScreenArea {
+            frame: s.frame(),
+            visible: s.visibleFrame(),
+        }) else {
             return;
         };
+        let all_screens = all_screen_areas(main_thread);
+        let area = cur_screen.visible;
         let frame = ns_window.frame();
 
-        // 拖完松手：靠近左 / 右 / 上边就贴上去
+        // 拖完松手：只吸附到多屏外轮廓上的左 / 右 / 上边，跳过两屏共享中缝
         if pending_snap && last_move.elapsed() >= Duration::from_millis(160) {
             let (right, top) = (area.origin.x + area.size.width, area.origin.y + area.size.height);
-            let found = if frame.origin.x <= area.origin.x + SNAP {
-                DockEdge::Left
-            } else if frame.origin.x + frame.size.width >= right - SNAP {
-                DockEdge::Right
-            } else if frame.origin.y + frame.size.height >= top - SNAP {
-                DockEdge::Top
-            } else {
-                DockEdge::None
-            };
+            let candidates = [
+                (DockEdge::Left, frame.origin.x <= area.origin.x + SNAP),
+                (DockEdge::Right, frame.origin.x + frame.size.width >= right - SNAP),
+                (DockEdge::Top, frame.origin.y + frame.size.height >= top - SNAP),
+            ];
+            let found = candidates
+                .into_iter()
+                .find(|(e, near)| *near && !is_inner_seam(*e, &cur_screen, &all_screens))
+                .map(|(e, _)| e)
+                .unwrap_or(DockEdge::None);
             if let Ok(mut g) = dock.inner.lock() {
                 g.pending_snap_check = false;
                 g.edge = found;
@@ -430,6 +529,21 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
             return;
         }
         if edge == DockEdge::None {
+            return;
+        }
+        if is_inner_seam(edge, &cur_screen, &all_screens) {
+            if let Ok(mut g) = dock.inner.lock() {
+                g.edge = DockEdge::None;
+                g.retracted = false;
+                g.outside_since = None;
+            }
+            if let Ok(mut g) = state.inner.lock() {
+                g.along = None;
+            }
+            notify_frontend_dock(&win, DockEdge::None, false);
+            if let Ok(pos) = win.outer_position() {
+                persist(DockEdge::None, pos.x, pos.y);
+            }
             return;
         }
 
@@ -529,5 +643,24 @@ mod tests {
             let r = rect_at_edge(edge, &area(), size, 0.6);
             assert!((along_of(edge, &area(), &r) - 0.6).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn shared_seam_between_monitors_is_not_an_outer_edge() {
+        let left = ScreenArea {
+            frame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1920.0, 1080.0)),
+            visible: NSRect::new(NSPoint::new(0.0, 76.0), NSSize::new(1920.0, 974.0)),
+        };
+        let right = ScreenArea {
+            frame: NSRect::new(NSPoint::new(1920.0, 0.0), NSSize::new(1920.0, 1080.0)),
+            visible: NSRect::new(NSPoint::new(1920.0, 76.0), NSSize::new(1920.0, 974.0)),
+        };
+        let all = [left, right];
+        assert!(is_inner_seam(DockEdge::Right, &left, &all));
+        assert!(is_inner_seam(DockEdge::Left, &right, &all));
+        assert!(!is_inner_seam(DockEdge::Left, &left, &all));
+        assert!(!is_inner_seam(DockEdge::Right, &right, &all));
+        let chosen = resolve_outer_area(DockEdge::Left, right, &all, NSPoint::new(2600.0, 500.0));
+        assert!(rects_equal(&chosen.frame, &left.frame));
     }
 }
