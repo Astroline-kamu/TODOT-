@@ -219,7 +219,7 @@ button {
 @keyframes spotSun { from { left: 4px; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .spot-scene, .spot-scene > b, .day-light-fill, .day-light-tip { animation: none !important; }
+  .spot-scene, .spot-scene > b, .day-light-fill, .day-light-tip, .spot-sum { animation: none !important; }
 }
 
 .spot-form {
@@ -230,6 +230,7 @@ button {
 }
 
 .spot-input-row {
+  position: relative;
   padding: 14px 14px 10px 18px;
   display: flex;
   align-items: flex-start;
@@ -237,6 +238,28 @@ button {
   flex: 1;
   min-height: 0;
 }
+
+/* 写在字头上的一行小批，淡墨，不接鼠标 */
+.spot-sum {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  font-family: var(--font-brush);
+  -webkit-text-stroke: var(--brush-bold) currentColor;
+  font-size: 13px;
+  line-height: 15px;
+  color: var(--accent);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.spot-sum.is-out {
+  opacity: 1;
+  transition: none;
+  animation: spotSum 0.6s ease-out backwards;
+}
+@keyframes spotSum { from { opacity: 0; filter: blur(3px); transform: translateY(4px); } }
 
 .spot-led {
   width: 9px;

@@ -14,6 +14,7 @@
     dayTip: $('spotDayTip'),
     form: $('spotForm'),
     input: $('spotInput'),
+    sum: $('spotSum'),
     draftTag: $('spotDraftTag'),
     footer: $('spotFooter'),
     pickerDrawer: $('spotPickerDrawer'),
@@ -34,6 +35,8 @@
   let spotTimePicker = null;
   let saveTimer = null;
   let submitting = false;
+  let sumHit = null;
+  let sumTimer = null;
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -148,6 +151,36 @@
       .join('');
   }
 
+  /** 答案写在算式头顶；算式折到第二行去了，就靠右边放 */
+  function placeSum() {
+    const css = getComputedStyle(el.input);
+    const pen = document.createElement('canvas').getContext('2d');
+    pen.font = `${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+    const text = el.input.value;
+    const room = el.input.clientWidth - parseFloat(css.paddingRight);
+    const fits = pen.measureText(text.slice(0, sumHit.end)).width <= room;
+    const x = fits ? pen.measureText(text.slice(0, sumHit.start)).width : room;
+    el.sum.style.left = `${el.input.offsetLeft + Math.max(0, Math.min(x, room - el.sum.offsetWidth))}px`;
+  }
+
+  /** 彩蛋：写了算式，停手片刻浮出答案。算式一变先收走，不留一个过时的数在上面 */
+  function renderSum() {
+    const last = sumHit;
+    sumHit = window.TodotQuickMath.find(el.input.value);
+    if (sumHit && last && sumHit.label === last.label) {
+      if (el.sum.classList.contains('is-out')) placeSum();
+      return;
+    }
+    clearTimeout(sumTimer);
+    el.sum.classList.remove('is-out');
+    if (!sumHit) return;
+    sumTimer = setTimeout(() => {
+      el.sum.textContent = sumHit.label;
+      placeSum();
+      el.sum.classList.add('is-out');
+    }, 450);
+  }
+
   function renderDraftUI() {
     const hasContent = Boolean(el.input.value.trim()) || draftAttachments.length > 0;
     el.draftTag.classList.toggle('hidden', !hasContent);
@@ -156,6 +189,7 @@
     quick.setText(el.input.value);
     const draftDueAt = quick.dueAt;
     renderParseChips();
+    renderSum();
     el.dueReadout.textContent = `${formatDueReadout(draftDueAt)} ${pickerOpen ? '▴' : '▾'}`;
     el.dueReadout.classList.toggle('is-open', pickerOpen);
     el.pickerDrawer.classList.toggle('hidden', !pickerOpen);
