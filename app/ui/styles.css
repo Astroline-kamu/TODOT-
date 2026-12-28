@@ -235,11 +235,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
   display: none;
 }
 
-/* 铺满只是窗口变大，界面还是这一份：is-maximized 只管按钮图标，和此刻做不了的事（拖窗口、拉四角）。
-   宽窄怎么排一律看窗口有多宽，写在各自的规则里 */
-.todo-widget.is-maximized .widget-header {
-  cursor: default;
-}
+/* 铺满只是窗口变大，界面还是这一份：is-maximized 只管按钮图标和四角缩放，顶部栏仍可按住拖拽还原并移动 */
 
 #btnMaximize .icon-restore,
 .todo-widget.is-maximized #btnMaximize .icon-max {

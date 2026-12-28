@@ -20,6 +20,8 @@ body {
   height: 100vh;
   overflow: hidden;
   background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .slip {

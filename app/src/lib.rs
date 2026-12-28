@@ -189,6 +189,7 @@ mod win_acrylic {
         fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MONITORINFO) -> i32;
         fn GetWindowRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
         fn ClientToScreen(hwnd: isize, lp_point: *mut POINT) -> i32;
+        fn GetCursorPos(lp_point: *mut POINT) -> i32;
         fn SetWindowPos(
             hwnd: isize,
             hwnd_insert_after: isize,
@@ -213,6 +214,16 @@ mod win_acrylic {
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOW);
         }
+    }
+
+    pub fn cursor_pos() -> Option<(i32, i32)> {
+        unsafe {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt) != 0 {
+                return Some((pt.x, pt.y));
+            }
+        }
+        None
     }
 
     /// 获取窗口当前所在显示器的可用工作区（物理像素，自动避开任务栏），供无边框全屏铺满使用
@@ -248,6 +259,19 @@ mod win_acrylic {
             }
         }
         (0, 0)
+    }
+
+    /// 全屏铺满时取消 Win11 圆角裁切，还原时恢复圆角
+    pub fn set_corner_round(hwnd: isize, rounded: bool) {
+        let pref: u32 = if rounded { 2 /* DWMWCP_ROUND */ } else { 1 /* DWMWCP_DONOTROUND */ };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                33, // DWMWA_WINDOW_CORNER_PREFERENCE
+                &pref as *const u32 as *const c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
     }
 
     /// 让主窗口只常驻系统托盘（最小化通知区域面板），绝不在 Windows 任务栏占页签：
@@ -566,18 +590,55 @@ fn resize_window(window: &WebviewWindow, anim: &WindowAnimState, settings: &AppS
     anim.animating.store(false, Ordering::SeqCst);
 }
 
-/// 收成一条或放下来，只动高度
-fn shade_window(window: &WebviewWindow, anim: &WindowAnimState, settings: &AppSettings) {
+/// 当前显示器可用工作区的逻辑高度（全屏态下收起再展开时回到铺满高度）
+fn current_work_logical_height(window: &WebviewWindow) -> Option<f64> {
+    #[cfg(target_os = "macos")]
+    {
+        screen::visible_height(window)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            if let Some((_, _, _, wh)) = win_acrylic::current_monitor_work_rect(hwnd.0 as isize) {
+                let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+                return Some((f64::from(wh) / scale).round());
+            }
+        }
+        let mon = window.current_monitor().ok().flatten()?;
+        let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+        Some((f64::from(mon.work_area().size.height) / scale).round())
+    }
+}
+
+/// 收成一条或放下来，只动高度（全屏状态下保持全屏宽度收起/展开）
+fn shade_window(
+    app: &tauri::AppHandle,
+    window: &WebviewWindow,
+    anim: &WindowAnimState,
+    settings: &AppSettings,
+) {
+    let is_max = app.state::<ManagedDock>().is_maximized();
     let (target_h, min_h) = if settings.shaded {
         (WIN_HEIGHT_SHADED, 88.0)
+    } else if is_max {
+        (
+            current_work_logical_height(window).unwrap_or_else(|| anim.tall()),
+            320.0,
+        )
     } else {
         (anim.tall(), 320.0)
     };
-    let width = match (window.inner_size(), window.scale_factor()) {
-        (Ok(size), Ok(scale)) if size.width > 0 => f64::from(size.width) / scale,
-        _ => plain_size(settings).0,
+    let (width, start_h) = match (window.inner_size(), window.scale_factor()) {
+        (Ok(size), Ok(scale)) if size.width > 0 && size.height > 0 => (
+            f64::from(size.width) / scale,
+            f64::from(size.height) / scale,
+        ),
+        _ => (
+            plain_size(settings).0,
+            anim.current_height.lock().map(|g| *g).unwrap_or(target_h),
+        ),
     };
-    let start_h = anim.current_height.lock().map(|g| *g).unwrap_or(target_h);
     let (translucent, theme) = (settings.translucent, settings.theme.clone());
     let _ = window.set_min_size(Some(LogicalSize::new(300.0, 88.0)));
 
@@ -605,9 +666,19 @@ fn shade_window(window: &WebviewWindow, anim: &WindowAnimState, settings: &AppSe
             }
         }
         if gen.load(Ordering::SeqCst) == my_gen {
+            let _ = win.set_size(LogicalSize::new(width, target_h));
+            if let Ok(mut g) = height.lock() {
+                *g = target_h;
+            }
             let _ = win.set_min_size(Some(LogicalSize::new(300.0, min_h)));
             if translucent {
                 apply_vibrancy_effect(&win, true, &theme);
+            }
+            #[cfg(target_os = "windows")]
+            if is_max {
+                if let Ok(hwnd) = win.hwnd() {
+                    win_acrylic::set_corner_round(hwnd.0 as isize, false);
+                }
             }
             animating.store(false, Ordering::SeqCst);
         }
@@ -620,6 +691,16 @@ fn fill_screen(app: &tauri::AppHandle, window: &WebviewWindow, fill: bool) {
     if dock.is_maximized() == fill {
         return;
     }
+    let (translucent, theme) = app
+        .state::<ManagedStore>()
+        .0
+        .lock()
+        .map(|g| {
+            let s = g.settings();
+            (s.translucent, s.theme.clone())
+        })
+        .unwrap_or((true, "graphite".to_string()));
+
     if fill {
         // 收成一条的、还在放下来的，都按放下来的高度记，回来时才是完整的一张
         let shaded = is_shaded(app);
@@ -636,14 +717,45 @@ fn fill_screen(app: &tauri::AppHandle, window: &WebviewWindow, fill: bool) {
         if let Ok(mut g) = anim.plain.lock() {
             *g = plain;
         }
+        anim.animating.store(true, Ordering::SeqCst);
         let _ = window.set_min_size(Some(LogicalSize::new(300.0, 320.0)));
         dock.set_maximized(true);
         dock::hide_edge_mark(app);
         cover_work_area(window);
+        if translucent {
+            apply_vibrancy_effect(window, true, &theme);
+        }
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            apply_windows_no_taskbar(window);
+            win_acrylic::set_corner_round(hwnd.0 as isize, false);
+        }
+        if let Some(work_h) = current_work_logical_height(window) {
+            if let Ok(mut g) = anim.current_height.lock() {
+                *g = work_h;
+            }
+        }
+        anim.animating.store(false, Ordering::SeqCst);
     } else {
+        let shaded = is_shaded(app);
         let plain = anim.plain.lock().ok().and_then(|mut g| g.take());
-        put_plain_frame(window, plain);
+        anim.settle(if shaded { WIN_HEIGHT_SHADED } else { anim.tall() });
+        anim.animating.store(true, Ordering::SeqCst);
+        let _ = window.set_min_size(Some(LogicalSize::new(
+            300.0,
+            if shaded { 88.0 } else { 320.0 },
+        )));
+        put_plain_frame(window, plain, shaded);
         dock.set_maximized(false);
+        if translucent {
+            apply_vibrancy_effect(window, true, &theme);
+        }
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            apply_windows_no_taskbar(window);
+            win_acrylic::set_corner_round(hwnd.0 as isize, true);
+        }
+        anim.animating.store(false, Ordering::SeqCst);
     }
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     dock.touch_programmatic();
@@ -672,18 +784,32 @@ fn plain_frame(window: &WebviewWindow, tall: Option<f64>) -> Option<PlainFrame> 
     }
 }
 
-fn put_plain_frame(window: &WebviewWindow, plain: Option<PlainFrame>) {
+fn put_plain_frame(window: &WebviewWindow, plain: Option<PlainFrame>, shaded: bool) {
     let Some(plain) = plain else {
-        let _ = window.set_size(LogicalSize::new(WIN_WIDTH_DEFAULT, WIN_HEIGHT_DEFAULT));
+        let h = if shaded { WIN_HEIGHT_SHADED } else { WIN_HEIGHT_DEFAULT };
+        let _ = window.set_size(LogicalSize::new(WIN_WIDTH_DEFAULT, h));
         let _ = window.center();
         return;
     };
     #[cfg(target_os = "macos")]
-    let seen = screen::put_frame(window, plain);
+    let seen = {
+        let mut frame = plain;
+        if shaded {
+            frame.origin.y += frame.size.height - WIN_HEIGHT_SHADED;
+            frame.size.height = WIN_HEIGHT_SHADED;
+        }
+        screen::put_frame(window, frame)
+    };
     #[cfg(not(target_os = "macos"))]
     let seen = {
         let (x, y, width, height) = plain;
-        let _ = window.set_size(tauri::PhysicalSize::new(width.max(300), height.max(260)));
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let h = if shaded {
+            (WIN_HEIGHT_SHADED * scale).round() as u32
+        } else {
+            height.max(260)
+        };
+        let _ = window.set_size(tauri::PhysicalSize::new(width.max(300), h.max(88)));
         let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
         is_position_on_any_monitor(window, x, y)
     };
@@ -748,13 +874,10 @@ fn apply_settings_change(
     }
     let resized = plain_size(before) != plain_size(now);
     if before.shaded != now.shaded {
-        if now.shaded {
-            fill_screen(app, window, false);
-        }
         if resized {
             anim.set_tall(plain_size(now).1);
         }
-        shade_window(window, &anim, now);
+        shade_window(app, window, &anim, now);
     } else if resized && !dock.is_maximized() {
         resize_window(window, &anim, now);
     }
@@ -1155,6 +1278,101 @@ fn start_drag(window: WebviewWindow, dock: State<'_, ManagedDock>) -> Result<(),
     if dock.is_maximized() {
         return Ok(());
     }
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
+/// 全屏放大状态下拖动标题栏：参考 Windows 原生最大化拖窗，自动还原到缩小尺寸并定位到鼠标下无缝继续拖动
+#[tauri::command]
+fn drag_from_maximized(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    store: State<'_, ManagedStore>,
+    anim: State<'_, WindowAnimState>,
+    dock: State<'_, ManagedDock>,
+    grab_ratio: f64,
+    grab_offset_y: f64,
+) -> Result<(), String> {
+    if !dock.is_maximized() {
+        return window.start_dragging().map_err(|e| e.to_string());
+    }
+
+    let settings = store
+        .0
+        .lock()
+        .map_err(|_| "状态锁异常".to_string())?
+        .settings()
+        .clone();
+    let shaded = settings.shaded;
+    let ratio = grab_ratio.clamp(0.08, 0.92);
+    let offset_y = grab_offset_y.clamp(8.0, 48.0);
+    let plain = anim.plain.lock().ok().and_then(|mut g| g.take());
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+    let (def_w, def_h) = plain_size(&settings);
+
+    anim.settle(if shaded { WIN_HEIGHT_SHADED } else { anim.tall() });
+    anim.animating.store(true, Ordering::SeqCst);
+    dock.set_maximized(false);
+    let _ = window.set_min_size(Some(LogicalSize::new(
+        300.0,
+        if shaded { 88.0 } else { 320.0 },
+    )));
+
+    #[cfg(target_os = "windows")]
+    {
+        let (rw, rh_full) = plain
+            .map(|(_, _, w, h)| (w.max(300), h.max(260)))
+            .unwrap_or((
+                (def_w * scale).round() as u32,
+                (def_h * scale).round() as u32,
+            ));
+        let rh = if shaded {
+            (WIN_HEIGHT_SHADED * scale).round() as u32
+        } else {
+            rh_full
+        };
+        let _ = window.set_size(tauri::PhysicalSize::new(rw, rh.max(88)));
+        if let (Some((cx, cy)), Ok(hwnd)) = (win_acrylic::cursor_pos(), window.hwnd()) {
+            let h = hwnd.0 as isize;
+            let (dx, dy) = win_acrylic::client_frame_inset(h);
+            let new_x = cx - dx - (f64::from(rw) * ratio).round() as i32;
+            let new_y = cy - dy - (offset_y * scale).round() as i32;
+            let _ = window.set_position(tauri::PhysicalPosition::new(new_x, new_y));
+            apply_windows_no_taskbar(&window);
+            if settings.translucent {
+                apply_vibrancy_effect(&window, true, &settings.theme);
+            }
+            win_acrylic::set_corner_round(h, true);
+        }
+        let target_log_h = (f64::from(rh) / scale).round();
+        if let Ok(mut g) = anim.current_height.lock() {
+            *g = target_log_h;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let (rw, rh_full) = plain
+            .map(|f| (f.size.width.max(300.0), f.size.height.max(260.0)))
+            .unwrap_or((def_w, def_h));
+        let rh = if shaded { WIN_HEIGHT_SHADED } else { rh_full };
+        screen::restore_under_cursor(&window, rw, rh, ratio, offset_y);
+        if let Ok(mut g) = anim.current_height.lock() {
+            *g = rh;
+        }
+        let _ = scale;
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = (plain, ratio, offset_y, scale);
+        let h = if shaded { WIN_HEIGHT_SHADED } else { def_h };
+        let _ = window.set_size(LogicalSize::new(def_w, h));
+    }
+
+    anim.animating.store(false, Ordering::SeqCst);
+    let _ = window.eval("window.__todotMaximizeState && window.__todotMaximizeState(false);");
+    dock::hide_edge_mark(&app);
+    dock.mark_user_moved();
     window.start_dragging().map_err(|e| e.to_string())
 }
 
@@ -2319,7 +2537,9 @@ pub fn run() {
                     ) else {
                         return;
                     };
-                    if anim.animating.load(Ordering::SeqCst) {
+                    if anim.animating.load(Ordering::SeqCst)
+                        || dock.animating.load(Ordering::SeqCst)
+                    {
                         return;
                     }
                     let Ok(settings) = store.0.lock().map(|g| g.settings().clone()) else {
@@ -2418,6 +2638,7 @@ pub fn run() {
             alert_open_item,
             preview_overdue_alert,
             start_drag,
+            drag_from_maximized,
             start_resize,
             toggle_maximize,
             reset_window_size,

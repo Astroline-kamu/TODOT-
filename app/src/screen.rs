@@ -129,6 +129,36 @@ pub fn fill(win: &WebviewWindow) {
     });
 }
 
+/// 窗口所在屏的可用高度（逻辑点），供全屏态收起再展开时回到铺满高度
+pub fn visible_height(win: &WebviewWindow) -> Option<f64> {
+    let mut height = None;
+    with_window(win, |ns_window, main_thread| {
+        let screen = ns_window.screen().or_else(|| NSScreen::mainScreen(main_thread));
+        height = screen.map(|s| s.visibleFrame().size.height);
+    });
+    height
+}
+
+/// 全屏状态下拖动标题栏：把窗口立刻还原到 `width × height` 并对齐到当前鼠标指针下方，无缝接续拖动
+pub fn restore_under_cursor(
+    win: &WebviewWindow,
+    width: f64,
+    height: f64,
+    grab_ratio: f64,
+    grab_offset_y: f64,
+) {
+    use objc2_app_kit::NSEvent;
+    use objc2_foundation::NSSize;
+    with_window(win, |ns_window, _| {
+        let mouse = NSEvent::mouseLocation();
+        let x = (mouse.x - width * grab_ratio.clamp(0.08, 0.92)).round();
+        // macOS y 轴朝上：顶边 = mouse.y + grab_offset_y，底边 = 顶边 - height
+        let y = (mouse.y + grab_offset_y.clamp(8.0, 48.0) - height).round();
+        let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+        ns_window.setFrame_display(frame, true);
+    });
+}
+
 /// 把窗口放回 `frame`；标题栏落不到任何一块屏上时返回 false
 pub fn put_frame(win: &WebviewWindow, frame: NSRect) -> bool {
     let mut seen = false;

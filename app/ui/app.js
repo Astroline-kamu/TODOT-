@@ -11,6 +11,7 @@
   const { pad2, offsetDate, defaultDueValue, shiftLocalDateTime } = window.TodoTimeUtils;
 
   let state = null;
+  let isMaximized = false;
   let storageInfo = null;
   let hotkeyInfo = null;
   let autostartEnabled = false;
@@ -1981,10 +1982,35 @@
      事件绑定
      ======================================================================== */
   function bindEvents() {
-    // 顶部栏原生拖拽窗口；双击顶部栏空白处切换全屏铺满 / 还原
+    // 顶部栏原生拖拽窗口；全屏放大时按住拖动 >= 5px 自动还原到缩小尺寸并无缝继续拖动；双击切换铺满/还原
     el.header.addEventListener('mousedown', (e) => {
       if (e.button !== 0 || e.target.closest('button') || e.detail >= 2) return;
-      store.startDrag().catch(() => {});
+      if (!isMaximized) {
+        store.startDrag().catch(() => {});
+        return;
+      }
+      const startX = e.screenX;
+      const startY = e.screenY;
+      const grabRatio = Math.min(0.92, Math.max(0.08, e.clientX / Math.max(window.innerWidth, 1)));
+      const grabOffsetY = Math.min(48, Math.max(8, e.clientY));
+      const cleanup = () => {
+        window.removeEventListener('mousemove', onMove, true);
+        window.removeEventListener('mouseup', cleanup, true);
+        window.removeEventListener('blur', cleanup);
+      };
+      const onMove = (mv) => {
+        if ((mv.buttons & 1) === 0) {
+          cleanup();
+          return;
+        }
+        if (Math.hypot(mv.screenX - startX, mv.screenY - startY) >= 5) {
+          cleanup();
+          store.dragFromMaximized(grabRatio, grabOffsetY).catch(() => {});
+        }
+      };
+      window.addEventListener('mousemove', onMove, true);
+      window.addEventListener('mouseup', cleanup, true);
+      window.addEventListener('blur', cleanup);
     });
 
     el.header.addEventListener('dblclick', (e) => {
@@ -3195,9 +3221,10 @@
 
   // 窗口铺满或还原了。这里只换按钮，排版跟着窗口宽度自己走
   window.__todotMaximizeState = function (maximized) {
-    el.widget.classList.toggle('is-maximized', maximized);
-    el.btnMaximize.classList.toggle('active', maximized);
-    el.btnMaximize.title = maximized ? '还原窗口大小 (F11)' : '全屏铺满窗口 (F11)';
+    isMaximized = Boolean(maximized);
+    el.widget.classList.toggle('is-maximized', isMaximized);
+    el.btnMaximize.classList.toggle('active', isMaximized);
+    el.btnMaximize.title = isMaximized ? '还原窗口大小 (F11)' : '全屏铺满窗口 (F11)';
   };
 
   // 供原生缩放事件同步设置页尺寸读数

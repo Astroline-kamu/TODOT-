@@ -27,8 +27,8 @@ const DRAG_START: f64 = 4.0;
 const EDGE_STICK: f64 = 24.0;
 /// 鼠标在墨痕这么近的地方动着时看得勤一些，按下去才接得住
 const NEAR: f64 = 60.0;
-/// 鼠标停够这么久才算“碰一下”；两块屏之间路过不会误开
-const DWELL: Duration = Duration::from_millis(130);
+/// 鼠标停够这么久才算“碰一下”；两块屏之间路过不会误开，也留出按住抓手拖动的时间
+const DWELL: Duration = Duration::from_millis(320);
 /// 展开、收起时顺着屏边挪的一小段
 const SLIDE: f64 = 14.0;
 
@@ -416,13 +416,17 @@ fn drag_mark(
     let front_app = g.front_app;
 
     if !down {
+        let was_moving = grip.moving;
         g.grip = None;
-        g.just_dropped = grip.moving;
+        g.just_dropped = was_moving;
+        g.touched_since = None;
         drop(g);
-        if grip.moving {
+        if was_moving {
             settle(app, win, dock, state, persist);
+            hotkey::restore_foreground_hwnd(front_app, 0); // 点它一下会把 TODOT 带到前台
+        } else {
+            open(app, true);
         }
-        hotkey::restore_foreground_hwnd(front_app, 0); // 点它一下会把 TODOT 带到前台
         return true;
     }
     if !grip.moving {

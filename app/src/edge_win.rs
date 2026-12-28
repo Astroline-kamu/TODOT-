@@ -26,8 +26,8 @@ const DRAG_START_LOGICAL: f64 = 4.0;
 const EDGE_STICK_LOGICAL: f64 = 24.0;
 /// 鼠标在墨痕这么近的地方动着时看得勤一些，按下去才接得住
 const NEAR_LOGICAL: f64 = 60.0;
-/// 鼠标停够这么久才算“碰一下”；多屏之间路过不会误开
-const DWELL: Duration = Duration::from_millis(130);
+/// 鼠标停够这么久才算“碰一下”；多屏之间路过不会误开，也留出足够时间按住抓手拖动
+const DWELL: Duration = Duration::from_millis(320);
 /// 展开、收起时顺着屏边挪的一小段（逻辑像素）
 const SLIDE_LOGICAL: f64 = 14.0;
 
@@ -98,10 +98,10 @@ struct EdgeInner {
     last_over: Option<(i32, i32)>,
     /// 刚拖完，鼠标还压在上面，先挪开一回再谈展开
     just_dropped: bool,
-    /// 墨痕这会儿收不收点击
-    catching: bool,
     /// 按下墨痕之前在用的窗口，拖完把键盘还给它
     front_app: isize,
+    /// 收起前记录的主窗口客户区物理尺寸与缩放，防止 Win11 Aero Snap 隐藏/移动时偷偷缩回旧高度
+    saved_size: Option<(u32, u32, f64)>,
 }
 
 #[derive(Default)]
@@ -607,7 +607,6 @@ fn slide_from(edge: DockEdge, at: (i32, i32), slide_px: f64, share: f64) -> (i32
 }
 
 fn configure_mark_win32(win: &WebviewWindow) {
-    let _ = win.set_ignore_cursor_events(true);
     let _ = win.set_skip_taskbar(true);
     if let Ok(hwnd) = win.hwnd() {
         let h = hwnd.0 as isize;
@@ -627,8 +626,11 @@ fn configure_mark_win32(win: &WebviewWindow) {
                 &border_none as *const u32 as *const c_void,
                 std::mem::size_of::<u32>() as u32,
             );
+            // 抓手仅 14×84 且只在收起态出现：直接可点击、可拖拽（绝不与 80ms 轮询竞态漏点），
+            // 同时保持 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE，不占任务栏也不夺前台焦点
             let ex = get_ex_style(h);
-            let next = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & !WS_EX_APPWINDOW;
+            let next = (ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                & !(WS_EX_APPWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED);
             if next != ex {
                 set_ex_style(h, next);
                 let _ = SetWindowPos(
@@ -775,45 +777,6 @@ pub fn hide_mark(app: &tauri::AppHandle) {
         g.touched_since = None;
         g.grip = None;
     };
-    catch_clicks(app, false);
-}
-
-/// 鼠标在墨痕上时由它接着，免得拖它的同时拖到了底下的软件；挪开就放行。
-/// 不走 `set_ignore_cursor_events`：它会把整套扩展样式重写一遍，冲掉工具窗那一位
-fn catch_clicks(app: &tauri::AppHandle, on: bool) {
-    let changed = app
-        .try_state::<ManagedEdge>()
-        .and_then(|s| {
-            let mut g = s.inner.lock().ok()?;
-            let was = std::mem::replace(&mut g.catching, on);
-            if on && !was {
-                g.front_app = hotkey::get_foreground_hwnd();
-            }
-            Some(was != on)
-        })
-        .unwrap_or(false);
-    if !changed {
-        return;
-    }
-    let hwnd = app
-        .get_webview_window(MARK_WINDOW_LABEL)
-        .and_then(|w| w.hwnd().ok().map(|h| h.0 as isize));
-    if let Some(h) = hwnd {
-        const THROUGH: isize = WS_EX_TRANSPARENT | WS_EX_LAYERED;
-        unsafe {
-            let ex = get_ex_style(h);
-            set_ex_style(h, if on { ex & !THROUGH } else { ex | THROUGH });
-            let _ = SetWindowPos(
-                h,
-                0,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
-        }
-    }
 }
 
 /// 看着墨痕被按下、拖动、松开。归它管的这一刻返回 true，别的事都先放一放
@@ -829,6 +792,10 @@ fn drag_mark(
     };
     let at = (x, y);
     let shown = state.mark_shown.load(Ordering::SeqCst);
+    let mark_hwnd = app
+        .get_webview_window(MARK_WINDOW_LABEL)
+        .and_then(|w| w.hwnd().ok().map(|h| h.0 as isize))
+        .unwrap_or(0);
     let Ok(mut g) = state.inner.lock() else {
         return false;
     };
@@ -837,7 +804,8 @@ fn drag_mark(
     // 墨痕自己的大小就带着这块屏的缩放
     let scale = mark.map_or(1.0, |r| r.width().max(r.height()) as f64 / MARK_LONG_LOGICAL);
     let near = (NEAR_LOGICAL * scale).round() as i32;
-    let over = mark.is_some_and(|r| r.contains(x, y, 0));
+    let grab_pad = (2.0 * scale).round() as i32;
+    let over = mark.is_some_and(|r| r.contains(x, y, grab_pad));
     let moved = g.last_at.replace(at) != Some(at);
     state.near.store(
         g.grip.is_some() || (moved && mark.is_some_and(|r| r.contains(x, y, near))),
@@ -848,8 +816,13 @@ fn drag_mark(
     let from = if over { Some(at) } else { g.last_over };
     g.last_over = over.then_some(at);
     if let (true, Some(from), Some(r)) = (pressed_now, from, mark) {
+        let fg = hotkey::get_foreground_hwnd();
+        if fg != 0 && fg != mark_hwnd {
+            g.front_app = fg;
+        }
+        g.touched_since = None;
         let share = if r.width() > r.height() {
-            (from.0 - r.left) as f64 / r.width() as f64
+            (from.0 - r.left) as f64 / r.width().max(1) as f64
         } else {
             (from.1 - r.top) as f64 / r.height().max(1) as f64
         };
@@ -857,22 +830,26 @@ fn drag_mark(
     }
     let Some(mut grip) = g.grip else {
         drop(g);
-        catch_clicks(app, over);
         return false;
     };
     let front_app = g.front_app;
 
     if !down {
+        let was_moving = grip.moving;
         g.grip = None;
-        g.just_dropped = grip.moving;
+        g.just_dropped = was_moving;
+        g.touched_since = None;
         drop(g);
-        if grip.moving {
+        if was_moving {
             settle(app, win, dock, state, persist);
-        }
-        // 墨痕本来就不夺焦点；万一被网页内核带到了前台，还回去
-        let own = win.hwnd().map_or(0, |h| h.0 as isize);
-        if hotkey::get_foreground_hwnd() != front_app {
-            hotkey::restore_foreground_hwnd(front_app, own);
+            // 墨痕本来就不夺焦点；万一被网页内核带到了前台，还回去
+            let own = win.hwnd().map_or(0, |h| h.0 as isize);
+            if front_app != 0 && hotkey::get_foreground_hwnd() != front_app {
+                hotkey::restore_foreground_hwnd(front_app, own);
+            }
+        } else {
+            // 轻点抓手（未拖动）立即展开清单，不必等悬停计时
+            open(app, true);
         }
         return true;
     }
@@ -931,7 +908,11 @@ fn settle(
 ) {
     hold_look(app, false);
     let edge = dock.inner.lock().map_or(DockEdge::None, |d| d.edge);
-    let Ok((along, mark)) = state.inner.lock().map(|g| (g.along.unwrap_or(0.5), g.mark)) else {
+    let Ok((along, mark, saved_size)) = state
+        .inner
+        .lock()
+        .map(|g| (g.along.unwrap_or(0.5), g.mark, g.saved_size))
+    else {
         return;
     };
     // 换到缩放不同的屏时，系统会顺手改一回大小，再摆正一次
@@ -941,10 +922,13 @@ fn settle(
     let Some(area) = area_at_cursor(win, edge) else {
         return;
     };
+    dock.animating.store(true, Ordering::SeqCst);
     dock.touch_programmatic();
+    let outer_size = restore_main_size(win, &area, saved_size);
     let insets = window_frame_insets(win);
-    let home = panel_home(edge, &area, outer_size_on(win, &area), along, insets);
-    move_main_no_activate(win, home);
+    let home = panel_home(edge, &area, outer_size, along, insets);
+    set_main_rect_no_activate(win, home, outer_size);
+    dock.animating.store(false, Ordering::SeqCst);
     notify_frontend_dock(win, edge, true);
     persist(edge, Some(along), home.0, home.1);
 }
@@ -965,31 +949,47 @@ fn area_at_cursor(win: &WebviewWindow, edge: DockEdge) -> Option<MonitorArea> {
     Some(resolve_outer_area(edge, area, &all_monitor_areas(), at))
 }
 
-/// 清单搬到 `area` 那块屏上后外框有多大（各屏缩放不同）
-fn outer_size_on(win: &WebviewWindow, area: &MonitorArea) -> (i32, i32) {
-    let ratio = area.scale / win.scale_factor().unwrap_or(area.scale).max(0.5);
-    let (w, h) = window_rect(win).map_or((340, 580), |r| (r.width(), r.height()));
-    ((w as f64 * ratio).round() as i32, (h as f64 * ratio).round() as i32)
+/// 读取主窗口当前客户区物理尺寸与 DPI 缩放
+fn capture_inner_size(win: &WebviewWindow) -> Option<(u32, u32, f64)> {
+    let s = win.inner_size().ok()?;
+    if s.width < 295 || s.height < 80 {
+        return None;
+    }
+    let scale = win.scale_factor().unwrap_or(1.0).max(0.5);
+    Some((s.width, s.height, scale))
 }
 
-/// 按 `area` 那块屏的缩放把清单调到合适大小，不超出可用区域；返回调完的外框大小。
-/// 外框比内容大一圈（藏着的缩放边框），`set_size` 设的是内容，两样不能混
-fn fit_main(win: &WebviewWindow, area: &MonitorArea) -> (i32, i32) {
-    let Ok(inner) = win.inner_size() else {
-        return outer_size_on(win, area);
+/// 按记住的尺寸和目标屏缩放稳定恢复主窗口大小，返回调整后的外框物理宽高。
+/// 显式按 `saved_size` 还原，避免 Win11 Aero Snap 在隐藏/移动窗口后偷偷缩回旧高度
+fn restore_main_size(
+    win: &WebviewWindow,
+    area: &MonitorArea,
+    saved: Option<(u32, u32, f64)>,
+) -> (i32, i32) {
+    let cur = win.inner_size().ok();
+    let (base_w, base_h, base_scale) = saved
+        .or_else(|| cur.map(|s| (s.width, s.height, win.scale_factor().unwrap_or(area.scale).max(0.5))))
+        .unwrap_or((340, 580, area.scale));
+    let ratio = if (area.scale - base_scale).abs() > 0.01 {
+        area.scale / base_scale
+    } else {
+        1.0
     };
-    let ratio = area.scale / win.scale_factor().unwrap_or(area.scale).max(0.5);
     let fit = |len: u32, least: i32, room: i32| {
-        ((len as f64 * ratio).round() as i32).clamp(least, room.max(least)) as u32
+        ((f64::from(len) * ratio).round() as i32).clamp(least, room.max(least)) as u32
     };
     let want = PhysicalSize::new(
-        fit(inner.width, 300, area.work.width()),
-        fit(inner.height, 88, area.work.height()),
+        fit(base_w, 300, area.work.width()),
+        fit(base_h, 88, area.work.height()),
     );
-    if want != inner {
+    if cur != Some(want) {
         let _ = win.set_size(want);
     }
-    window_rect(win).map_or((want.width as i32, want.height as i32), |r| (r.width(), r.height()))
+    let insets = window_frame_insets(win);
+    (
+        want.width as i32 + insets.0 + insets.2,
+        want.height as i32 + insets.1 + insets.3,
+    )
 }
 
 fn hide_main(win: &WebviewWindow) {
@@ -1017,10 +1017,15 @@ pub fn refresh_mark(app: &tauri::AppHandle, edge: Option<DockEdge>) {
     }
 }
 
-fn show_main_without_stealing_focus(win: &WebviewWindow, pos: (i32, i32), activate: bool) {
+fn show_main_without_stealing_focus(
+    win: &WebviewWindow,
+    pos: (i32, i32),
+    outer_size: (i32, i32),
+    activate: bool,
+) {
     crate::apply_windows_no_taskbar(win);
-    let _ = win.set_position(PhysicalPosition::new(pos.0, pos.1));
     if activate {
+        set_main_rect_no_activate(win, pos, outer_size);
         let _ = win.show();
         let _ = win.unminimize();
         if let Ok(hwnd) = win.hwnd() {
@@ -1028,6 +1033,7 @@ fn show_main_without_stealing_focus(win: &WebviewWindow, pos: (i32, i32), activa
             unsafe {
                 let _ = ShowWindow(h, SW_SHOW);
             }
+            set_main_rect_no_activate(win, pos, outer_size);
             crate::apply_windows_no_taskbar(win);
             hotkey::force_foreground_hwnd(h);
         } else {
@@ -1047,9 +1053,9 @@ fn show_main_without_stealing_focus(win: &WebviewWindow, pos: (i32, i32), activa
                     HWND_TOPMOST,
                     pos.0,
                     pos.1,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    outer_size.0,
+                    outer_size.1,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
             } else {
                 // 非置顶时先提至顶层再撤回非置顶，确保悬停展开能盖住当前窗口又不抢焦点
@@ -1058,9 +1064,9 @@ fn show_main_without_stealing_focus(win: &WebviewWindow, pos: (i32, i32), activa
                     HWND_TOPMOST,
                     pos.0,
                     pos.1,
-                    0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    outer_size.0,
+                    outer_size.1,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
                 let _ = SetWindowPos(
                     h,
@@ -1078,7 +1084,7 @@ fn show_main_without_stealing_focus(win: &WebviewWindow, pos: (i32, i32), activa
     }
 }
 
-fn move_main_no_activate(win: &WebviewWindow, pos: (i32, i32)) {
+fn set_main_rect_no_activate(win: &WebviewWindow, pos: (i32, i32), outer_size: (i32, i32)) {
     if let Ok(hwnd) = win.hwnd() {
         unsafe {
             let _ = SetWindowPos(
@@ -1086,9 +1092,9 @@ fn move_main_no_activate(win: &WebviewWindow, pos: (i32, i32)) {
                 0,
                 pos.0,
                 pos.1,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                outer_size.0,
+                outer_size.1,
+                SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
     } else {
@@ -1096,12 +1102,13 @@ fn move_main_no_activate(win: &WebviewWindow, pos: (i32, i32)) {
     }
 }
 
-/// 沿屏边轻盈滑入 / 滑出；中途被新操作打断立即让位
+/// 沿屏边轻盈滑入 / 滑出；中途被新操作打断立即让位；全程显式锁定外框尺寸，防止 Win11 Aero Snap 悄悄缩窗
 fn glide(
     app: &tauri::AppHandle,
     win: &WebviewWindow,
     edge: DockEdge,
     home: (i32, i32),
+    outer_size: (i32, i32),
     slide_px: f64,
     opening: bool,
     after: impl FnOnce(&tauri::AppHandle, &WebviewWindow) + Send + 'static,
@@ -1128,7 +1135,7 @@ fn glide(
                 if gen_c.load(Ordering::SeqCst) != my_gen {
                     return;
                 }
-                move_main_no_activate(&w, target);
+                set_main_rect_no_activate(&w, target, outer_size);
             });
             thread::sleep(Duration::from_millis(12));
         }
@@ -1166,12 +1173,12 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
             }
             _ => return,
         };
-        let along = match state.inner.lock() {
+        let (along, saved_size) = match state.inner.lock() {
             Ok(mut g) => {
                 g.await_entry = !by_mouse;
-                g.along.unwrap_or(0.5)
+                (g.along.unwrap_or(0.5), g.saved_size)
             }
-            Err(_) => 0.5,
+            Err(_) => (0.5, None),
         };
         let Some(area) = area_at_cursor(&win, edge) else {
             let _ = win.show();
@@ -1179,15 +1186,18 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
         };
         hide_mark(&handle);
 
+        // 先挂起 animating 标志，避免展开恢复尺寸时 WindowEvent::Resized 覆盖用户配置
+        dock.animating.store(true, Ordering::SeqCst);
+        let outer_size = restore_main_size(&win, &area, saved_size);
         let insets = window_frame_insets(&win);
-        let home = panel_home(edge, &area, fit_main(&win, &area), along, insets);
+        let home = panel_home(edge, &area, outer_size, along, insets);
         let slide_px = SLIDE_LOGICAL * area.scale;
         let start = slide_from(edge, home, slide_px, 1.0);
 
-        show_main_without_stealing_focus(&win, start, !by_mouse);
+        show_main_without_stealing_focus(&win, start, outer_size, !by_mouse);
         notify_frontend_dock(&win, edge, false);
-        glide(&handle, &win, edge, home, slide_px, true, move |_, w| {
-            move_main_no_activate(w, home);
+        glide(&handle, &win, edge, home, outer_size, slide_px, true, move |_, w| {
+            set_main_rect_no_activate(w, home, outer_size);
         });
     });
 }
@@ -1237,11 +1247,18 @@ fn close(app: &tauri::AppHandle, win: &WebviewWindow, edge: DockEdge, area: Moni
     let Some(frame) = window_rect(win) else {
         return;
     };
+    // 藏起前把此刻真实尺寸记牢，下回展开原样还原（绝不受 Win11 Aero Snap 干扰）
+    if let (Some(state), Some(sz)) = (app.try_state::<ManagedEdge>(), capture_inner_size(win)) {
+        if let Ok(mut g) = state.inner.lock() {
+            g.saved_size = Some(sz);
+        }
+    }
+    let outer_size = (frame.width(), frame.height());
     let home = (frame.left, frame.top);
     let slide_px = SLIDE_LOGICAL * area.scale;
-    glide(app, win, edge, home, slide_px, false, move |app, w| {
+    glide(app, win, edge, home, outer_size, slide_px, false, move |app, w| {
         hide_main(w);
-        move_main_no_activate(w, home);
+        set_main_rect_no_activate(w, home, outer_size);
         notify_frontend_dock(w, edge, true);
         place_mark(app, edge);
     });
@@ -1369,14 +1386,21 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
         });
         let along = (found != DockEdge::None)
             .then(|| kept.unwrap_or_else(|| along_of(found, &bounds, &frame)));
+        let cur_inner = capture_inner_size(&win);
         if let Ok(mut g) = state.inner.lock() {
             g.along = along;
+            if found != DockEdge::None {
+                g.saved_size = cur_inner;
+            }
         }
         let mut spot = (frame.left, frame.top);
         if let Some(along) = along {
             spot = panel_home(found, &area, size, along, insets);
-            move_main_no_activate(&win, spot);
+            // 显式提交此刻外框尺寸与位置，清除 Win11 Aero Snap 残留的隐形还原高度
+            dock.animating.store(true, Ordering::SeqCst);
+            set_main_rect_no_activate(&win, spot, size);
             dock.touch_programmatic();
+            dock.animating.store(false, Ordering::SeqCst);
         }
         hide_mark(app);
         notify_frontend_dock(&win, found, false);
@@ -1417,12 +1441,21 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
     if known.is_none() || !placed {
         if let Ok(mut g) = state.inner.lock() {
             g.along = Some(along);
+            if g.saved_size.is_none() {
+                g.saved_size = capture_inner_size(&win);
+            }
         }
         dock.touch_programmatic();
-        move_main_no_activate(
+        set_main_rect_no_activate(
             &win,
             panel_home(edge, &area, (frame.width(), frame.height()), along, insets),
+            (frame.width(), frame.height()),
         );
+    } else if let Some(sz) = capture_inner_size(&win) {
+        // 展开态若用户手动拉改了窗口大小，同步更新记住的尺寸
+        if let Ok(mut g) = state.inner.lock() {
+            g.saved_size = Some(sz);
+        }
     }
 
     // 鼠标挪开一会儿就缩回屏边墨痕；打字、模态弹窗或刚被非鼠标唤醒时不收

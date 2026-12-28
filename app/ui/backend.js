@@ -169,6 +169,10 @@
       return invoke('start_drag');
     }
 
+    async dragFromMaximized(grabRatio, grabOffsetY) {
+      return invoke('drag_from_maximized', { grabRatio, grabOffsetY });
+    }
+
     async startResize(direction) {
       const map = {
         nw: 'NorthWest',
