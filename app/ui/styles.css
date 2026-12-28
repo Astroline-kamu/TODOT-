@@ -228,8 +228,48 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .resize-corner.br::before { bottom: 4px; right: 4px; border-bottom: 1px solid var(--accent); border-right: 1px solid var(--accent); }
 
 .todo-widget.is-shaded .resize-corner,
+.todo-widget.is-maximized .resize-corner,
 .todo-widget.is-dock-retracted .resize-corner {
   display: none;
+}
+
+.todo-widget.is-maximized {
+  border-radius: 0;
+  border: none;
+}
+
+.todo-widget.is-maximized .widget-header {
+  cursor: default;
+}
+
+#btnMaximize .icon-restore {
+  display: none;
+}
+
+.todo-widget.is-maximized #btnMaximize .icon-max {
+  display: none;
+}
+
+.todo-widget.is-maximized #btnMaximize .icon-restore {
+  display: block;
+}
+
+/* 全屏模式居中阅读列：背景山水与顶底栏铺满整屏，正文区保持克制舒适的阅读宽度 */
+.todo-widget.is-maximized .search-bar,
+.todo-widget.is-maximized .add-wrap {
+  width: min(960px, calc(100% - 24px));
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.todo-widget.is-maximized .list-scroll,
+.todo-widget.is-maximized .detail-scroll,
+.todo-widget.is-maximized .notes-tag-bar,
+.todo-widget.is-maximized .notes-editor {
+  width: 100%;
+  max-width: 960px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 /* 屏幕边缘吸附收起态：在露出的 10px 边缘留一道墨痕当把手 */
@@ -287,7 +327,8 @@ html[data-platform="mac"][data-theme="ceramic"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 14px;
+  gap: 4px;
+  padding: 0 8px 0 12px;
   cursor: grab;
   position: relative;
   background: var(--wash-qing);
@@ -299,7 +340,9 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .header-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* 一方朱印 */
@@ -366,6 +409,15 @@ html[data-platform="mac"][data-theme="ceramic"] {
 
 .todo-widget.is-shaded .shade-chevron {
   transform: rotate(180deg);
+}
+
+@media (max-width: 365px) {
+  .widget-header .header-actions { gap: 1px; }
+  .widget-header .hdr-btn { min-width: 23px; padding: 0 4px; }
+}
+
+@media (max-width: 320px) {
+  .meta-clock { display: none; }
 }
 
 /* 顶部今日进度：一天是一笔，起笔饱，越到晚上越飞白，一轮红日顺着这一笔从早走到晚 */

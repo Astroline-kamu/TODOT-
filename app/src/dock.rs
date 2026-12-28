@@ -69,6 +69,7 @@ pub struct ManagedDock {
     pub inner: Mutex<DockInner>,
     pub animating: Arc<AtomicBool>,
     pub anim_gen: Arc<AtomicU64>,
+    pub maximized: Arc<AtomicBool>,
 }
 
 impl ManagedDock {
@@ -95,7 +96,22 @@ impl ManagedDock {
             }),
             animating: Arc::new(AtomicBool::new(false)),
             anim_gen: Arc::new(AtomicU64::new(0)),
+            maximized: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn set_maximized(&self, maximized: bool) {
+        self.maximized.store(maximized, Ordering::SeqCst);
+        if maximized {
+            if let Ok(mut g) = self.inner.lock() {
+                g.outside_since = None;
+                g.pending_snap_check = false;
+            }
+        }
+    }
+
+    pub fn is_maximized(&self) -> bool {
+        self.maximized.load(Ordering::SeqCst)
     }
 
     pub fn is_programmatic_move(&self) -> bool {
@@ -427,7 +443,10 @@ where
             continue;
         };
 
-        if !win.is_visible().unwrap_or(false) || dock.animating.load(Ordering::SeqCst) {
+        if !win.is_visible().unwrap_or(false)
+            || dock.animating.load(Ordering::SeqCst)
+            || dock.is_maximized()
+        {
             continue;
         }
 

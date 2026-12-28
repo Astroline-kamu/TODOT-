@@ -388,6 +388,9 @@ pub fn tuck(app: &tauri::AppHandle) -> bool {
     ) else {
         return false;
     };
+    if dock.is_maximized() {
+        return false;
+    }
     let edge = match dock.inner.lock() {
         Ok(g) if g.enabled && !g.retracted && g.edge != DockEdge::None => g.edge,
         _ => return false,
@@ -434,6 +437,10 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
         return;
     };
     if dock.animating.load(Ordering::SeqCst) || NSEvent::pressedMouseButtons() & 1 != 0 {
+        return;
+    }
+    if dock.is_maximized() {
+        hide_mark(app);
         return;
     }
     let Ok((enabled, edge, retracted, pending_snap, last_move, editing, grace)) =

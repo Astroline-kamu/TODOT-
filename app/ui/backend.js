@@ -198,6 +198,10 @@
       return invoke('reset_window_size');
     }
 
+    async toggleMaximize() {
+      return invoke('toggle_maximize');
+    }
+
     async setDockEditing(editing) {
       return invoke('set_dock_editing', { editing });
     }

@@ -14,6 +14,7 @@
   let storageInfo = null;
   let hotkeyInfo = null;
   let autostartEnabled = false;
+  let isMaximized = false;
   let detailSaveTimer = null;
   let pendingDetailPatch = null; // { id, text?, notes? }
   let recordingKey = '';
@@ -65,6 +66,7 @@
     btnSearch: $('btnSearch'),
     btnPin: $('btnPin'),
     btnShade: $('btnShade'),
+    btnMaximize: $('btnMaximize'),
     btnTheme: $('btnTheme'),
     btnHideTray: $('btnHideTray'),
     shadeBar: $('shadeBar'),
@@ -1976,10 +1978,15 @@
      事件绑定
      ======================================================================== */
   function bindEvents() {
-    // 顶部栏原生拖拽窗口
+    // 顶部栏原生拖拽窗口；双击顶部栏空白处切换全屏铺满 / 还原
     el.header.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || e.target.closest('button')) return;
+      if (e.button !== 0 || e.target.closest('button') || e.detail >= 2 || isMaximized) return;
       store.startDrag().catch(() => {});
+    });
+
+    el.header.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      store.toggleMaximize().catch(() => {});
     });
 
     // 四角原生拖动放大/缩小窗口
@@ -2055,6 +2062,11 @@
       closeLightbox();
       state = await store.updateSettings({ shaded: !state.settings.shaded });
       render();
+    });
+
+    el.btnMaximize.addEventListener('click', () => {
+      closeLightbox();
+      store.toggleMaximize().catch(() => {});
     });
 
     el.btnTheme.addEventListener('click', async () => {
@@ -3045,6 +3057,15 @@
         return;
       }
 
+      if (e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) {
+          closeLightbox();
+          store.toggleMaximize().catch(() => {});
+        }
+        return;
+      }
+
       const keys = K.current(state ? state.settings : {});
       const pressed = (id) => !e.isComposing && K.matches(e, keys[id], isMacPlatform());
       if (pressed('search')) {
@@ -3165,6 +3186,17 @@
     el.widget.classList.toggle('dock-left', edge === 'left');
     el.widget.classList.toggle('dock-right', edge === 'right');
     el.widget.classList.toggle('dock-top', edge === 'top');
+  };
+
+  // 供全屏铺满 / 还原命令同步按钮图标与宽屏布局态
+  window.__todotMaximizeState = function (maximized) {
+    isMaximized = Boolean(maximized);
+    el.widget.classList.toggle('is-maximized', isMaximized);
+    if (el.btnMaximize) {
+      el.btnMaximize.classList.toggle('active', isMaximized);
+      el.btnMaximize.title = isMaximized ? '还原窗口大小 (F11)' : '全屏铺满窗口 (F11)';
+    }
+    syncAddInputMode();
   };
 
   // 供原生缩放事件同步设置页尺寸读数
