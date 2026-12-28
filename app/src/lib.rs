@@ -145,11 +145,20 @@ mod win_acrylic {
         dw_flags: u32,
     }
 
+    #[repr(C)]
+    #[derive(Default)]
+    struct POINT {
+        x: i32,
+        y: i32,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
         fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
         fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MONITORINFO) -> i32;
+        fn GetWindowRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
+        fn ClientToScreen(hwnd: isize, lp_point: *mut POINT) -> i32;
         fn SetWindowPos(
             hwnd: isize,
             hwnd_insert_after: isize,
@@ -197,6 +206,18 @@ mod win_acrylic {
             }
         }
         None
+    }
+
+    /// 获取窗口外框到客户区左上角的隐形缩放边框偏移 (dx, dy)，用于全屏时让可见内容严丝合缝贴齐工作区
+    pub fn client_frame_inset(hwnd: isize) -> (i32, i32) {
+        unsafe {
+            let mut wr = RECT::default();
+            let mut pt = POINT::default();
+            if GetWindowRect(hwnd, &mut wr) != 0 && ClientToScreen(hwnd, &mut pt) != 0 {
+                return ((pt.x - wr.left).clamp(0, 24), (pt.y - wr.top).clamp(0, 48));
+            }
+        }
+        (0, 0)
     }
 
     /// 全屏铺满时取消 Win11 圆角裁切，还原时恢复圆角
@@ -1059,7 +1080,7 @@ fn toggle_maximize(
                 }
             }
         }
-        if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
+        if let (Ok(pos), Ok(size)) = (window.outer_position(), window.inner_size()) {
             let save_h = if was_shaded {
                 let scale = window.scale_factor().unwrap_or(1.0);
                 (settings.window_height.clamp(320.0, 1200.0) * scale).round() as u32
@@ -1079,13 +1100,15 @@ fn toggle_maximize(
         #[cfg(target_os = "windows")]
         {
             if let Ok(hwnd) = window.hwnd() {
-                if let Some((wl, wt, ww, wh)) = win_acrylic::current_monitor_work_rect(hwnd.0 as isize) {
-                    let _ = window.set_position(PhysicalPosition::new(wl, wt));
+                let h = hwnd.0 as isize;
+                if let Some((wl, wt, ww, wh)) = win_acrylic::current_monitor_work_rect(h) {
+                    let (dx, dy) = win_acrylic::client_frame_inset(h);
                     let _ = window.set_size(tauri::PhysicalSize::new(ww, wh));
+                    let _ = window.set_position(PhysicalPosition::new(wl - dx, wt - dy));
                 }
                 apply_windows_no_taskbar(&window);
                 apply_vibrancy_effect(&window, settings.translucent, &settings.theme);
-                win_acrylic::set_corner_round(hwnd.0 as isize, false);
+                win_acrylic::set_corner_round(h, false);
             }
         }
         #[cfg(not(target_os = "windows"))]
