@@ -5,6 +5,7 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{
     NSPopUpMenuWindowLevel, NSScreen, NSWindow, NSWindowCollectionBehavior,
 };
+use objc2_foundation::{NSPoint, NSRect};
 use tauri::{ActivationPolicy, AppHandle, WebviewWindow};
 
 /// 取到系统窗口后交给 `act`；不在主线程或取不到时返回 false
@@ -60,6 +61,54 @@ pub fn follow_spaces(win: &WebviewWindow) -> bool {
     with_window(win, |ns_window, _| join_all_spaces(ns_window))
 }
 
+/// 主屏的高：系统的 y 轴从主屏底边朝上，存的是从顶边朝下
+fn primary_height(main_thread: MainThreadMarker) -> Option<f64> {
+    NSScreen::screens(main_thread)
+        .iter()
+        .next()
+        .map(|s| s.frame().size.height)
+}
+
+/// 窗口左上角在哪，单位是点。物理像素的坐标换一块缩放不同的屏就对不上了，不能拿来存
+pub fn top_left(win: &WebviewWindow) -> Option<(i32, i32)> {
+    let mut at = None;
+    with_window(win, |ns_window, main_thread| {
+        let f = ns_window.frame();
+        at = primary_height(main_thread).map(|h| {
+            let y = h - f.origin.y - f.size.height;
+            (f.origin.x.round() as i32, y.round() as i32)
+        });
+    });
+    at
+}
+
+/// 把窗口左上角放回存下的地方；标题栏落不到任何一块屏上就不动它。
+/// `points` 为假是早先的版本记的物理像素，按所在那块屏的缩放换算回来
+pub fn put_top_left(win: &WebviewWindow, x: f64, y: f64, points: bool) {
+    with_window(win, |ns_window, main_thread| {
+        let Some(h) = primary_height(main_thread) else {
+            return;
+        };
+        let width = ns_window.frame().size.width;
+        for screen in NSScreen::screens(main_thread).iter() {
+            let scale = if points { 1.0 } else { screen.backingScaleFactor() };
+            if let Some(corner) = corner_on(&screen.frame(), h, width, x / scale, y / scale) {
+                ns_window.setFrameTopLeftPoint(corner);
+                return;
+            }
+        }
+    });
+}
+
+/// 左上角在 (x, y)（从顶边往下量）的窗口，标题栏露在 `frame` 这块屏上时，换成系统坐标
+fn corner_on(frame: &NSRect, primary_height: f64, width: f64, x: f64, y: f64) -> Option<NSPoint> {
+    let top = primary_height - y;
+    let (left, bottom) = (frame.origin.x, frame.origin.y);
+    let seen = (x + width - 80.0 >= left && x + 80.0 <= left + frame.size.width)
+        && (top - 40.0 >= bottom && top <= bottom + frame.size.height + 40.0);
+    seen.then(|| NSPoint::new(x, top))
+}
+
 /// 铺满整块屏，并抬到菜单栏和程序坞上面
 pub fn cover(win: &WebviewWindow) -> bool {
     on_active_screen(win, |ns_window, screen| {
@@ -79,4 +128,25 @@ pub fn center_at(win: &WebviewWindow, width: f64, top: f64) -> bool {
         corner.y += (frame.size.height * (1.0 - top)).round();
         ns_window.setFrameTopLeftPoint(corner);
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_foundation::NSSize;
+
+    #[test]
+    fn saved_position_comes_back_on_the_same_screen() {
+        // 左边一倍屏是主屏，右边两倍屏
+        let left = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1920.0, 1080.0));
+        let right = NSRect::new(NSPoint::new(1920.0, 0.0), NSSize::new(1920.0, 1080.0));
+        let on = |f, x, y| corner_on(f, 1080.0, 340.0, x, y).map(|p| (p.x, p.y));
+        assert_eq!(on(&right, 1938.0, 500.0), Some((1938.0, 580.0)));
+        assert_eq!(on(&left, 1938.0, 500.0), None);
+        // 早先记的物理像素：只有按右边那块的两倍缩放换算才对得上
+        assert_eq!(on(&left, 3876.0, 1000.0), None);
+        assert_eq!(on(&right, 3876.0 / 2.0, 1000.0 / 2.0), Some((1938.0, 580.0)));
+        // 屏幕拔掉了，哪儿都不算
+        assert_eq!(on(&left, 3000.0, 200.0), None);
+    }
 }

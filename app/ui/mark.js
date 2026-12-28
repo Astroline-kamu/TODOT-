@@ -1,4 +1,4 @@
-/** 屏边墨痕：只读，不收点击；鼠标碰没碰到由 edge.rs 看着 */
+/** 屏边墨痕：只管画；鼠标碰没碰到、往哪儿拖，由 edge.rs / edge_win.rs 看着 */
 (() => {
   'use strict';
   const slip = document.getElementById('slip');
@@ -18,7 +18,7 @@
     slip.classList.toggle('is-late', open.some((x) => x.dueAt && x.dueAt.slice(0, 16) <= stamp));
   }
 
-  // edge.rs 每次把它摆出来时带上贴的是哪条边；清单有变动时不带
+  // 每次把它摆出来时带上贴的是哪条边；清单有变动时不带
   window.__todotMark = (edge) => {
     if (edge) {
       slip.dataset.edge = edge;
@@ -28,6 +28,8 @@
     }
     draw();
   };
+
+  window.__todotHeld = (on) => slip.classList.toggle('is-held', on);
 
   slip.dataset.edge = window.__todotEdge || 'right';
   setInterval(() => { if (!document.hidden) draw(); }, 60_000);

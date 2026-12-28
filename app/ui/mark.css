@@ -23,24 +23,31 @@ body {
 }
 
 .slip {
-  --long: 72px;                            /* 那一笔的长度 */
+  --long: 50px;                            /* 那一笔的长度 */
   position: absolute;
   inset: 0;
   box-sizing: border-box;
   background: var(--paper);
   border: 1px solid var(--edge);
   color: var(--ink);
+  cursor: grab;
+}
+
+/* 拖着走的时候 */
+.slip.is-held {
+  border-color: var(--ink);
+  cursor: grabbing;
 }
 
 /* 贴着屏幕的那一侧不圆角、不描边 */
-.slip[data-edge="right"] { border-right: 0; border-radius: 9px 0 0 9px; }
-.slip[data-edge="left"] { border-left: 0; border-radius: 0 9px 9px 0; }
-.slip[data-edge="top"] { border-top: 0; border-radius: 0 0 9px 9px; }
+.slip[data-edge="right"] { border-right: 0; border-radius: 7px 0 0 7px; }
+.slip[data-edge="left"] { border-left: 0; border-radius: 0 7px 7px 0; }
+.slip[data-edge="top"] { border-top: 0; border-radius: 0 0 7px 7px; }
 
 .line {
   position: absolute;
-  left: 11px;
-  top: 6px;
+  left: 9px;
+  top: 4px;
   width: var(--long);
   height: 4px;
 }
@@ -48,7 +55,7 @@ body {
 /* 竖着贴时，同一笔转个身，从上往下走 */
 .slip:not([data-edge="top"]) .line {
   left: calc(50% + 2px);
-  top: 11px;
+  top: 9px;
   transform-origin: 0 0;
   transform: rotate(90deg);
 }
@@ -80,13 +87,13 @@ body {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 7px;
+  bottom: 5px;
   text-align: center;
-  font: 600 10px/12px "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Menlo, Consolas, monospace;
-  letter-spacing: -0.02em;
+  font: 600 11px/12px "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Menlo, Consolas, monospace;
+  letter-spacing: -0.04em;
 }
 
-.slip[data-edge="top"] .left { left: auto; right: 9px; bottom: 3px; }
+.slip[data-edge="top"] .left { left: auto; right: 7px; bottom: 1px; }
 
 /* 有过了点还没做完的，数字变朱砂 */
 .is-late .left { color: var(--signal); }
@@ -94,13 +101,13 @@ body {
 .boat {
   display: none;
   position: absolute;
-  left: 2px;
-  bottom: 9px;
-  width: 13px;
-  height: 7px;
+  left: 1px;
+  bottom: 8px;
+  width: 11px;
+  height: 6px;
 }
 
-.slip[data-edge="top"] .boat { left: auto; right: 8px; bottom: 5px; }
+.slip[data-edge="top"] .boat { left: auto; right: 7px; bottom: 4px; }
 .is-clear .boat { display: block; }
 .is-clear .left { display: none; }
 

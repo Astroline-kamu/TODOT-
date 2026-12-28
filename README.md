@@ -36,7 +36,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
   - The day is one stroke across the top: full where it starts, dry where the evening ends, with a red sun travelling along it.
   - Every open item has a small boat and a rower on its own time line, moored on the far bank once it is due. The mountains slide past to the left, nearer ridges faster than distant ones, as if seen from a boat; fine ripples cross the water below, mist drifts between the peaks, and now and then geese pass.
   - A thin stroke under each card tracks elapsed time from creation to deadline (cinnabar for important items).
-- **Screen-Edge Auto-Docking & 4-Corner Resize**: Drag near the left, right, or top screen edge to auto-snap and retract into a `10px` ink-mark edge handle (hover to glide out). On macOS it tucks into a small slip showing the day so far and how many items are left; the slip follows your pointer to whichever screen you are on, and the list opens right there. Drag any of the 4 corners to resize freely (`300×320` to `960×1200`), with size and position persisted across restarts.
+- **Screen-Edge Auto-Docking & 4-Corner Resize**: Drag near the left, right, or top screen edge to auto-snap, and the list tucks into a small slip showing the day so far and how many items are left. The slip follows your pointer from screen to screen, and touching it opens the list right there. If it covers something, drag it anywhere along the left, right or top edge; the seam between two monitors does not count as an edge. Drag any of the 4 corners to resize freely (`300×320` to `960×1200`), with size and position persisted across restarts.
 - **Stays With You Across Desktops** (macOS): switch desktops or put another app in full screen and the list, the popup and the reminder are still there.
 
 ### Instant Capture & Rich Attachments
@@ -106,7 +106,8 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 │   │   ├── spotlight.rs   # Centered quick-add Spotlight popup controller
 │   │   ├── screen.rs      # macOS: follow the screen in use and every desktop
 │   │   ├── dock.rs        # Screen-edge auto-snap & retract/hover-expand engine
-│   │   ├── edge.rs        # macOS: the mark at the screen edge that follows you across screens
+│   │   ├── edge.rs        # macOS: the draggable mark at the screen edge
+│   │   ├── edge_win.rs    # Windows: the same mark, on Win32
 │   │   ├── alert.rs       # Overdue watcher & full-screen ink reminder
 │   │   ├── clipboard.rs   # Native clipboard reader (images + file drops)
 │   │   └── models.rs      # Shared Serde IPC data models

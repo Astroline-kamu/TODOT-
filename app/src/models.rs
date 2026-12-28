@@ -132,6 +132,9 @@ pub struct AppSettings {
     pub edge_dock_enabled: bool,
     #[serde(default = "default_dock_edge")]
     pub dock_edge: String,
+    /// macOS 的屏边墨痕停在哪一截：0 为左 / 上端，1 为右 / 下端
+    #[serde(default)]
+    pub dock_along: Option<f64>,
     #[serde(default = "default_win_width")]
     pub window_width: f64,
     #[serde(default = "default_win_height")]
@@ -142,6 +145,9 @@ pub struct AppSettings {
     pub window_x: Option<i32>,
     #[serde(default)]
     pub window_y: Option<i32>,
+    /// 上面两个数是不是系统的点；早先的 macOS 版记的是物理像素，几块屏缩放不同时对不上
+    #[serde(default)]
+    pub window_points: bool,
 }
 
 fn default_theme() -> String {
@@ -189,11 +195,13 @@ impl Default for AppSettings {
             overdue_alert_sound: true,
             edge_dock_enabled: true,
             dock_edge: default_dock_edge(),
+            dock_along: None,
             window_width: default_win_width(),
             window_height: default_win_height(),
             main_draft_text: String::new(),
             window_x: None,
             window_y: None,
+            window_points: false,
         }
     }
 }

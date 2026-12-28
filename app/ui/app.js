@@ -165,6 +165,7 @@
     setPinToggle: $('setPinToggle'),
     setTransToggle: $('setTransToggle'),
     setDockToggle: $('setDockToggle'),
+    setDockNote: $('setDockNote'),
     setAutostartToggle: $('setAutostartToggle'),
     btnResetWinSize: $('btnResetWinSize'),
     statDays: $('statDays'),
@@ -1373,6 +1374,7 @@
     const dockOn = s.edgeDockEnabled !== false;
     el.setDockToggle.classList.toggle('active', dockOn);
     el.setDockToggle.textContent = dockOn ? '已开启' : '已关闭';
+    el.setDockNote.classList.toggle('hidden', !dockOn);
 
     el.setAutostartToggle.classList.toggle('active', Boolean(autostartEnabled));
     el.setAutostartToggle.textContent = autostartEnabled ? '已开启' : '未开启';

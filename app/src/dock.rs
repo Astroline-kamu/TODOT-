@@ -431,7 +431,7 @@ fn slide(app: &tauri::AppHandle, away: bool) -> bool {
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn spawn_dock_watcher<F>(app: tauri::AppHandle, on_persist_dock: F)
 where
-    F: Fn(DockEdge, i32, i32) + Send + Sync + 'static,
+    F: Fn(DockEdge, Option<f64>, i32, i32) + Send + Sync + 'static,
 {
     thread::spawn(move || loop {
         thread::sleep(Duration::from_millis(90));
@@ -512,10 +512,10 @@ where
                 let (sx, sy) =
                     target_coords_for_edge(detected, false, pos, win_w, win_h, mon, scale);
                 animate_move_to(&app, &win, &dock, sx, sy, detected, false);
-                on_persist_dock(detected, sx, sy);
+                on_persist_dock(detected, None, sx, sy);
             } else {
                 notify_frontend_dock(&win, DockEdge::None, false);
-                on_persist_dock(DockEdge::None, pos.x, pos.y);
+                on_persist_dock(DockEdge::None, None, pos.x, pos.y);
             }
             continue;
         }

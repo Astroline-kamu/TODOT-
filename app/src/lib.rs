@@ -23,7 +23,7 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    LogicalSize, Manager, PhysicalPosition, RunEvent, State, WebviewWindow, WindowEvent,
+    LogicalSize, Manager, RunEvent, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -1104,7 +1104,7 @@ fn toggle_maximize(
                 if let Some((wl, wt, ww, wh)) = win_acrylic::current_monitor_work_rect(h) {
                     let (dx, dy) = win_acrylic::client_frame_inset(h);
                     let _ = window.set_size(tauri::PhysicalSize::new(ww, wh));
-                    let _ = window.set_position(PhysicalPosition::new(wl - dx, wt - dy));
+                    let _ = window.set_position(tauri::PhysicalPosition::new(wl - dx, wt - dy));
                 }
                 apply_windows_no_taskbar(&window);
                 apply_vibrancy_effect(&window, settings.translucent, &settings.theme);
@@ -1131,7 +1131,7 @@ fn toggle_maximize(
             let saved = anim.restore_rect.lock().ok().and_then(|mut g| g.take());
             if let Some((rx, ry, rw, rh)) = saved {
                 let _ = window.set_size(tauri::PhysicalSize::new(rw.max(300), rh.max(260)));
-                let _ = window.set_position(PhysicalPosition::new(rx, ry));
+                let _ = window.set_position(tauri::PhysicalPosition::new(rx, ry));
             } else {
                 let _ = window.set_size(LogicalSize::new(
                     settings.window_width.clamp(300.0, 960.0),
@@ -2129,6 +2129,20 @@ fn toggle_window_visibility(app: &tauri::AppHandle) {
     }
 }
 
+/// 开机时把窗口放回上次的地方；那块屏不在了就留在默认位置
+fn restore_window_pos(win: &WebviewWindow, s: &AppSettings) {
+    let (Some(x), Some(y)) = (s.window_x, s.window_y) else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    screen::put_top_left(win, f64::from(x), f64::from(y), s.window_points);
+    #[cfg(not(target_os = "macos"))]
+    if is_position_on_any_monitor(win, x, y) {
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 fn is_position_on_any_monitor(window: &WebviewWindow, x: i32, y: i32) -> bool {
     if let Ok(monitors) = window.available_monitors() {
         for m in monitors {
@@ -2173,9 +2187,9 @@ pub fn run() {
         .manage(dock_state)
         .manage(spotlight_state);
     #[cfg(target_os = "macos")]
-    let builder = builder.manage(edge::ManagedEdge::default());
+    let builder = builder.manage(edge::ManagedEdge::at(initial_settings.dock_along));
     #[cfg(target_os = "windows")]
-    let builder = builder.manage(edge_win::ManagedEdge::default());
+    let builder = builder.manage(edge_win::ManagedEdge::at(initial_settings.dock_along));
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = builder
@@ -2207,11 +2221,7 @@ pub fn run() {
                 let anim = app.state::<WindowAnimState>();
                 apply_all_window_state(&win, Some(&anim), &initial_settings, false);
 
-                if let (Some(x), Some(y)) = (initial_settings.window_x, initial_settings.window_y) {
-                    if is_position_on_any_monitor(&win, x, y) {
-                        let _ = win.set_position(PhysicalPosition::new(x, y));
-                    }
-                }
+                restore_window_pos(&win, &initial_settings);
             }
 
             let app_handle_hk = app.handle().clone();
@@ -2227,10 +2237,13 @@ pub fn run() {
             spawn_overdue_watcher(app.handle().clone());
 
             let app_for_dock = app.handle().clone();
-            dock::spawn_dock_watcher(app.handle().clone(), move |edge, x, y| {
+            dock::spawn_dock_watcher(app.handle().clone(), move |edge, along: Option<f64>, x, y| {
                 if let Some(store) = app_for_dock.try_state::<ManagedStore>() {
                     if let Ok(mut guard) = store.0.lock() {
                         guard.save_dock_edge(edge.as_str());
+                        if let Some(along) = along {
+                            guard.save_dock_along(along);
+                        }
                         guard.save_window_pos(x, y);
                     }
                 }
@@ -2327,6 +2340,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            #[cfg_attr(target_os = "macos", allow(unused_variables))]
             WindowEvent::Moved(pos) => {
                 if window.label() == "main" {
                     let is_max = window
@@ -2341,9 +2355,17 @@ pub fn run() {
                         if let Some(dock) = window.try_state::<ManagedDock>() {
                             dock.mark_user_moved();
                         }
-                        if let Some(store) = window.try_state::<ManagedStore>() {
+                        #[cfg(target_os = "macos")]
+                        let at = window
+                            .get_webview_window("main")
+                            .and_then(|w| screen::top_left(&w));
+                        #[cfg(not(target_os = "macos"))]
+                        let at = Some((pos.x, pos.y));
+                        if let (Some((x, y)), Some(store)) =
+                            (at, window.try_state::<ManagedStore>())
+                        {
                             if let Ok(mut guard) = store.0.lock() {
-                                guard.save_window_pos(pos.x, pos.y);
+                                guard.save_window_pos(x, y);
                             }
                         }
                     }

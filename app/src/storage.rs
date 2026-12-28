@@ -750,6 +750,7 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                 "overdueAlertEnabled" => settings.overdue_alert_enabled = v != "false",
                 "overdueAlertSound" => settings.overdue_alert_sound = v != "false",
                 "edgeDockEnabled" => settings.edge_dock_enabled = v != "false",
+                "dockAlong" => settings.dock_along = v.parse().ok().filter(|a| (0.0..=1.0).contains(a)),
                 "dockEdge" if matches!(v.as_str(), "none" | "left" | "right" | "top") => {
                     settings.dock_edge = v;
                 }
@@ -770,6 +771,7 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                 "mainDraftText" => settings.main_draft_text = v,
                 "windowX" => settings.window_x = v.parse::<i32>().ok(),
                 "windowY" => settings.window_y = v.parse::<i32>().ok(),
+                "windowPoints" => settings.window_points = v == "true",
                 _ => {}
             }
         }
@@ -966,6 +968,10 @@ fn save_settings_in_tx(tx: &rusqlite::Transaction<'_>, s: &AppSettings) -> Resul
         ("overdueAlertSound", s.overdue_alert_sound.to_string()),
         ("edgeDockEnabled", s.edge_dock_enabled.to_string()),
         ("dockEdge", s.dock_edge.clone()),
+        (
+            "dockAlong",
+            s.dock_along.map(|a| a.to_string()).unwrap_or_default(),
+        ),
         ("windowWidth", format!("{:.0}", s.window_width)),
         ("windowHeight", format!("{:.0}", s.window_height)),
         ("mainDraftText", s.main_draft_text.clone()),
@@ -978,6 +984,7 @@ fn save_settings_in_tx(tx: &rusqlite::Transaction<'_>, s: &AppSettings) -> Resul
             "windowY",
             s.window_y.map(|v| v.to_string()).unwrap_or_default(),
         ),
+        ("windowPoints", s.window_points.to_string()),
     ];
 
     let mut stmt = tx
@@ -2075,10 +2082,14 @@ impl TodoStorage {
         Ok(res)
     }
 
+    /// macOS 上传进来的是系统的点，别处是物理像素
     pub fn save_window_pos(&mut self, x: i32, y: i32) {
-        if self.state.settings.window_x == Some(x) && self.state.settings.window_y == Some(y) {
+        let points = cfg!(target_os = "macos");
+        let s = &self.state.settings;
+        if (s.window_x, s.window_y, s.window_points) == (Some(x), Some(y), points) {
             return;
         }
+        self.state.settings.window_points = points;
         self.state.settings.window_x = Some(x);
         self.state.settings.window_y = Some(y);
         if let Ok(tx) = self.conn.transaction() {
@@ -2119,6 +2130,14 @@ impl TodoStorage {
         let _ = self.conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('dockEdge', ?1)",
             params![edge],
+        );
+    }
+
+    pub fn save_dock_along(&mut self, along: f64) {
+        self.state.settings.dock_along = Some(along);
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('dockAlong', ?1)",
+            params![along.to_string()],
         );
     }
 
