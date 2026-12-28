@@ -232,6 +232,12 @@
         </div>
       </div>
 
+      <!-- 有新版时才出现 -->
+      <div class="update-strip hidden" id="updateStrip">
+        <button type="button" class="update-go" id="btnUpdateGo" title="打开 GitHub 上的发布页"></button>
+        <button type="button" class="update-skip" id="btnUpdateSkip" title="这一版不再提醒" aria-label="这一版不再提醒">×</button>
+      </div>
+
       <footer class="widget-footer">
         <span class="footer-count" id="footerCount">00 待办</span>
         <div class="footer-right">
@@ -600,6 +606,22 @@
             </div>
           </div>
         </div>
+
+        <div class="detail-block">
+          <div class="block-head">
+            <span class="block-label">VERSION / 版本</span>
+            <span class="block-meta" id="setVersionMeta"></span>
+          </div>
+          <div class="set-option-row">
+            <span class="set-option-label" id="setUpdateText" aria-live="polite">检查新版</span>
+            <button type="button" class="set-toggle-btn" id="btnCheckUpdate">现在检查</button>
+          </div>
+          <div class="set-option-row">
+            <span class="set-option-label">有新版时提醒我</span>
+            <button type="button" class="set-toggle-btn" id="setUpdateToggle">已开启</button>
+          </div>
+          <p class="setting-note">每天问一次 GitHub 最新的版本号，只提醒，不会自己下载或替换。</p>
+        </div>
       </div>
     </section>
 
@@ -676,6 +698,7 @@
   <script defer src="timepicker.js"></script>
   <script defer src="quickparse.js"></script>
   <script defer src="keys.js"></script>
+  <script defer src="update.js"></script>
   <script defer src="vendor/codemirror.js"></script>
   <script defer src="notetext.js"></script>
   <script defer src="notemark.js"></script>

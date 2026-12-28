@@ -136,6 +136,12 @@ pub struct AppSettings {
     /// 弹出验证收尾框时，是否必须填写验证结论或附凭证附件才允许确认完成
     #[serde(default)]
     pub verify_required: bool,
+    /// 有新版时在清单上提醒；关掉就不再自己去问 GitHub
+    #[serde(default = "default_true")]
+    pub update_check_enabled: bool,
+    /// 说过不用再提醒的那一版，如 "0.4.0"
+    #[serde(default)]
+    pub skipped_update: String,
     #[serde(default = "default_true")]
     pub edge_dock_enabled: bool,
     #[serde(default = "default_dock_edge")]
@@ -207,6 +213,8 @@ impl Default for AppSettings {
             overdue_alert_sound: true,
             verify_on_complete: default_verify_mode(),
             verify_required: false,
+            update_check_enabled: true,
+            skipped_update: String::new(),
             edge_dock_enabled: true,
             dock_edge: default_dock_edge(),
             dock_along: None,
@@ -453,6 +461,8 @@ pub struct UpdateSettingsPatch {
     pub overdue_alert_sound: Option<bool>,
     pub verify_on_complete: Option<String>,
     pub verify_required: Option<bool>,
+    pub update_check_enabled: Option<bool>,
+    pub skipped_update: Option<String>,
     pub edge_dock_enabled: Option<bool>,
     pub dock_edge: Option<String>,
     pub window_width: Option<f64>,

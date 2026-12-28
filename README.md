@@ -64,6 +64,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 - **Local-First & Resilient**:
   - Data lives in local SQLite (`WAL` mode + incremental row writes + `WAL checkpoint` on clean exit). Defaults to `D:\TODOT` on Windows (`%APPDATA%\TODOT` fallback) and `~/Documents/TODOT` on macOS, freely switchable in Settings with auto-migration.
   - Built-in **15-step undo stack**, **one-click directory backup**, **OS single-instance guard**, and **cross-platform login auto-start**.
+  - **Update notice**: once a day TODOT asks GitHub for the latest version number and shows one line with a link when there is a newer one. It never downloads or replaces anything by itself, this is its only network request, and you can switch it off in Settings.
 
 ---
 

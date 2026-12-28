@@ -80,6 +80,10 @@
       return invoke('read_clipboard_attachments');
     }
 
+    async getVersion() {
+      return global.__TAURI__.app.getVersion();
+    }
+
     async openLink(url) {
       return invoke('open_link', { url });
     }

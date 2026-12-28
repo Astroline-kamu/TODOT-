@@ -767,6 +767,8 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                     settings.verify_on_complete = v;
                 }
                 "verifyRequired" => settings.verify_required = v == "true",
+                "updateCheckEnabled" => settings.update_check_enabled = v != "false",
+                "skippedUpdate" => settings.skipped_update = v,
                 "edgeDockEnabled" => settings.edge_dock_enabled = v != "false",
                 "dockAlong" => settings.dock_along = v.parse().ok().filter(|a| (0.0..=1.0).contains(a)),
                 "dockEdge" if matches!(v.as_str(), "none" | "left" | "right" | "top") => {
@@ -988,6 +990,8 @@ fn save_settings_in_tx(tx: &rusqlite::Transaction<'_>, s: &AppSettings) -> Resul
         ("overdueAlertSound", s.overdue_alert_sound.to_string()),
         ("verifyOnComplete", s.verify_on_complete.clone()),
         ("verifyRequired", s.verify_required.to_string()),
+        ("updateCheckEnabled", s.update_check_enabled.to_string()),
+        ("skippedUpdate", s.skipped_update.clone()),
         ("edgeDockEnabled", s.edge_dock_enabled.to_string()),
         ("dockEdge", s.dock_edge.clone()),
         (
@@ -2201,6 +2205,12 @@ impl TodoStorage {
         }
         if let Some(v) = patch.verify_required {
             self.state.settings.verify_required = v;
+        }
+        if let Some(v) = patch.update_check_enabled {
+            self.state.settings.update_check_enabled = v;
+        }
+        if let Some(v) = patch.skipped_update {
+            self.state.settings.skipped_update = v;
         }
         if let Some(v) = patch.edge_dock_enabled {
             self.state.settings.edge_dock_enabled = v;
@@ -3658,6 +3668,8 @@ mod export_tests {
             .update_settings(UpdateSettingsPatch {
                 verify_on_complete: Some("important".to_string()),
                 verify_required: Some(true),
+                update_check_enabled: Some(false),
+                skipped_update: Some("0.4.0".to_string()),
                 ..Default::default()
             })
             .unwrap();
@@ -3694,6 +3706,8 @@ mod export_tests {
         let reloaded = load_state_from_db(&storage.conn).unwrap();
         assert_eq!(reloaded.settings.verify_on_complete, "important");
         assert!(reloaded.settings.verify_required);
+        assert!(!reloaded.settings.update_check_enabled);
+        assert_eq!(reloaded.settings.skipped_update, "0.4.0");
         let reloaded_item = reloaded.items.iter().find(|x| x.id == item_id).unwrap();
         assert_eq!(reloaded_item.verify_note, "已发出并核对所有数据");
         assert_eq!(reloaded_item.files.len(), 1);

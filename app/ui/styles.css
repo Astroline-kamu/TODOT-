@@ -1578,6 +1578,38 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
 }
 
 /* 焦：底栏直接压在近岸的墨上 */
+/* 有新版时的一行话，压在清单和近岸之间 */
+.update-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 14px;
+  border-top: 1px solid var(--border);
+  background: var(--wash-fog);
+  -webkit-backdrop-filter: blur(var(--mist-qing));
+  backdrop-filter: blur(var(--mist-qing));
+}
+
+.update-go {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  text-align: left;
+  font-size: 13px;
+  color: var(--accent);
+}
+.update-go:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+.update-skip {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-sub);
+}
+.update-skip:hover { background: var(--accent-soft); color: var(--text); }
+
 .widget-footer {
   height: 34px;
   flex-shrink: 0;

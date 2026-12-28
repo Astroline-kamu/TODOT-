@@ -52,6 +52,7 @@ jobs:
       - run: node ui-tests/notemark.test.js
       - run: node ui-tests/notepics.test.js
       - run: node ui-tests/camera.test.js
+      - run: node ui-tests/update.test.js
       - run: cargo test --lib --locked
 
   windows:
@@ -103,6 +104,7 @@ jobs:
       - run: node ui-tests/notemark.test.js
       - run: node ui-tests/notepics.test.js
       - run: node ui-tests/camera.test.js
+      - run: node ui-tests/update.test.js
       - run: cargo test --lib --locked
       - run: rm -rf target/universal-apple-darwin/release/bundle
       - run: npx --yes @tauri-apps/cli@2.13.1 build --target universal-apple-darwin --bundles app,dmg -- --locked

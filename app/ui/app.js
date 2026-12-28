@@ -15,6 +15,9 @@
   let storageInfo = null;
   let hotkeyInfo = null;
   let autostartEnabled = false;
+  let appVersion = '';
+  // 新版：latest 是问到的最新版本号，status 是设置里那行字的状态，seen 是这次打开后已经点去看过
+  const update = { latest: '', status: 'idle', askedAt: 0, seen: false };
   let detailSaveTimer = null;
   let pendingDetailPatch = null; // { id, text?, notes? }
   let recordingKey = '';
@@ -178,6 +181,13 @@
     setDockNote: $('setDockNote'),
     setAutostartToggle: $('setAutostartToggle'),
     btnResetWinSize: $('btnResetWinSize'),
+    setVersionMeta: $('setVersionMeta'),
+    setUpdateText: $('setUpdateText'),
+    btnCheckUpdate: $('btnCheckUpdate'),
+    setUpdateToggle: $('setUpdateToggle'),
+    updateStrip: $('updateStrip'),
+    btnUpdateGo: $('btnUpdateGo'),
+    btnUpdateSkip: $('btnUpdateSkip'),
     statDays: $('statDays'),
     statActive: $('statActive'),
     statDone: $('statDone'),
@@ -1232,6 +1242,62 @@
     } catch (_e) {}
   }
 
+  /** 问一次有没有新版。自己去问时连不上就当没问过，过一小时再来；人点了才说没连上 */
+  async function checkUpdate(byHand = false) {
+    if (update.status === 'busy') return;
+    update.status = 'busy';
+    renderUpdate();
+    try {
+      const found = await window.TodotUpdate.latest();
+      if (found !== update.latest) update.seen = false;
+      update.latest = found;
+      update.askedAt = Date.now();
+      update.status = 'same';
+    } catch (_e) {
+      update.status = byHand ? 'failed' : 'idle';
+    }
+    if (window.TodotUpdate.isNewer(update.latest, appVersion)) update.status = 'newer';
+    renderUpdate();
+  }
+
+  function autoCheckUpdate() {
+    if (!appVersion || state.settings.updateCheckEnabled === false) return;
+    if (window.TodotUpdate.isDue(update.askedAt, Date.now())) checkUpdate();
+  }
+
+  async function openUpdatePage() {
+    try {
+      await store.openLink(window.TodotUpdate.pageOf(update.latest));
+      update.seen = true;
+      renderUpdate();
+    } catch (err) {
+      showUndo(String(err.message || err || '打不开 GitHub 的发布页'), false);
+    }
+  }
+
+  function renderUpdate() {
+    const s = state.settings;
+    const { latest, status, seen } = update;
+    const on = s.updateCheckEnabled !== false;
+    const tell = on && !seen && window.TodotUpdate.shouldTell(latest, appVersion, s.skippedUpdate);
+    el.updateStrip.classList.toggle('hidden', !tell);
+    if (tell) el.btnUpdateGo.textContent = `有新版 ${latest}，去 GitHub 看看`;
+
+    el.setVersionMeta.textContent = appVersion;
+    el.setUpdateText.textContent = {
+      idle: '检查新版',
+      busy: '正在问 GitHub…',
+      same: '已经是最新版',
+      newer: `有新版 ${latest}`,
+      failed: '没连上 GitHub，晚点再试',
+    }[status];
+    el.btnCheckUpdate.textContent = status === 'newer' ? '去下载' : '现在检查';
+    el.btnCheckUpdate.classList.toggle('active', status === 'newer');
+    el.btnCheckUpdate.disabled = status === 'busy' || !appVersion;
+    el.setUpdateToggle.classList.toggle('active', on);
+    el.setUpdateToggle.textContent = on ? '已开启' : '已关闭';
+  }
+
   function scheduleDetailEdit(itemId, patch) {
     if (!itemId) return;
     if (pendingDetailPatch && pendingDetailPatch.id !== itemId) {
@@ -1463,6 +1529,8 @@
 
     el.setAutostartToggle.classList.toggle('active', Boolean(autostartEnabled));
     el.setAutostartToggle.textContent = autostartEnabled ? '已开启' : '未开启';
+
+    renderUpdate();
 
     const ww = Math.round(s.windowWidth || 340);
     const wh = Math.round(s.windowHeight || 580);
@@ -2717,6 +2785,25 @@
       }
     });
 
+    el.btnCheckUpdate.addEventListener('click', () => {
+      if (update.status === 'newer') openUpdatePage();
+      else checkUpdate(true);
+    });
+
+    el.setUpdateToggle.addEventListener('click', async () => {
+      const next = state.settings.updateCheckEnabled === false;
+      state = await store.updateSettings({ updateCheckEnabled: next });
+      render();
+      autoCheckUpdate();
+    });
+
+    el.btnUpdateGo.addEventListener('click', openUpdatePage);
+
+    el.btnUpdateSkip.addEventListener('click', async () => {
+      state = await store.updateSettings({ skippedUpdate: update.latest });
+      renderUpdate();
+    });
+
     el.btnResetWinSize.addEventListener('click', async () => {
       state = await store.resetWindowSize();
       render();
@@ -3741,6 +3828,14 @@
     }
     render();
     syncAddInputMode();
+
+    // 等界面先出来再去问；开机自启时网络常常还没好，所以每小时看一眼到没到点
+    try {
+      appVersion = await store.getVersion();
+    } catch (_e) {}
+    renderUpdate();
+    setTimeout(autoCheckUpdate, 5000);
+    setInterval(autoCheckUpdate, 60 * 60 * 1000);
   }
 
   init();
