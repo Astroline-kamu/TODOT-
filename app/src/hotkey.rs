@@ -273,6 +273,7 @@ mod platform {
         fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
         fn IsIconic(hwnd: isize) -> i32;
         fn IsWindow(hwnd: isize) -> i32;
+        fn IsHungAppWindow(hwnd: isize) -> i32;
         fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
         fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
     }
@@ -477,14 +478,24 @@ mod platform {
                 let _ = SetForegroundWindow(target_hwnd);
                 return;
             }
+            if IsHungAppWindow(fg) != 0 {
+                let _ = BringWindowToTop(target_hwnd);
+                let _ = SetForegroundWindow(target_hwnd);
+                return;
+            }
             let fg_tid = GetWindowThreadProcessId(fg, ptr::null_mut());
-            let my_tid = GetCurrentThreadId();
-            if fg_tid != 0 && fg_tid != my_tid {
-                let attached = AttachThreadInput(fg_tid, my_tid, 1) != 0;
+            let target_tid = GetWindowThreadProcessId(target_hwnd, ptr::null_mut());
+            let attach_tid = if target_tid != 0 {
+                target_tid
+            } else {
+                GetCurrentThreadId()
+            };
+            if fg_tid != 0 && fg_tid != attach_tid {
+                let attached = AttachThreadInput(fg_tid, attach_tid, 1) != 0;
                 let _ = BringWindowToTop(target_hwnd);
                 let _ = SetForegroundWindow(target_hwnd);
                 if attached {
-                    let _ = AttachThreadInput(fg_tid, my_tid, 0);
+                    let _ = AttachThreadInput(fg_tid, attach_tid, 0);
                 }
             }
         }

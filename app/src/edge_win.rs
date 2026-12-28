@@ -110,6 +110,7 @@ struct EdgeInner {
 pub struct ManagedEdge {
     inner: Mutex<EdgeInner>,
     mark_shown: Arc<AtomicBool>,
+    mark_creating: Arc<AtomicBool>,
     near: AtomicBool,
 }
 
@@ -175,6 +176,7 @@ extern "system" {
         u_flags: u32,
     ) -> i32;
     fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+    fn IsWindowVisible(hwnd: isize) -> i32;
     fn IsWindowEnabled(hwnd: isize) -> i32;
     fn GetForegroundWindow() -> isize;
     fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
@@ -604,30 +606,64 @@ fn configure_mark_win32(win: &WebviewWindow) {
     }
 }
 
-fn mark_window(app: &tauri::AppHandle, edge: DockEdge) -> Option<WebviewWindow> {
-    if let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) {
-        return Some(win);
+fn spawn_create_mark(app: &tauri::AppHandle, edge: DockEdge) {
+    let Some(state) = app.try_state::<ManagedEdge>() else {
+        return;
+    };
+    if state.mark_creating.swap(true, Ordering::SeqCst) {
+        return;
     }
+    let creating = Arc::clone(&state.mark_creating);
+    let app_bg = app.clone();
     let (w, h) = match edge {
         DockEdge::Top => (MARK_LONG_LOGICAL, MARK_THICK_LOGICAL),
         _ => (MARK_THICK_LOGICAL, MARK_LONG_LOGICAL),
     };
-    let win = WebviewWindowBuilder::new(app, MARK_WINDOW_LABEL, WebviewUrl::App("mark.html".into()))
-        .title("TODOT 屏边墨痕")
-        .initialization_script(format!("window.__todotEdge = '{}';", edge.as_str()))
-        .inner_size(w, h)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focusable(false)
-        .visible(false)
-        .build()
-        .ok()?;
-    configure_mark_win32(&win);
-    Some(win)
+    thread::spawn(move || {
+        let built = WebviewWindowBuilder::new(&app_bg, MARK_WINDOW_LABEL, WebviewUrl::App("mark.html".into()))
+            .title("TODOT 屏边墨痕")
+            .initialization_script(format!("window.__todotEdge = '{}';", edge.as_str()))
+            .inner_size(w, h)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focusable(false)
+            .visible(false)
+            .build();
+
+        let app_main = app_bg.clone();
+        match built {
+            Ok(win) => {
+                let _ = app_bg.run_on_main_thread(move || {
+                    configure_mark_win32(&win);
+                    creating.store(false, Ordering::SeqCst);
+                    let active_edge = app_main.try_state::<ManagedDock>().and_then(|d| {
+                        if d.is_maximized() {
+                            return None;
+                        }
+                        d.inner.lock().ok().and_then(|g| {
+                            if g.enabled && g.edge != DockEdge::None {
+                                Some(g.edge)
+                            } else {
+                                None
+                            }
+                        })
+                    });
+                    if let Some(cur_edge) = active_edge {
+                        place_mark(&app_main, cur_edge);
+                    } else {
+                        hide_mark(&app_main);
+                    }
+                });
+            }
+            Err(_) => {
+                creating.store(false, Ordering::SeqCst);
+            }
+        }
+    });
 }
 
 /// 把墨痕摆到该在的地方；已经在那儿就不动它
@@ -643,7 +679,8 @@ fn show_mark(app: &tauri::AppHandle, edge: DockEdge, area: &MonitorArea, along: 
         g.mark = Some(rect);
         g.touched_since = None;
     }
-    let Some(win) = mark_window(app, edge) else {
+    let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) else {
+        spawn_create_mark(app, edge);
         return;
     };
     configure_mark_win32(&win);
@@ -681,15 +718,17 @@ pub fn hide_mark(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<ManagedEdge>() else {
         return;
     };
-    if state.mark_shown.swap(false, Ordering::SeqCst) {
-        if let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) {
-            if let Ok(hwnd) = win.hwnd() {
+    let was_shown = state.mark_shown.swap(false, Ordering::SeqCst);
+    if let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) {
+        if let Ok(hwnd) = win.hwnd() {
+            let h = hwnd.0 as isize;
+            if was_shown || unsafe { IsWindowVisible(h) != 0 } {
                 unsafe {
-                    let _ = ShowWindow(hwnd.0 as isize, SW_HIDE);
+                    let _ = ShowWindow(h, SW_HIDE);
                 }
-            } else {
-                let _ = win.hide();
             }
+        } else if was_shown {
+            let _ = win.hide();
         }
     }
     if let Ok(mut g) = state.inner.lock() {
@@ -1404,10 +1443,15 @@ where
             continue;
         }
         let (handle, persist, done) = (app.clone(), Arc::clone(&persist), Arc::clone(&waiting));
-        let _ = app.run_on_main_thread(move || {
-            done.store(false, Ordering::SeqCst);
-            tick(&handle, persist.as_ref());
-        });
+        if app
+            .run_on_main_thread(move || {
+                tick(&handle, persist.as_ref());
+                done.store(false, Ordering::SeqCst);
+            })
+            .is_err()
+        {
+            waiting.store(false, Ordering::SeqCst);
+        }
     });
 }
 

@@ -27,6 +27,9 @@
   let activeIndex = 0;
   let closing = false;
   let tickTimer = null;
+  let loadSeq = 0;
+  let lastChimeAt = 0;
+  let dismissFallbackTimer = null;
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -158,35 +161,95 @@
     updateClocks();
   }
 
+  function startClock() {
+    if (!tickTimer) {
+      tickTimer = setInterval(updateClocks, 1000);
+    }
+  }
+
+  function stopClock() {
+    if (tickTimer) {
+      clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  }
+
+  function enterDormant() {
+    if (dismissFallbackTimer) {
+      clearTimeout(dismissFallbackTimer);
+      dismissFallbackTimer = null;
+    }
+    stopClock();
+    closing = false;
+    el.stage.classList.remove('is-leaving');
+    el.stage.classList.add('is-dormant');
+  }
+
   function smoothDismiss(fn) {
     if (closing) return;
     closing = true;
     el.stage.classList.add('is-leaving');
+    if (dismissFallbackTimer) clearTimeout(dismissFallbackTimer);
+    // 兜底保护：若意外未能隐藏，1.5s 后释放关闭锁，绝不让按钮永久失效
+    dismissFallbackTimer = setTimeout(() => {
+      dismissFallbackTimer = null;
+      if (!el.stage.classList.contains('is-dormant')) {
+        closing = false;
+        el.stage.classList.remove('is-leaving');
+      }
+    }, 1500);
     setTimeout(() => {
-      fn().catch(() => {});
+      Promise.resolve()
+        .then(() => fn())
+        .catch(() => invoke('dismiss_alert_overlay').catch(() => {}));
     }, 160);
   }
 
   async function loadAndShow() {
+    const seq = ++loadSeq;
+    if (dismissFallbackTimer) {
+      clearTimeout(dismissFallbackTimer);
+      dismissFallbackTimer = null;
+    }
     closing = false;
     el.stage.classList.remove('is-leaving');
+    // 复用隐藏窗口时先切入 dormant 再强制回流，让四边水墨与纸条进场动画每次都能干净重播
+    el.stage.classList.add('is-dormant');
+    void el.stage.offsetWidth;
+    el.stage.classList.remove('is-dormant');
     try {
       const [next, st] = await Promise.all([invoke('get_alert_payload'), invoke('get_state').catch(() => null)]);
+      if (seq !== loadSeq) return;
       document.documentElement.dataset.theme = st?.settings?.theme === 'graphite' ? 'graphite' : 'ceramic';
       if (!next || !next.items || next.items.length === 0) {
-        await invoke('dismiss_alert_overlay');
+        enterDormant();
+        await invoke('dismiss_alert_overlay').catch(() => {});
         return;
       }
       payload = next;
       activeIndex = 0;
       render();
-      if (payload.sound) {
+      startClock();
+      try {
+        window.focus();
+        el.stage.tabIndex = -1;
+        el.stage.focus({ preventScroll: true });
+      } catch (_e) {}
+      const now = Date.now();
+      if (payload.sound && now - lastChimeAt > 600) {
+        lastChimeAt = now;
         playChime();
       }
-    } catch (_e) {}
+    } catch (_e) {
+      if (seq === loadSeq) {
+        enterDormant();
+        invoke('dismiss_alert_overlay').catch(() => {});
+      }
+    }
   }
 
   window.__todotShowAlert = loadAndShow;
+  window.__todotAlertDormant = enterDormant;
 
   el.queueList.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-qidx]');
@@ -208,6 +271,9 @@
         payload = rest;
         activeIndex = 0;
         render();
+      } else {
+        closing = true;
+        el.stage.classList.add('is-leaving');
       }
     } catch (_e) {
       smoothDismiss(() => invoke('dismiss_alert_overlay'));
@@ -227,6 +293,9 @@
         payload = rest;
         activeIndex = 0;
         render();
+      } else {
+        closing = true;
+        el.stage.classList.add('is-leaving');
       }
     } catch (_e) {
       smoothDismiss(() => invoke('dismiss_alert_overlay'));
@@ -259,9 +328,8 @@
     }
   });
 
-  tickTimer = setInterval(updateClocks, 1000);
   window.addEventListener('beforeunload', () => {
-    if (tickTimer) clearInterval(tickTimer);
+    stopClock();
   });
 
   loadAndShow();

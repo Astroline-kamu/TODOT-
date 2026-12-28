@@ -4,6 +4,7 @@
 //! - 在用户当前正在工作的显示器上弹出透明无边框的全屏提醒（支持一键完成 / 延后 / 打开 / Esc 回退原窗口）
 
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 use chrono::{Local, NaiveDateTime};
@@ -18,14 +19,19 @@ pub const ALERT_WINDOW_LABEL: &str = "alert-overlay";
 pub struct AlertRuntime {
     /// 已触发/确认过的任务截止时间映射：item_id -> due_at
     pub triggered: HashMap<String, String>,
-    /// 当前浮窗展示中的警告载荷
+    /// 当前浮窗展示中的警告载荷（None 表示应当隐藏）
     pub current_payload: Option<AlertPayload>,
     /// 弹出全屏警告前的前台窗口句柄（用于消除后无缝恢复焦点）
     pub prev_hwnd: isize,
+    /// 自增代次，避免异步创建期间已被关闭却在回调里误显示旧提醒
+    pub generation: u64,
 }
 
 pub struct ManagedAlert {
     pub runtime: Mutex<AlertRuntime>,
+    /// 防止并发重复创建 `alert-overlay` 窗口
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub creating: AtomicBool,
 }
 
 impl ManagedAlert {
@@ -42,6 +48,7 @@ impl ManagedAlert {
         }
         Self {
             runtime: Mutex::new(rt),
+            creating: AtomicBool::new(false),
         }
     }
 }
@@ -191,127 +198,359 @@ fn configure_overlay_win32(win: &WebviewWindow) {
         ) -> i32;
     }
 
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+        #[cfg(target_pointer_width = "64")]
+        fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+        #[cfg(target_pointer_width = "64")]
+        fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+        #[cfg(target_pointer_width = "32")]
+        fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
+        #[cfg(target_pointer_width = "32")]
+        fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: isize) -> i32;
+    }
+
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    let _ = win.set_skip_taskbar(true);
     if let Ok(hwnd) = win.hwnd() {
+        let h = hwnd.0 as isize;
         unsafe {
             // 禁用 Windows 11 窗口圆角裁切，让全屏边缘警戒框完整贴合屏幕四角
             let no_round: u32 = 1; // DWMWCP_DONOTROUND
             let _ = DwmSetWindowAttribute(
-                hwnd.0 as isize,
+                h,
                 33, // DWMWA_WINDOW_CORNER_PREFERENCE
                 &no_round as *const u32 as *const c_void,
                 std::mem::size_of::<u32>() as u32,
             );
+
+            // 全屏提醒也强制工具窗样式，不闪现任务栏页签或 Alt+Tab 残留
+            #[cfg(target_pointer_width = "64")]
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            #[cfg(target_pointer_width = "32")]
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as isize;
+
+            let next = (ex | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+            if next != ex {
+                #[cfg(target_pointer_width = "64")]
+                let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, next);
+                #[cfg(target_pointer_width = "32")]
+                let _ = SetWindowLongW(h, GWL_EXSTYLE, next as i32);
+
+                let _ = SetWindowPos(
+                    h,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
         }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn win32_show_topmost(hwnd: isize, rect: (i32, i32, u32, u32)) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            u_flags: u32,
+        ) -> i32;
+    }
+    const SW_SHOW: i32 = 5;
+    const HWND_TOPMOST: isize = -1;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            rect.0,
+            rect.1,
+            rect.2 as i32,
+            rect.3 as i32,
+            SWP_SHOWWINDOW,
+        );
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn win32_hide_window(hwnd: isize) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
+    }
+    const SW_HIDE: i32 = 0;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
     }
 }
 
 #[cfg(not(target_os = "windows"))]
 fn configure_overlay_win32(_win: &WebviewWindow) {}
 
-/// 把提醒铺满用户正在用的那块屏
-fn place_overlay(app: &tauri::AppHandle, win: &WebviewWindow, prev_hwnd: isize) {
+/// 把提醒铺满用户正在用的那块屏，返回最终使用的物理矩形（Windows 供 SetWindowPos 同步使用）
+fn place_overlay(app: &tauri::AppHandle, win: &WebviewWindow, prev_hwnd: isize) -> (i32, i32, u32, u32) {
     #[cfg(target_os = "macos")]
     if crate::screen::cover(win) {
-        return;
+        return (0, 0, 0, 0);
     }
     let rect = active_monitor_rect(app, prev_hwnd).unwrap_or((0, 0, 1920, 1079));
     let _ = win.set_position(PhysicalPosition::new(rect.0, rect.1));
     let _ = win.set_size(PhysicalSize::new(rect.2, rect.3));
     configure_overlay_win32(win);
+    rect
 }
 
-/// 在主线程上弹出（或刷新）全屏提醒
+/// 隐藏并复用全屏提醒窗（先设为点击穿透再隐藏，绝不销毁 WebView2 也绝不留透明挡板）
+fn hide_overlay_window(win: &WebviewWindow) {
+    let _ = win.set_ignore_cursor_events(true);
+    configure_overlay_win32(win);
+    #[cfg(target_os = "windows")]
+    if let Some(h) = get_win_hwnd(win) {
+        win32_hide_window(h);
+    }
+    let _ = win.hide();
+    let _ = win.eval("window.__todotAlertDormant && window.__todotAlertDormant();");
+}
+
+/// 在主线程上把已就绪的全屏提醒窗显示出来并拉到最前
+fn present_overlay_on_main(app: &tauri::AppHandle, win: &WebviewWindow, prev_hwnd: isize, eval_show: bool) {
+    let _ = win.set_ignore_cursor_events(false);
+    let rect = place_overlay(app, win, prev_hwnd);
+    let _ = win.show();
+    let _ = win.unminimize();
+    #[cfg(target_os = "windows")]
+    if let Some(h) = get_win_hwnd(win) {
+        win32_show_topmost(h, rect);
+        configure_overlay_win32(win);
+        hotkey::force_foreground_hwnd(h);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = rect;
+    let _ = win.set_focus();
+    if eval_show {
+        let _ = win.eval("window.__todotShowAlert && window.__todotShowAlert();");
+    }
+}
+
+/// 把全屏提醒窗的显示派发出去（Windows 上绝不在主线程或 WebView2 IPC 回调里同步 build 新窗口，避免 COM 重入卡死）
 pub fn show_alert_overlay(app: &tauri::AppHandle, payload: AlertPayload) {
     let prev_hwnd = hotkey::get_foreground_hwnd();
-    let app_handle = app.clone();
+    let overlay_hwnd = app
+        .get_webview_window(ALERT_WINDOW_LABEL)
+        .and_then(|w| get_win_hwnd(&w))
+        .unwrap_or(0);
 
-    let _ = app.run_on_main_thread(move || {
-        if let Some(alert_state) = app_handle.try_state::<ManagedAlert>() {
-            if let Ok(mut rt) = alert_state.runtime.lock() {
-                if !payload.preview {
-                    for item in &payload.items {
-                        rt.triggered.insert(item.id.clone(), item.due_at.clone());
-                    }
+    let (my_gen, saved_prev) = if let Some(alert_state) = app.try_state::<ManagedAlert>() {
+        if let Ok(mut rt) = alert_state.runtime.lock() {
+            if !payload.preview {
+                for item in &payload.items {
+                    rt.triggered.insert(item.id.clone(), item.due_at.clone());
                 }
-                let overlay_hwnd = app_handle
-                    .get_webview_window(ALERT_WINDOW_LABEL)
-                    .and_then(|w| get_win_hwnd(&w))
-                    .unwrap_or(0);
-                if prev_hwnd != 0 && prev_hwnd != overlay_hwnd {
-                    rt.prev_hwnd = prev_hwnd;
-                }
-                rt.current_payload = Some(payload);
             }
-        }
-
-        if let Some(existing) = app_handle.get_webview_window(ALERT_WINDOW_LABEL) {
-            place_overlay(&app_handle, &existing, prev_hwnd);
-            let _ = existing.show();
-            let _ = existing.unminimize();
-            if let Some(h) = get_win_hwnd(&existing) {
-                hotkey::force_foreground_hwnd(h);
+            if prev_hwnd != 0 && prev_hwnd != overlay_hwnd {
+                rt.prev_hwnd = prev_hwnd;
             }
-            let _ = existing.set_focus();
-            let _ = existing.eval("window.__todotShowAlert && window.__todotShowAlert();");
+            rt.current_payload = Some(payload);
+            rt.generation = rt.generation.wrapping_add(1);
+            (rt.generation, rt.prev_hwnd)
+        } else {
             return;
         }
+    } else {
+        return;
+    };
 
-        let builder = WebviewWindowBuilder::new(
-            &app_handle,
-            ALERT_WINDOW_LABEL,
-            WebviewUrl::App("alert.html".into()),
-        )
-        .title("TODOT 到期提醒")
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .visible(false);
-
-        #[cfg(target_os = "macos")]
-        let built = crate::screen::build_floating(&app_handle, || builder.build());
-        #[cfg(not(target_os = "macos"))]
-        let built = builder.build();
-
-        if let Ok(win) = built {
-            place_overlay(&app_handle, &win, prev_hwnd);
-            let _ = win.show();
-            if let Some(h) = get_win_hwnd(&win) {
-                hotkey::force_foreground_hwnd(h);
+    if app.get_webview_window(ALERT_WINDOW_LABEL).is_some() {
+        let app_handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let should_show = app_handle
+                .try_state::<ManagedAlert>()
+                .and_then(|s| {
+                    s.runtime
+                        .lock()
+                        .ok()
+                        .map(|rt| rt.generation == my_gen && rt.current_payload.is_some())
+                })
+                .unwrap_or(false);
+            if !should_show {
+                return;
             }
-            let _ = win.set_focus();
+            if let Some(existing) = app_handle.get_webview_window(ALERT_WINDOW_LABEL) {
+                present_overlay_on_main(&app_handle, &existing, saved_prev, true);
+            }
+        });
+        return;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::sync::atomic::Ordering;
+        let Some(alert_state) = app.try_state::<ManagedAlert>() else {
+            return;
+        };
+        if alert_state.creating.swap(true, Ordering::SeqCst) {
+            return;
         }
-    });
+        let app_bg = app.clone();
+        std::thread::spawn(move || {
+            let built = WebviewWindowBuilder::new(
+                &app_bg,
+                ALERT_WINDOW_LABEL,
+                WebviewUrl::App("alert.html".into()),
+            )
+            .title("TODOT 到期提醒")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false)
+            .build();
+
+            let app_main = app_bg.clone();
+            match built {
+                Ok(win) => {
+                    let _ = app_bg.run_on_main_thread(move || {
+                        let (active, ref_hwnd) = app_main
+                            .try_state::<ManagedAlert>()
+                            .map(|s| {
+                                s.creating.store(false, Ordering::SeqCst);
+                                s.runtime
+                                    .lock()
+                                    .ok()
+                                    .map(|rt| (rt.current_payload.is_some(), rt.prev_hwnd))
+                                    .unwrap_or((false, 0))
+                            })
+                            .unwrap_or((false, 0));
+
+                        if active {
+                            present_overlay_on_main(&app_main, &win, ref_hwnd, true);
+                        } else {
+                            hide_overlay_window(&win);
+                        }
+                    });
+                }
+                Err(_) => {
+                    if let Some(s) = app_bg.try_state::<ManagedAlert>() {
+                        s.creating.store(false, Ordering::SeqCst);
+                    }
+                }
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let app_handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let active = app_handle
+                .try_state::<ManagedAlert>()
+                .and_then(|s| s.runtime.lock().ok().map(|rt| rt.current_payload.is_some()))
+                .unwrap_or(false);
+            if !active {
+                return;
+            }
+            if let Some(existing) = app_handle.get_webview_window(ALERT_WINDOW_LABEL) {
+                present_overlay_on_main(&app_handle, &existing, saved_prev, true);
+                return;
+            }
+
+            let builder = WebviewWindowBuilder::new(
+                &app_handle,
+                ALERT_WINDOW_LABEL,
+                WebviewUrl::App("alert.html".into()),
+            )
+            .title("TODOT 到期提醒")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false);
+
+            #[cfg(target_os = "macos")]
+            let built = crate::screen::build_floating(&app_handle, || builder.build());
+            #[cfg(not(target_os = "macos"))]
+            let built = builder.build();
+
+            if let Ok(win) = built {
+                present_overlay_on_main(&app_handle, &win, saved_prev, false);
+            }
+        });
+    }
 }
 
 pub fn close_alert_overlay(app: &tauri::AppHandle, restore_prev_focus: bool) {
-    let app_handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let mut prev_hwnd = 0isize;
-        if let Some(alert_state) = app_handle.try_state::<ManagedAlert>() {
-            if let Ok(mut rt) = alert_state.runtime.lock() {
-                if let Some(payload) = rt.current_payload.take() {
-                    if !payload.preview {
-                        for it in payload.items {
-                            rt.triggered.insert(it.id, it.due_at);
-                        }
+    let prev_hwnd = if let Some(alert_state) = app.try_state::<ManagedAlert>() {
+        if let Ok(mut rt) = alert_state.runtime.lock() {
+            if let Some(payload) = rt.current_payload.take() {
+                if !payload.preview {
+                    for it in payload.items {
+                        rt.triggered.insert(it.id, it.due_at);
                     }
                 }
-                prev_hwnd = rt.prev_hwnd;
-                rt.prev_hwnd = 0;
             }
+            rt.generation = rt.generation.wrapping_add(1);
+            let h = rt.prev_hwnd;
+            rt.prev_hwnd = 0;
+            h
+        } else {
+            0
         }
+    } else {
+        0
+    };
 
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
         let mut overlay_hwnd = 0isize;
         if let Some(win) = app_handle.get_webview_window(ALERT_WINDOW_LABEL) {
             overlay_hwnd = get_win_hwnd(&win).unwrap_or(0);
-            let _ = win.close();
+            hide_overlay_window(&win);
         }
 
         if restore_prev_focus && prev_hwnd != 0 {
-            hotkey::restore_foreground_hwnd(prev_hwnd, overlay_hwnd);
+            let main_hwnd = app_handle
+                .get_webview_window("main")
+                .and_then(|w| get_win_hwnd(&w))
+                .unwrap_or(0);
+            if main_hwnd != 0 && prev_hwnd == main_hwnd {
+                if let Some(main_win) = app_handle.get_webview_window("main") {
+                    crate::show_main_focused(&main_win);
+                }
+            } else {
+                hotkey::restore_foreground_hwnd(prev_hwnd, overlay_hwnd);
+            }
         }
     });
 }
@@ -379,5 +618,15 @@ mod tests {
         let third = collect_newly_overdue(&snoozed_items, later, &mut triggered);
         assert_eq!(third.len(), 1);
         assert_eq!(third[0].due_at, "2026-12-25T14:15");
+    }
+
+    #[test]
+    fn managed_alert_starts_clean_and_ready_for_reuse() {
+        let mgr = ManagedAlert::new(&[sample_item("past", "2020-01-01T10:00", false)]);
+        let rt = mgr.runtime.lock().unwrap();
+        assert!(rt.current_payload.is_none());
+        assert_eq!(rt.generation, 0);
+        assert_eq!(rt.prev_hwnd, 0);
+        assert!(rt.triggered.contains_key("past"));
     }
 }

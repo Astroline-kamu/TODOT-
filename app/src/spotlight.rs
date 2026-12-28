@@ -3,6 +3,7 @@
 //! - 点击弹窗外的任意空白区域自动失焦隐藏，草稿实时落盘 SQLite 绝不丢失
 //! - 再次按 Ctrl+Space 或按 Esc 即可无缝收起并恢复原前台窗口焦点
 
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -36,12 +37,16 @@ impl Default for SpotlightState {
 
 pub struct ManagedSpotlight {
     pub inner: Mutex<SpotlightState>,
+    /// 防止 Windows 上异步创建 `quick-add` 期间并发重复建窗
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub creating: AtomicBool,
 }
 
 impl Default for ManagedSpotlight {
     fn default() -> Self {
         Self {
             inner: Mutex::new(SpotlightState::default()),
+            creating: AtomicBool::new(false),
         }
     }
 }
@@ -172,10 +177,12 @@ where
     F: Fn(&WebviewWindow, &str) + Send + Sync + 'static,
 {
     let prev_hwnd = hotkey::get_foreground_hwnd();
-    let app_handle = app.clone();
-
-    let _ = app.run_on_main_thread(move || {
-        if let Some(existing) = app_handle.get_webview_window(QUICK_ADD_WINDOW_LABEL) {
+    if app.get_webview_window(QUICK_ADD_WINDOW_LABEL).is_some() {
+        let app_handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(existing) = app_handle.get_webview_window(QUICK_ADD_WINDOW_LABEL) else {
+                return;
+            };
             let is_vis = existing.is_visible().unwrap_or(false);
             if is_vis {
                 hide_spotlight_inner(&app_handle, true);
@@ -209,47 +216,114 @@ where
                 theme
             );
             let _ = existing.eval(&js);
+        });
+        return;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::sync::atomic::Ordering;
+        let Some(sm) = app.try_state::<ManagedSpotlight>() else {
+            return;
+        };
+        if sm.creating.swap(true, Ordering::SeqCst) {
             return;
         }
+        let app_bg = app.clone();
+        std::thread::spawn(move || {
+            let built = WebviewWindowBuilder::new(
+                &app_bg,
+                QUICK_ADD_WINDOW_LABEL,
+                WebviewUrl::App("spotlight.html".into()),
+            )
+            .title("TODOT 快速输入")
+            .inner_size(SPOTLIGHT_WIDTH, SPOTLIGHT_MIN_HEIGHT)
+            .decorations(false)
+            .transparent(false)
+            .shadow(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false)
+            .build();
 
-        let builder = WebviewWindowBuilder::new(
-            &app_handle,
-            QUICK_ADD_WINDOW_LABEL,
-            WebviewUrl::App("spotlight.html".into()),
-        )
-        .title("TODOT 快速输入")
-        .inner_size(SPOTLIGHT_WIDTH, SPOTLIGHT_MIN_HEIGHT)
-        .decorations(false)
-        .transparent(false)
-        .shadow(true)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .visible(false);
-
-        #[cfg(target_os = "macos")]
-        let built = crate::screen::build_floating(&app_handle, || builder.build());
-        #[cfg(not(target_os = "macos"))]
-        let built = builder.build();
-
-        if let Ok(win) = built {
-            let spot_hwnd = win_hwnd(&win);
-            if let Some(sm) = app_handle.try_state::<ManagedSpotlight>() {
-                if let Ok(mut g) = sm.inner.lock() {
-                    if prev_hwnd != 0 && prev_hwnd != spot_hwnd {
-                        g.prev_hwnd = prev_hwnd;
+            let app_main = app_bg.clone();
+            match built {
+                Ok(win) => {
+                    let _ = app_bg.run_on_main_thread(move || {
+                        let spot_hwnd = win_hwnd(&win);
+                        if let Some(sm) = app_main.try_state::<ManagedSpotlight>() {
+                            sm.creating.store(false, Ordering::SeqCst);
+                            if let Ok(mut g) = sm.inner.lock() {
+                                if prev_hwnd != 0 && prev_hwnd != spot_hwnd {
+                                    g.prev_hwnd = prev_hwnd;
+                                }
+                                g.opened_at = Some(Instant::now());
+                                g.current_height = SPOTLIGHT_MIN_HEIGHT;
+                            }
+                        }
+                        position_spotlight_centered(&app_main, &win, prev_hwnd);
+                        apply_glass(&win, &theme);
+                        let _ = win.show();
+                        hotkey::force_foreground_hwnd(spot_hwnd);
+                        let _ = win.set_focus();
+                    });
+                }
+                Err(_) => {
+                    if let Some(sm) = app_bg.try_state::<ManagedSpotlight>() {
+                        sm.creating.store(false, Ordering::SeqCst);
                     }
-                    g.opened_at = Some(Instant::now());
-                    g.current_height = SPOTLIGHT_MIN_HEIGHT;
                 }
             }
-            position_spotlight_centered(&app_handle, &win, prev_hwnd);
-            apply_glass(&win, &theme);
-            let _ = win.show();
-            hotkey::force_foreground_hwnd(spot_hwnd);
-            let _ = win.set_focus();
-        }
-    });
+        });
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let app_handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if app_handle.get_webview_window(QUICK_ADD_WINDOW_LABEL).is_some() {
+                return;
+            }
+            let builder = WebviewWindowBuilder::new(
+                &app_handle,
+                QUICK_ADD_WINDOW_LABEL,
+                WebviewUrl::App("spotlight.html".into()),
+            )
+            .title("TODOT 快速输入")
+            .inner_size(SPOTLIGHT_WIDTH, SPOTLIGHT_MIN_HEIGHT)
+            .decorations(false)
+            .transparent(false)
+            .shadow(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .visible(false);
+
+            #[cfg(target_os = "macos")]
+            let built = crate::screen::build_floating(&app_handle, || builder.build());
+            #[cfg(not(target_os = "macos"))]
+            let built = builder.build();
+
+            if let Ok(win) = built {
+                let spot_hwnd = win_hwnd(&win);
+                if let Some(sm) = app_handle.try_state::<ManagedSpotlight>() {
+                    if let Ok(mut g) = sm.inner.lock() {
+                        if prev_hwnd != 0 && prev_hwnd != spot_hwnd {
+                            g.prev_hwnd = prev_hwnd;
+                        }
+                        g.opened_at = Some(Instant::now());
+                        g.current_height = SPOTLIGHT_MIN_HEIGHT;
+                    }
+                }
+                position_spotlight_centered(&app_handle, &win, prev_hwnd);
+                apply_glass(&win, &theme);
+                let _ = win.show();
+                hotkey::force_foreground_hwnd(spot_hwnd);
+                let _ = win.set_focus();
+            }
+        });
+    }
 }
 
 pub fn hide_spotlight_inner(app: &tauri::AppHandle, restore_prev_focus: bool) {
@@ -262,15 +336,28 @@ pub fn hide_spotlight_inner(app: &tauri::AppHandle, restore_prev_focus: bool) {
         }
     }
 
-    let mut spot_hwnd = 0isize;
-    if let Some(win) = app.get_webview_window(QUICK_ADD_WINDOW_LABEL) {
-        spot_hwnd = win_hwnd(&win);
-        let _ = win.hide();
-    }
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let mut spot_hwnd = 0isize;
+        if let Some(win) = app_handle.get_webview_window(QUICK_ADD_WINDOW_LABEL) {
+            spot_hwnd = win_hwnd(&win);
+            let _ = win.hide();
+        }
 
-    if restore_prev_focus && prev_hwnd != 0 {
-        hotkey::restore_foreground_hwnd(prev_hwnd, spot_hwnd);
-    }
+        if restore_prev_focus && prev_hwnd != 0 {
+            let main_hwnd = app_handle
+                .get_webview_window("main")
+                .map(|w| win_hwnd(&w))
+                .unwrap_or(0);
+            if main_hwnd != 0 && prev_hwnd == main_hwnd {
+                if let Some(main_win) = app_handle.get_webview_window("main") {
+                    crate::show_main_focused(&main_win);
+                }
+            } else {
+                hotkey::restore_foreground_hwnd(prev_hwnd, spot_hwnd);
+            }
+        }
+    });
 }
 
 pub fn hide_spotlight_on_blur(app: &tauri::AppHandle) {

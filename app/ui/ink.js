@@ -267,17 +267,24 @@
         flowing = false;
         flow = null;
       };
-      flow = document.startViewTransition(() => new Promise((ok) => {
-        const seen = new MutationObserver(() => { if (root.dataset.theme === next) finish(); });
-        const late = setTimeout(finish, 600);
-        function finish() { seen.disconnect(); clearTimeout(late); ok(); }
-        seen.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      try {
+        flow = document.startViewTransition(() => new Promise((ok) => {
+          const seen = new MutationObserver(() => { if (root.dataset.theme === next) finish(); });
+          const late = setTimeout(finish, 600);
+          function finish() { seen.disconnect(); clearTimeout(late); ok(); }
+          seen.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+          letThrough = true;
+          btn.click();
+          letThrough = false;
+        }));
+        flow.ready.catch(() => {});
+        settled = flow.finished.then(done, done);
+      } catch (_e) {
+        done();
         letThrough = true;
         btn.click();
         letThrough = false;
-      }));
-      flow.ready.catch(() => {});
-      settled = flow.finished.then(done, done);
+      }
     }, 130);
   }
 

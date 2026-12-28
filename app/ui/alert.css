@@ -83,12 +83,18 @@ button {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  outline: none;
   background: radial-gradient(ellipse at center, rgba(20, 22, 26, 0.14) 40%, rgba(20, 22, 26, 0.26) 100%);
   animation: stageEnter 0.28s ease-out backwards;
 }
 
 .alert-stage.is-leaving {
   animation: stageLeave 0.18s ease forwards;
+}
+
+/* 隐藏复用期间完全休眠：暂停全部常驻动画，0 CPU/GPU 占用，且下次显示自动重播进场水墨 */
+.alert-stage.is-dormant {
+  display: none !important;
 }
 
 @keyframes stageEnter { from { opacity: 0; } }

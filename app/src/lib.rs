@@ -56,6 +56,7 @@ type PlainFrame = (i32, i32, u32, u32);
 struct WindowAnimState {
     gen: Arc<AtomicU64>,
     animating: Arc<AtomicBool>,
+    applying_vibrancy: Arc<AtomicBool>,
     plain: Mutex<Option<PlainFrame>>,
     current_height: Arc<Mutex<f64>>,
     /// 没收成一条时的高
@@ -68,6 +69,7 @@ impl WindowAnimState {
         Self {
             gen: Arc::new(AtomicU64::new(0)),
             animating: Arc::new(AtomicBool::new(false)),
+            applying_vibrancy: Arc::new(AtomicBool::new(false)),
             plain: Mutex::new(None),
             current_height: Arc::new(Mutex::new(if settings.shaded {
                 WIN_HEIGHT_SHADED
@@ -557,9 +559,11 @@ fn resize_window(window: &WebviewWindow, anim: &WindowAnimState, settings: &AppS
     };
     anim.set_tall(tall);
     anim.settle(height);
+    anim.animating.store(true, Ordering::SeqCst);
     let _ = window.set_min_size(Some(LogicalSize::new(300.0, 88.0)));
     let _ = window.set_size(LogicalSize::new(width, height));
     let _ = window.set_min_size(Some(LogicalSize::new(300.0, min_h)));
+    anim.animating.store(false, Ordering::SeqCst);
 }
 
 /// 收成一条或放下来，只动高度
@@ -1278,7 +1282,7 @@ fn clear_quick_draft(store: State<'_, ManagedStore>) -> Result<QuickDraft, Strin
 }
 
 #[tauri::command]
-fn commit_quick_draft(
+async fn commit_quick_draft(
     app: tauri::AppHandle,
     store: State<'_, ManagedStore>,
     text: String,
@@ -1304,21 +1308,29 @@ fn commit_quick_draft(
 }
 
 #[tauri::command]
-fn hide_spotlight(app: tauri::AppHandle, restore_focus: bool) {
+async fn hide_spotlight(app: tauri::AppHandle, restore_focus: bool) {
     spotlight::hide_spotlight_inner(&app, restore_focus);
 }
 
 #[tauri::command]
-fn resize_spotlight(app: tauri::AppHandle, store: State<'_, ManagedStore>, height: f64) {
+async fn resize_spotlight(
+    app: tauri::AppHandle,
+    store: State<'_, ManagedStore>,
+    height: f64,
+) -> Result<(), String> {
     let theme = store
         .0
         .lock()
         .ok()
         .map(|mut g| g.get_state().settings.theme)
         .unwrap_or_else(|| "graphite".to_string());
-    spotlight::resize_spotlight_height(&app, height, &theme, |w, t| {
-        apply_spotlight_glass(w, t);
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        spotlight::resize_spotlight_height(&app_handle, height, &theme, |w, t| {
+            apply_spotlight_glass(w, t);
+        });
     });
+    Ok(())
 }
 
 #[tauri::command]
@@ -1517,7 +1529,7 @@ fn set_autostart(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn open_spotlight(app: tauri::AppHandle) {
+async fn open_spotlight(app: tauri::AppHandle) {
     trigger_spotlight(&app);
 }
 
@@ -1573,8 +1585,10 @@ fn set_global_hotkey(
             ..Default::default()
         },
     };
-    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-    let state = guard.update_settings(patch)?;
+    let state = {
+        let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+        guard.update_settings(patch)?
+    };
     label_tray(&app, &state.settings);
     Ok(HotkeyUpdateResult {
         state,
@@ -1831,12 +1845,12 @@ fn get_alert_payload(alert_mgr: State<'_, ManagedAlert>) -> Option<AlertPayload>
 }
 
 #[tauri::command]
-fn dismiss_alert_overlay(app: tauri::AppHandle) {
+async fn dismiss_alert_overlay(app: tauri::AppHandle) {
     alert::close_alert_overlay(&app, true);
 }
 
 #[tauri::command]
-fn alert_complete_item(
+async fn alert_complete_item(
     app: tauri::AppHandle,
     store: State<'_, ManagedStore>,
     alert_mgr: State<'_, ManagedAlert>,
@@ -1881,7 +1895,7 @@ fn alert_complete_item(
 }
 
 #[tauri::command]
-fn alert_snooze_item(
+async fn alert_snooze_item(
     app: tauri::AppHandle,
     store: State<'_, ManagedStore>,
     alert_mgr: State<'_, ManagedAlert>,
@@ -1927,26 +1941,30 @@ fn alert_snooze_item(
 }
 
 #[tauri::command]
-fn alert_open_item(app: tauri::AppHandle, id: String) {
+async fn alert_open_item(app: tauri::AppHandle, id: String) -> Result<(), String> {
     alert::close_alert_overlay(&app, false);
     dock::expand_if_retracted(&app);
-    if let Some(win) = app.get_webview_window("main") {
-        // 若主窗口处于收起态，自动展开以展示明细
-        if is_shaded(&app) {
-            if let Ok(next) = change_settings(&app, &win, shade_patch(false)) {
-                push_state_to_main(&app, &next);
+    let app_handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_handle.get_webview_window("main") {
+            // 若主窗口处于收起态，自动展开以展示明细
+            if is_shaded(&app_handle) {
+                if let Ok(next) = change_settings(&app_handle, &win, shade_patch(false)) {
+                    push_state_to_main(&app_handle, &next);
+                }
+            }
+            show_main_focused(&win);
+            if let Ok(id_json) = serde_json::to_string(&id) {
+                let js = format!("window.__todotOpenItem && window.__todotOpenItem({});", id_json);
+                let _ = win.eval(&js);
             }
         }
-        show_main_focused(&win);
-        if let Ok(id_json) = serde_json::to_string(&id) {
-            let js = format!("window.__todotOpenItem && window.__todotOpenItem({});", id_json);
-            let _ = win.eval(&js);
-        }
-    }
+    });
+    Ok(())
 }
 
 #[tauri::command]
-fn preview_overdue_alert(
+async fn preview_overdue_alert(
     app: tauri::AppHandle,
     store: State<'_, ManagedStore>,
 ) -> Result<(), String> {
@@ -2311,7 +2329,10 @@ pub fn run() {
                         return;
                     }
                     if settings.translucent {
-                        apply_vibrancy_effect(&win, true, &settings.theme);
+                        if !anim.applying_vibrancy.swap(true, Ordering::SeqCst) {
+                            apply_vibrancy_effect(&win, true, &settings.theme);
+                            anim.applying_vibrancy.store(false, Ordering::SeqCst);
+                        }
                     }
                     let scale = window.scale_factor().unwrap_or(1.0);
                     let lw = (size.width as f64 / scale).round();
@@ -2355,11 +2376,9 @@ pub fn run() {
                 } else if window.label() == "edge-mark" {
                     api.prevent_close();
                 } else if window.label() == ALERT_WINDOW_LABEL {
-                    if let Some(alert_mgr) = window.try_state::<ManagedAlert>() {
-                        if let Ok(mut rt) = alert_mgr.runtime.lock() {
-                            rt.current_payload = None;
-                        }
-                    }
+                    // 隐藏并复用全屏提醒窗，绝不反复销毁重建 WebView2，且确保立刻点击穿透
+                    api.prevent_close();
+                    alert::close_alert_overlay(window.app_handle(), false);
                 }
             }
             _ => {}

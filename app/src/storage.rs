@@ -2100,11 +2100,18 @@ impl TodoStorage {
         self.state.settings.window_points = points;
         self.state.settings.window_x = Some(x);
         self.state.settings.window_y = Some(y);
-        if let Ok(tx) = self.conn.transaction() {
-            if save_settings_in_tx(&tx, &self.state.settings).is_ok() {
-                let _ = tx.commit();
-            }
-        }
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('windowX', ?1)",
+            params![x.to_string()],
+        );
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('windowY', ?1)",
+            params![y.to_string()],
+        );
+        let _ = self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('windowPoints', ?1)",
+            params![points.to_string()],
+        );
     }
 
     pub fn save_window_size(&mut self, w: f64, h: f64) {
