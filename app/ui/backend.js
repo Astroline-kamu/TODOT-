@@ -149,8 +149,8 @@
       return invoke('get_hotkey_status');
     }
 
-    async setGlobalHotkey(enabled, shortcut) {
-      return invoke('set_global_hotkey', { enabled, shortcut });
+    async setGlobalHotkey(slot, enabled, shortcut) {
+      return invoke('set_global_hotkey', { slot, enabled, shortcut });
     }
 
     async finishQuickAdd(restoreWindow = true) {

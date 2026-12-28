@@ -44,7 +44,7 @@
       </div>
 
       <div class="header-actions">
-        <button type="button" class="hdr-btn" id="btnSearch" title="全局搜索 (Ctrl+F)">
+        <button type="button" class="hdr-btn" id="btnSearch" title="全局搜索">
           <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="7"></circle>
             <line x1="20" y1="20" x2="16.5" y2="16.5"></line>
@@ -348,7 +348,7 @@
 
       <footer class="notes-footer">
         <span class="notes-status" id="notesStatusText">0 字 · 1 行</span>
-        <button type="button" class="footer-btn" id="btnNoteToTodo" title="把选中的字（或光标所在行）转成一条待办 (Ctrl+Shift+Enter)">转待办</button>
+        <button type="button" class="footer-btn" id="btnNoteToTodo" title="把选中的字（或光标所在行）转成一条待办">转待办</button>
       </footer>
     </section>
 
@@ -442,26 +442,17 @@
 
         <div class="detail-block">
           <div class="block-head">
-            <span class="block-label">HOTKEY / 全局快捷键</span>
-            <span class="block-meta" id="setHotkeyStatus">已生效</span>
+            <span class="block-label">KEYS / 快捷键</span>
+            <span class="block-meta" id="setKeysStatus"></span>
           </div>
 
-          <div class="set-option-row">
-            <span class="set-option-label">全局快速输入</span>
-            <button type="button" class="set-toggle-btn" id="setHotkeyToggle">已开启</button>
-          </div>
+          <div class="key-list" id="keyList"></div>
 
-          <div class="hotkey-row">
-            <button type="button" class="hotkey-capture-btn" id="btnRecordHotkey" title="点击后直接按下新的组合键">
-              <span class="hotkey-kbd" id="setHotkeyDisplay">Ctrl + Space</span>
-              <span class="hotkey-hint" id="setHotkeyHint">点击录制</span>
-            </button>
-            <button type="button" class="time-chip hotkey-reset-btn" id="btnResetHotkey" title="恢复默认快捷键 Ctrl+Space">默认</button>
-          </div>
+          <p class="setting-note" id="setKeysNote"></p>
 
-          <p class="setting-note" id="setHotkeyNote">
-            任意软件下按下即可在屏幕中心弹出快速输入框；点击空白处自动消失，未提交草稿与附件自动保留。
-          </p>
+          <div class="db-btn-row">
+            <button type="button" class="time-chip" id="btnResetKeys">全部恢复默认</button>
+          </div>
         </div>
 
         <div class="detail-block">
@@ -587,6 +578,7 @@
   <script defer src="backend.js"></script>
   <script defer src="timepicker.js"></script>
   <script defer src="quickparse.js"></script>
+  <script defer src="keys.js"></script>
   <script defer src="vendor/codemirror.js"></script>
   <script defer src="notetext.js"></script>
   <script defer src="notemark.js"></script>

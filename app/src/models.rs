@@ -1,4 +1,8 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+
+use crate::hotkey::HotkeySlot;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +118,13 @@ pub struct AppSettings {
     #[serde(default = "default_hotkey")]
     pub quick_add_hotkey: String,
     #[serde(default = "default_true")]
+    pub summon_enabled: bool,
+    #[serde(default = "default_summon_hotkey")]
+    pub summon_hotkey: String,
+    /// 窗口里的快捷键，只存改过的：动作 -> 组合，空串是停用（默认值在 ui/keys.js）
+    #[serde(default)]
+    pub window_keys: BTreeMap<String, String>,
+    #[serde(default = "default_true")]
     pub overdue_alert_enabled: bool,
     #[serde(default = "default_true")]
     pub overdue_alert_sound: bool,
@@ -138,7 +149,11 @@ fn default_theme() -> String {
 }
 
 fn default_hotkey() -> String {
-    "Ctrl+Space".to_string()
+    HotkeySlot::QuickAdd.default_shortcut().to_string()
+}
+
+fn default_summon_hotkey() -> String {
+    HotkeySlot::Summon.default_shortcut().to_string()
 }
 
 fn default_dock_edge() -> String {
@@ -167,6 +182,9 @@ impl Default for AppSettings {
             done_collapsed: false,
             hotkey_enabled: true,
             quick_add_hotkey: default_hotkey(),
+            summon_enabled: true,
+            summon_hotkey: default_summon_hotkey(),
+            window_keys: BTreeMap::new(),
             overdue_alert_enabled: true,
             overdue_alert_sound: true,
             edge_dock_enabled: true,
@@ -279,9 +297,16 @@ pub struct HotkeyStatus {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HotkeyStatuses {
+    pub quick_add: HotkeyStatus,
+    pub summon: HotkeyStatus,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HotkeyUpdateResult {
     pub state: AppStateData,
-    pub hotkey: HotkeyStatus,
+    pub hotkeys: HotkeyStatuses,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -364,6 +389,9 @@ pub struct UpdateSettingsPatch {
     pub done_collapsed: Option<bool>,
     pub hotkey_enabled: Option<bool>,
     pub quick_add_hotkey: Option<String>,
+    pub summon_enabled: Option<bool>,
+    pub summon_hotkey: Option<String>,
+    pub window_keys: Option<BTreeMap<String, String>>,
     pub overdue_alert_enabled: Option<bool>,
     pub overdue_alert_sound: Option<bool>,
     pub edge_dock_enabled: Option<bool>,

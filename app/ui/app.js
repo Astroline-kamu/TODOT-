@@ -7,6 +7,7 @@
   'use strict';
 
   const store = window.TodoStore;
+  const K = window.TodotKeys;
   const { pad2, offsetDate, defaultDueValue, shiftLocalDateTime } = window.TodoTimeUtils;
 
   let state = null;
@@ -15,7 +16,7 @@
   let autostartEnabled = false;
   let detailSaveTimer = null;
   let pendingDetailPatch = null; // { id, text?, notes? }
-  let hotkeyRecording = false;
+  let recordingKey = '';
   let quickAddSessionActive = false;
   let settingsOpen = false;
   let historyOpen = false;
@@ -149,13 +150,10 @@
     backupReceiptText: $('backupReceiptText'),
     btnOpenLastBackup: $('btnOpenLastBackup'),
     setDbDefaultNote: $('setDbDefaultNote'),
-    setHotkeyStatus: $('setHotkeyStatus'),
-    setHotkeyToggle: $('setHotkeyToggle'),
-    btnRecordHotkey: $('btnRecordHotkey'),
-    setHotkeyDisplay: $('setHotkeyDisplay'),
-    setHotkeyHint: $('setHotkeyHint'),
-    btnResetHotkey: $('btnResetHotkey'),
-    setHotkeyNote: $('setHotkeyNote'),
+    setKeysStatus: $('setKeysStatus'),
+    keyList: $('keyList'),
+    setKeysNote: $('setKeysNote'),
+    btnResetKeys: $('btnResetKeys'),
     setAlertStatus: $('setAlertStatus'),
     setAlertToggle: $('setAlertToggle'),
     setAlertSoundToggle: $('setAlertSoundToggle'),
@@ -1007,6 +1005,8 @@
     document.documentElement.setAttribute('data-theme', s.theme === 'ceramic' ? 'ceramic' : 'graphite');
     if (isMacPlatform()) document.documentElement.setAttribute('data-platform', 'mac');
     el.btnPin.classList.toggle('active', Boolean(s.alwaysOnTop));
+    const searchKey = keyLabel(K.current(s).search);
+    el.btnSearch.title = searchKey ? `全局搜索 (${searchKey})` : '全局搜索';
     el.btnSearch.classList.toggle('active', Boolean(searchOpen && !s.shaded && !settingsOpen && !historyOpen && !notesOpen && !activeDetailId));
     el.widget.classList.toggle('is-translucent', Boolean(s.translucent));
     el.widget.classList.toggle('is-shaded', Boolean(s.shaded));
@@ -1096,11 +1096,8 @@
     el.addForm.classList.remove('hidden');
     el.searchResultsSection.classList.add('hidden');
 
-    if (s.hotkeyEnabled && s.quickAddHotkey) {
-      el.addInput.placeholder = `记录待办 ${formatHotkeyShort(s.quickAddHotkey)}`;
-    } else {
-      el.addInput.placeholder = '记录待办，可贴图';
-    }
+    const quickAddKey = keyLabel(K.current(s).quickAdd);
+    el.addInput.placeholder = quickAddKey ? `记录待办 ${quickAddKey}` : '记录待办，可贴图';
 
     renderQaTimeIndicator();
     renderQaStagedAttachments();
@@ -1204,90 +1201,6 @@
     return (storageInfo && storageInfo.platform === 'macOS') || /Mac/i.test(navigator.platform || '');
   }
 
-  function formatHotkeyDisplay(shortcut) {
-    if (!shortcut) return 'Ctrl + Space';
-    const mac = isMacPlatform();
-    return shortcut
-      .split('+')
-      .map((part) => {
-        if (mac && part === 'Alt') return 'Option';
-        if (part === 'Super') return mac ? 'Cmd' : 'Win';
-        return part;
-      })
-      .join(' + ');
-  }
-
-  function formatHotkeyShort(shortcut) {
-    if (!shortcut) return 'Ctrl+Space';
-    const mac = isMacPlatform();
-    return shortcut
-      .split('+')
-      .map((part) => {
-        if (mac && part === 'Alt') return 'Opt';
-        if (part === 'Super') return mac ? 'Cmd' : 'Win';
-        return part;
-      })
-      .join('+');
-  }
-
-  function codeToCanonicalKey(code) {
-    if (!code) return null;
-    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
-    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
-    if (/^F([1-9]|1[0-2])$/.test(code)) return code;
-    const map = {
-      Space: 'Space',
-      Tab: 'Tab',
-      Enter: 'Enter',
-      Backquote: 'Backquote',
-      Minus: 'Minus',
-      Equal: 'Equal',
-      BracketLeft: 'BracketLeft',
-      BracketRight: 'BracketRight',
-      Backslash: 'Backslash',
-      Semicolon: 'Semicolon',
-      Quote: 'Quote',
-      Comma: 'Comma',
-      Period: 'Period',
-      Slash: 'Slash',
-      Insert: 'Insert',
-      Delete: 'Delete',
-      Home: 'Home',
-      End: 'End',
-      PageUp: 'PageUp',
-      PageDown: 'PageDown',
-      ArrowUp: 'Up',
-      ArrowDown: 'Down',
-      ArrowLeft: 'Left',
-      ArrowRight: 'Right'
-    };
-    return map[code] || null;
-  }
-
-  function keyEventToCanonical(e) {
-    const modOnly = new Set([
-      'ControlLeft',
-      'ControlRight',
-      'AltLeft',
-      'AltRight',
-      'ShiftLeft',
-      'ShiftRight',
-      'MetaLeft',
-      'MetaRight'
-    ]);
-    if (modOnly.has(e.code)) return null;
-    const key = codeToCanonicalKey(e.code);
-    if (!key) return null;
-    const isFn = /^F([1-9]|1[0-2])$/.test(key);
-    const mods = [];
-    if (e.ctrlKey) mods.push('Ctrl');
-    if (e.altKey) mods.push('Alt');
-    if (e.shiftKey) mods.push('Shift');
-    if (e.metaKey) mods.push('Super');
-    if (mods.length === 0 && !isFn) return '';
-    return [...mods, key].join('+');
-  }
-
   function pulseQuickAddInput() {
     el.addForm.classList.remove('quick-pulse');
     void el.addForm.offsetWidth;
@@ -1300,29 +1213,125 @@
     store.finishQuickAdd(false).catch(() => {});
   }
 
-  function setHotkeyRecordingMode(active) {
-    hotkeyRecording = Boolean(active);
-    store.setHotkeyRecording(hotkeyRecording).catch(() => {});
+  const keyLabel = (combo) => K.label(combo, isMacPlatform());
+
+  /** 开始录哪一个；空串是不录了 */
+  function setRecording(id) {
+    if (recordingKey === id) return;
+    recordingKey = id;
+    store.setHotkeyRecording(Boolean(id)).catch(() => {});
   }
 
-  async function applyGlobalHotkey(enabled, shortcut) {
+  /** 换一个快捷键，combo 为空就是停用；换不成就留在录入态，好接着试 */
+  async function applyKey(id, combo) {
+    const action = K.byId(id);
+    const s = state.settings;
     try {
-      const res = await store.setGlobalHotkey(enabled, shortcut);
-      state = res.state;
-      hotkeyInfo = res.hotkey;
-      setHotkeyRecordingMode(false);
-      render();
-      if (!enabled) {
-        showUndo('已停用全局快捷键', false);
+      if (action.global) {
+        const kept = id === 'summon' ? s.summonHotkey : s.quickAddHotkey;
+        const res = await store.setGlobalHotkey(id, Boolean(combo), combo || kept || action.preset);
+        state = res.state;
+        hotkeyInfo = res.hotkeys;
       } else {
-        showUndo(`全局快捷键已设为 ${formatHotkeyDisplay(res.hotkey.shortcut)}`, false);
+        const own = Object.assign({}, s.windowKeys);
+        if (combo === action.preset) delete own[id];
+        else own[id] = combo;
+        state = await store.updateSettings({ windowKeys: own });
       }
+      setRecording('');
+      showUndo(combo ? `「${action.short}」改成 ${keyLabel(combo)} 了` : `「${action.short}」的快捷键停用了`, false);
     } catch (err) {
-      setHotkeyRecordingMode(false);
-      await refreshHotkeyInfo();
-      render();
-      showUndo(String(err.message || err || '设置快捷键失败'), false);
+      showUndo(String((err && err.message) || err || '这个组合用不了'), false);
     }
+    render();
+  }
+
+  async function resetKeys() {
+    setRecording('');
+    const keys = K.current(state.settings);
+    const off = K.ACTIONS.filter((a) => a.global && keys[a.id] !== a.preset);
+    try {
+      // 先都放掉再换回去，两个对调过也不会互相撞
+      for (const a of off) await store.setGlobalHotkey(a.id, false, a.preset);
+      for (const a of off) await store.setGlobalHotkey(a.id, true, a.preset);
+      showUndo('快捷键都恢复默认了', false);
+    } catch (err) {
+      showUndo(String((err && err.message) || err || '没能全部恢复'), false);
+    }
+    state = await store.updateSettings({ windowKeys: {} });
+    await refreshHotkeyInfo();
+    render();
+  }
+
+  /** 录入时按下的键；已经处理掉，别的地方不用再看 */
+  async function recordKey(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+    const id = recordingKey;
+    if (e.key === 'Escape') {
+      setRecording('');
+      renderSettingsView();
+      return;
+    }
+    const bare = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+    if (bare && (e.key === 'Backspace' || e.key === 'Delete')) {
+      await applyKey(id, '');
+      return;
+    }
+    const combo = K.fromEvent(e, isMacPlatform(), K.byId(id).global);
+    if (!combo) return; // 只按着修饰键，等主键
+    const keys = K.current(state.settings);
+    if (combo === keys[id] && !keyError(id)) {
+      keepKey();
+      return;
+    }
+    const why = K.problem(id, combo, keys, isMacPlatform());
+    if (why) showUndo(why, false);
+    else await applyKey(id, combo);
+  }
+
+  function keepKey() {
+    setRecording('');
+    renderSettingsView();
+    showUndo('还是原来那个，没变', false);
+  }
+
+  const keyError = (id) => (hotkeyInfo && hotkeyInfo[id] && hotkeyInfo[id].enabled && hotkeyInfo[id].error) || '';
+
+  function renderKeyRows() {
+    const keys = K.current(state.settings);
+    if (!el.keyList.childElementCount) {
+      const rows = (global) =>
+        K.ACTIONS.filter((a) => Boolean(a.global) === global)
+          .map(
+            (a) => `<div class="set-option-row">
+              <span class="set-option-label">${a.title}</span>
+              <button type="button" class="key-btn" data-key="${a.id}"></button>
+            </div>`
+          )
+          .join('');
+      el.keyList.innerHTML = `<p class="key-group">在哪个软件里都能按</p>${rows(true)}<p class="key-group">在 TODOT 窗口里按</p>${rows(false)}`;
+    }
+    let broken = '';
+    for (const a of K.ACTIONS) {
+      const btn = el.keyList.querySelector(`[data-key="${a.id}"]`);
+      const recording = recordingKey === a.id;
+      const error = keyError(a.id);
+      broken = broken || error;
+      btn.textContent = recording ? '按下新的组合…' : keyLabel(keys[a.id]) || '未设';
+      btn.classList.toggle('is-recording', recording);
+      btn.classList.toggle('is-off', !recording && !keys[a.id]);
+      btn.classList.toggle('is-broken', !recording && Boolean(error));
+      btn.title = error || '点一下，再按新的组合';
+      btn.setAttribute('aria-label', `${a.title}：${btn.textContent}`);
+    }
+    el.setKeysStatus.textContent = broken ? '有的没生效' : '点一下就能改';
+    el.setKeysStatus.className = `block-meta ${broken ? 'is-warn' : ''}`;
+    el.btnResetKeys.disabled = !recordingKey && K.ACTIONS.every((a) => keys[a.id] === a.preset);
+    el.setKeysNote.textContent = recordingKey
+      ? '按下新的组合。Esc 取消，退格键停用。按了没反应，多半是被系统或别的软件占着，换一个。'
+      : broken || '唤出来以后再按一次，它就收回去，键盘还给你刚才用的软件。';
   }
 
   function renderSettingsView() {
@@ -1339,35 +1348,7 @@
       el.setDbDefaultNote.textContent = `当前系统默认：${storageInfo.defaultDir}（Windows 默认 D:\\TODOT，macOS 默认 ~/Documents/TODOT）。切换目录时若目标已有数据库直接加载，否则自动迁移数据与图片。`;
     }
 
-    const hkEnabled = s.hotkeyEnabled !== false;
-    const hkShortcut = (hotkeyInfo && hotkeyInfo.shortcut) || s.quickAddHotkey || 'Ctrl+Space';
-    el.setHotkeyToggle.classList.toggle('active', hkEnabled);
-    el.setHotkeyToggle.textContent = hkEnabled ? '已开启' : '已停用';
-    el.btnRecordHotkey.disabled = !hkEnabled;
-    el.btnRecordHotkey.classList.toggle('is-recording', hotkeyRecording);
-    el.btnResetHotkey.disabled = !hkEnabled || hkShortcut === 'Ctrl+Space';
-
-    if (hotkeyRecording) {
-      el.setHotkeyDisplay.textContent = '请按下新组合键...';
-      el.setHotkeyHint.textContent = 'Esc 取消';
-    } else {
-      el.setHotkeyDisplay.textContent = formatHotkeyDisplay(hkShortcut);
-      el.setHotkeyHint.textContent = hkEnabled ? '点击修改' : '已停用';
-    }
-
-    if (!hkEnabled) {
-      el.setHotkeyStatus.textContent = '未启用';
-      el.setHotkeyStatus.className = 'block-meta';
-      el.setHotkeyNote.textContent = '开启后可在任意软件下用全局快捷键在屏幕中心弹出快速输入框。';
-    } else if (hotkeyInfo && hotkeyInfo.error) {
-      el.setHotkeyStatus.textContent = '未生效';
-      el.setHotkeyStatus.className = 'block-meta is-warn';
-      el.setHotkeyNote.textContent = hotkeyInfo.error;
-    } else {
-      el.setHotkeyStatus.textContent = '已生效';
-      el.setHotkeyStatus.className = 'block-meta is-ok';
-      el.setHotkeyNote.textContent = '任意软件下按下即可在屏幕中心弹出快速输入框；点空白处自动消失，草稿与附件永久保留。';
-    }
+    renderKeyRows();
 
     const alertOn = s.overdueAlertEnabled !== false;
     const alertSound = s.overdueAlertSound !== false;
@@ -1743,7 +1724,9 @@
     if (el.notesEditor.page !== activeNoteTagId || (!el.notesEditor.focused && el.notesEditor.value !== activeContent.replace(/\r\n?/g, '\n'))) {
       el.notesEditor.open(activeNoteTagId, activeContent, noteCarets.get(activeNoteTagId));
     }
-    const mod = isMacPlatform() ? '⌘' : 'Ctrl+';
+    const keys = K.current(state.settings);
+    const withKey = (text, combo) => (combo ? `${text} (${keyLabel(combo)})` : text);
+    el.btnNoteToTodo.title = withKey('把选中的字（或光标所在行）转成一条待办', keys.noteToTodo);
     el.notesEditor.placeholder = [
       '直接写，自动保存',
       '',
@@ -1752,7 +1735,7 @@
       '- 列表　1. 编号　- [ ] 打勾',
       '> 引用　[字](网址)　``` 代码',
       '',
-      `${mod}N 新的一页，名字取自第一行`
+      keys.newNote ? `${keyLabel(keys.newNote)} 新的一页，名字取自第一行` : '新的一页，名字取自第一行'
     ].join('\n');
 
     updateNotesStatus();
@@ -1769,7 +1752,7 @@
   async function openNotes() {
     await flushPendingDetailEdit();
     cancelQuickAddSession();
-    setHotkeyRecordingMode(false);
+    setRecording('');
     notesOpen = true;
     historyOpen = false;
     settingsOpen = false;
@@ -1816,7 +1799,7 @@
     } catch (_e) {}
   }
 
-  /** Ctrl+N：直接开一页空的，不先问名字；手上这页本来就空着就用它 */
+  /** 快捷键：直接开一页空的，不先问名字；手上这页本来就空着就用它 */
   async function newNotePage() {
     if (newPageBusy) return;
     newPageBusy = true;
@@ -1861,7 +1844,7 @@
     await flushPendingDetailEdit();
     await flushActiveNoteNow();
     cancelQuickAddSession();
-    setHotkeyRecordingMode(false);
+    setRecording('');
     historyOpen = true;
     notesOpen = false;
     settingsOpen = false;
@@ -1882,7 +1865,7 @@
     await flushPendingDetailEdit();
     flushActiveNoteNow();
     cancelQuickAddSession();
-    setHotkeyRecordingMode(false);
+    setRecording('');
     settingsOpen = true;
     historyOpen = false;
     notesOpen = false;
@@ -1895,7 +1878,7 @@
   }
 
   function closeSettings() {
-    setHotkeyRecordingMode(false);
+    setRecording('');
     settingsOpen = false;
     render();
   }
@@ -1918,7 +1901,7 @@
     await flushPendingDetailEdit();
     await flushActiveNoteNow();
     cancelQuickAddSession();
-    setHotkeyRecordingMode(false);
+    setRecording('');
     if (state && state.settings && state.settings.shaded) {
       state = await store.updateSettings({ shaded: false });
     }
@@ -2517,21 +2500,14 @@
       showUndo('已恢复默认窗口尺寸 340 × 580', false);
     });
 
-    el.setHotkeyToggle.addEventListener('click', async () => {
-      const nextEnabled = state.settings.hotkeyEnabled === false;
-      const curShortcut = state.settings.quickAddHotkey || 'Ctrl+Space';
-      await applyGlobalHotkey(nextEnabled, curShortcut);
-    });
-
-    el.btnRecordHotkey.addEventListener('click', () => {
-      if (state.settings.hotkeyEnabled === false) return;
-      setHotkeyRecordingMode(!hotkeyRecording);
+    el.keyList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-key]');
+      if (!btn) return;
+      setRecording(recordingKey === btn.dataset.key ? '' : btn.dataset.key);
       renderSettingsView();
     });
 
-    el.btnResetHotkey.addEventListener('click', async () => {
-      await applyGlobalHotkey(true, 'Ctrl+Space');
-    });
+    el.btnResetKeys.addEventListener('click', resetKeys);
 
     el.setAlertToggle.addEventListener('click', async () => {
       const next = state.settings.overdueAlertEnabled === false;
@@ -3057,41 +3033,37 @@
 
     window.addEventListener('blur', () => {
       flushActiveNoteNow();
+      if (recordingKey) {
+        setRecording('');
+        renderSettingsView();
+      }
     });
 
     document.addEventListener('keydown', async (e) => {
-      // 快捷键录制模式优先捕获任意组合键
-      if (hotkeyRecording) {
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.key === 'Escape') {
-          setHotkeyRecordingMode(false);
-          renderSettingsView();
-          return;
-        }
-        const canonical = keyEventToCanonical(e);
-        if (canonical === null) return; // 仅按下修饰键，继续等待主键
-        if (canonical === '') {
-          showUndo('普通按键请搭配 Ctrl / Alt / Shift 使用', false);
-          return;
-        }
-        await applyGlobalHotkey(true, canonical);
+      if (recordingKey) {
+        await recordKey(e);
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      const keys = K.current(state ? state.settings : {});
+      const pressed = (id) => !e.isComposing && K.matches(e, keys[id], isMacPlatform());
+      if (pressed('search')) {
         e.preventDefault();
         await openSearch();
         return;
       }
-
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+      if (pressed('newNote')) {
         e.preventDefault();
         if (!e.repeat) await newNotePage();
         return;
       }
+      if (notesOpen && pressed('noteToTodo')) {
+        e.preventDefault();
+        if (!e.repeat) el.btnNoteToTodo.click();
+        return;
+      }
 
+      const mod = e.ctrlKey || e.metaKey;
       if (notesOpen && !e.altKey) {
         const at = tagNotes.findIndex((n) => n.id === activeNoteTagId);
         let to = -1;
@@ -3107,11 +3079,6 @@
           await flushActiveNoteNow();
           renamingTagId = activeNoteTagId;
           renderNotesView();
-          return;
-        }
-        if (mod && e.shiftKey && e.key === 'Enter') {
-          e.preventDefault();
-          el.btnNoteToTodo.click();
           return;
         }
       }
@@ -3215,11 +3182,24 @@
     syncAddInputMode();
   };
 
-  // 录制快捷键时恰好按到当前全局快捷键
-  window.__todotHotkeySame = function () {
-    setHotkeyRecordingMode(false);
-    renderSettingsView();
-    showUndo('当前已是该快捷键', false);
+  // 录入时按到了自己的全局快捷键：系统先截走了，由 Rust 转告
+  window.__todotHotkeyPressed = function (id) {
+    if (!recordingKey || !state) return;
+    if (id === recordingKey) {
+      keepKey();
+      return;
+    }
+    showUndo(`${keyLabel(K.current(state.settings)[id])} 已经给「${K.byId(id).short}」了，换一个`, false);
+  };
+
+  // 用快捷键唤出来的：光标直接放到能写字的地方
+  window.__todotSummoned = function () {
+    if (!state || !el.imageLightbox.classList.contains('hidden')) return;
+    requestAnimationFrame(() => {
+      if (isTypingIn(document.activeElement)) return;
+      if (notesOpen) el.notesEditor.focus();
+      else if (!settingsOpen && !historyOpen && !activeDetailId) (searchOpen ? el.searchInput : el.addInput).focus();
+    });
   };
 
   // 供全屏提醒完成/延后任务后即时刷新主清单
@@ -3234,7 +3214,7 @@
     if (!state) return;
     flushPendingDetailEdit();
     cancelQuickAddSession();
-    setHotkeyRecordingMode(false);
+    setRecording('');
     settingsOpen = false;
     historyOpen = false;
     notesOpen = false;
@@ -3252,14 +3232,6 @@
   // 供 Rust 原生全局快捷键与系统托盘菜单直接唤起快速输入
   window.__todotQuickAdd = async function (payload = {}) {
     if (!state) return;
-
-    // 录制新快捷键时若刚好按到当前生效快捷键，直接结束录制
-    if (hotkeyRecording) {
-      hotkeyRecording = false;
-      renderSettingsView();
-      showUndo('当前已是该快捷键', false);
-      return;
-    }
 
     if (payload.state) {
       state = payload.state;

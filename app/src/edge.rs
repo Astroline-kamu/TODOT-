@@ -275,6 +275,33 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
     });
 }
 
+/// 用快捷键唤出来的：等鼠标进来过一回再谈收起
+pub fn hold_open(app: &tauri::AppHandle) {
+    if let Some(dock) = app.try_state::<ManagedDock>() {
+        dock.hold_open();
+    }
+    if let Some(state) = app.try_state::<ManagedEdge>() {
+        if let Ok(mut g) = state.inner.lock() {
+            g.await_entry = true;
+        }
+    }
+}
+
+/// 贴着边、展开着的，收回屏边；没贴边就什么也不做，返回 false
+pub fn tuck(app: &tauri::AppHandle) -> bool {
+    let (Some(win), Some(dock)) = (
+        app.get_webview_window("main"),
+        app.try_state::<ManagedDock>(),
+    ) else {
+        return false;
+    };
+    let edge = match dock.inner.lock() {
+        Ok(g) if g.enabled && !g.retracted && g.edge != DockEdge::None => g.edge,
+        _ => return false,
+    };
+    with_window(&win, |ns_window, _| close(app, &win, edge, ns_window))
+}
+
 /// 清单缩回屏边，换成墨痕
 fn close(app: &tauri::AppHandle, win: &WebviewWindow, edge: DockEdge, ns_window: &NSWindow) {
     if let Some(dock) = app.try_state::<ManagedDock>() {
@@ -325,7 +352,7 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
                 g.pending_snap_check,
                 g.last_user_move,
                 g.editing_input,
-                g.startup_grace_until,
+                g.grace_until,
             )
         })
     else {
@@ -414,7 +441,10 @@ fn tick(app: &tauri::AppHandle, persist: &dyn Fn(DockEdge, i32, i32)) {
             .lock()
             .map(|mut g| {
                 g.along.get_or_insert_with(|| along_of(edge, &area, &frame));
-                g.await_entry &= !inside && is_key;
+                if Instant::now() >= grace {
+                    g.await_entry &= is_key;
+                }
+                g.await_entry &= !inside;
                 g.await_entry
             })
             .unwrap_or(false);

@@ -41,6 +41,8 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 
 ### Instant Capture & Rich Attachments
 - **`Ctrl + Space` Spotlight Center Popup**: Customizable cross-platform global hotkey (`RegisterHotKey` on Windows, Carbon `RegisterEventHotKey` on macOS) opens a centered quick-input bar on your active monitor. Click outside or press `Esc` to dismiss — unfinished draft text, due time, priority, and pasted attachments persist to SQLite even if you quit the app.
+- **Bring TODOT Up from Anywhere**: `Ctrl + Shift + Space` puts the list in front with the caret ready to type, whether it was hidden, folded or tucked into a screen edge. Press it again and it goes back to how it was, handing the keyboard to the app you came from.
+- **Your Own Shortcuts**: Settings lists the two global shortcuts plus search, new notepad page and note-to-task. Click one and press the new combination; clashes are refused with the reason, `Backspace` turns a shortcut off, and one button restores the defaults.
 - **Auto-Expanding Multi-Line Input**: Starts as a sleek single-line bar and expands seamlessly when typing long text or pressing `Shift + Enter` (first line becomes the title, subsequent lines automatically populate item details).
 - **Native Clipboard Images & Files**: Press `Ctrl + V` / `Cmd + V` anywhere (main input, detail view, or Spotlight) to paste screenshots (`PNG` / `CF_DIB`) or local files copied in Windows Explorer / macOS Finder (`CF_HDROP` / `NSPasteboard`, zero-copy disk storage). Click any attached file to open with its system default app.
 
@@ -68,12 +70,13 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 | Shortcut | Scope | Action |
 | --- | --- | --- |
 | `Ctrl + Space` *(customizable)* | Global | Toggle centered Spotlight quick-input popup |
+| `Ctrl + Shift + Space` *(customizable)* | Global | Bring TODOT up / put it away |
 | `Enter` / `Shift + Enter` | Quick-Add / Spotlight | Submit task / Insert newline (lines 2+ saved as detail notes) |
 | `Ctrl + V` / `Cmd + V` | Main / Detail / Spotlight | Paste clipboard screenshots or Explorer / Finder files |
-| `Ctrl + F` / `Cmd + F` | Main Window | Open cross-day search & filters |
+| `Ctrl + F` / `Cmd + F` *(customizable)* | Main Window | Open cross-day search & filters |
 | `Alt + ←` / `Alt + →` | Detail View | Switch quickly to previous / next task |
 | `Ctrl + Z` / `Cmd + Z` | Main Window | Undo last action (15-step history) |
-| `Ctrl + N` / `Cmd + N` | Main Window | Open a fresh notepad page |
+| `Ctrl + N` / `Cmd + N` *(customizable)* | Main Window | Open a fresh notepad page |
 | `Enter` | Tag Notepad | Continue the list (`-` `*` `+`, `1.` `1)` `1、`, `- [ ]`, `>`) and renumber what follows; on an empty item, step out |
 | `Tab` / `Shift + Tab` | Tag Notepad | Indent / outdent, sub-items included |
 | `Ctrl + Enter` | Tag Notepad | Tick / untick `- [ ]` (or click the box); turns a plain line into one |
@@ -83,7 +86,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 | `Ctrl + Shift + X` / `H` | Tag Notepad | Strikethrough / highlight |
 | `Ctrl + Tab`, `Ctrl + 1`–`9` | Tag Notepad | Next page (`Shift` for previous) / jump to page N |
 | `F2` | Tag Notepad | Rename the page |
-| `Ctrl + Shift + Enter` | Tag Notepad | Turn the selection or current line into a task |
+| `Ctrl + Shift + Enter` *(customizable)* | Tag Notepad | Turn the selection or current line into a task |
 | `Esc` | Any Subview / Overlay | Close current overlay / drawer / view cleanly |
 
 ---

@@ -58,7 +58,11 @@ pub struct DockInner {
     pub last_user_move: Instant,
     pub last_programmatic_move: Instant,
     pub outside_since: Option<Instant>,
-    pub startup_grace_until: Instant,
+    /// 刚启动、刚被唤出的一小会儿，先不收
+    pub grace_until: Instant,
+    /// 不是用鼠标碰开的，等鼠标进来过一回再谈收起（macOS 的记在 edge.rs）
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub await_entry: bool,
 }
 
 pub struct ManagedDock {
@@ -86,7 +90,8 @@ impl ManagedDock {
                 last_user_move: now - Duration::from_secs(10),
                 last_programmatic_move: now - Duration::from_secs(10),
                 outside_since: None,
-                startup_grace_until: now + Duration::from_secs(2),
+                grace_until: now + Duration::from_secs(2),
+                await_entry: false,
             }),
             animating: Arc::new(AtomicBool::new(false)),
             anim_gen: Arc::new(AtomicU64::new(0)),
@@ -100,6 +105,22 @@ impl ManagedDock {
         self.inner
             .lock()
             .map(|g| g.last_programmatic_move.elapsed() < Duration::from_millis(140))
+            .unwrap_or(false)
+    }
+
+    /// 用快捷键唤出来的：鼠标多半在别处，别转眼又收回去
+    pub fn hold_open(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.grace_until = g.grace_until.max(Instant::now() + Duration::from_millis(800));
+            g.await_entry = true;
+            g.outside_since = None;
+        }
+    }
+
+    pub fn is_retracted(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| g.retracted && g.edge != DockEdge::None)
             .unwrap_or(false)
     }
 
@@ -376,44 +397,64 @@ pub fn expand_if_retracted(app: &tauri::AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
-pub use crate::edge::spawn_watcher as spawn_dock_watcher;
+pub use crate::edge::{hold_open, spawn_watcher as spawn_dock_watcher, tuck};
+
+#[cfg(not(target_os = "macos"))]
+pub fn hold_open(app: &tauri::AppHandle) {
+    if let Some(dock) = app.try_state::<ManagedDock>() {
+        dock.hold_open();
+    }
+}
+
+/// 贴着边的收回屏边；没贴边就什么也不做，返回 false
+#[cfg(not(target_os = "macos"))]
+pub fn tuck(app: &tauri::AppHandle) -> bool {
+    slide(app, true)
+}
 
 /// 强制将停靠状态下的主窗口展开（例如点击打开明细或关闭吸附开关时）
 #[cfg(not(target_os = "macos"))]
 pub fn expand_if_retracted(app: &tauri::AppHandle) {
+    slide(app, false);
+}
+
+/// 贴着边的主窗口滑进（`away`）或滑出屏边；没贴边、或已经在那头了，返回 false
+#[cfg(not(target_os = "macos"))]
+fn slide(app: &tauri::AppHandle, away: bool) -> bool {
     let Some(win) = app.get_webview_window("main") else {
-        return;
+        return false;
     };
     let Some(dock) = app.try_state::<ManagedDock>() else {
-        return;
+        return false;
     };
     let (edge, retracted) = match dock.inner.lock() {
         Ok(g) => (g.edge, g.retracted),
-        Err(_) => return,
+        Err(_) => return false,
     };
-    if edge == DockEdge::None || !retracted {
-        return;
+    if edge == DockEdge::None || retracted == away {
+        return false;
     }
     let Ok(pos) = win.outer_position() else {
-        return;
+        return false;
     };
     let Ok(size) = win.outer_size() else {
-        return;
+        return false;
     };
     let Some(mon) = monitor_rect_for_window(&win) else {
-        return;
+        return false;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
     let (tx, ty) = target_coords_for_edge(
         edge,
-        false,
+        away,
         pos,
         size.width as i32,
         size.height as i32,
         mon,
         scale,
     );
-    animate_move_to(app, &win, &dock, tx, ty, edge, false);
+    animate_move_to(app, &win, &dock, tx, ty, edge, away);
+    true
 }
 
 /// 启动后台边缘吸附与悬停划出守护线程
@@ -452,7 +493,7 @@ where
                 g.last_user_move,
                 g.editing_input,
                 g.frontend_hovered,
-                g.startup_grace_until,
+                g.grace_until,
             )
         };
 
@@ -533,9 +574,19 @@ where
             }
         } else {
             let is_focused = win.is_focused().unwrap_or(false);
-            let keep_open = cursor_inside
-                || (is_focused && editing)
-                || Instant::now() < grace;
+            let in_grace = Instant::now() < grace;
+            let awaiting = dock
+                .inner
+                .lock()
+                .map(|mut g| {
+                    if !in_grace {
+                        g.await_entry &= is_focused;
+                    }
+                    g.await_entry &= !cursor_inside;
+                    g.await_entry
+                })
+                .unwrap_or(false);
+            let keep_open = cursor_inside || (is_focused && editing) || awaiting || in_grace;
 
             if keep_open {
                 if let Ok(mut g) = dock.inner.lock() {

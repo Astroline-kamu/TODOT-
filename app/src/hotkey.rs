@@ -4,9 +4,51 @@
 //! - macOS:   使用 Carbon RegisterEventHotKey 挂接主应用事件循环（无需辅助功能权限）
 
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-pub const DEFAULT_HOTKEY: &str = "Ctrl+Space";
+use serde::Deserialize;
+
+use crate::models::{AppSettings, HotkeyStatus, HotkeyStatuses};
+
+/// 全局快捷键一共两个，各有各的组合和开关
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HotkeySlot {
+    /// 屏幕中央弹出输入框
+    QuickAdd,
+    /// 唤出 / 收起清单
+    Summon,
+}
+
+impl HotkeySlot {
+    pub const ALL: [HotkeySlot; 2] = [HotkeySlot::QuickAdd, HotkeySlot::Summon];
+
+    fn from_index(i: usize) -> Option<Self> {
+        Self::ALL.get(i).copied()
+    }
+
+    /// 和界面 keys.js 里的名字一致
+    pub fn id(self) -> &'static str {
+        match self {
+            HotkeySlot::QuickAdd => "quickAdd",
+            HotkeySlot::Summon => "summon",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            HotkeySlot::QuickAdd => "快速输入",
+            HotkeySlot::Summon => "唤出 TODOT",
+        }
+    }
+
+    pub fn default_shortcut(self) -> &'static str {
+        match self {
+            HotkeySlot::QuickAdd => "Ctrl+Space",
+            HotkeySlot::Summon => "Ctrl+Shift+Space",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedHotkey {
@@ -45,10 +87,9 @@ pub fn parse_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
     }
 
     let key = key_opt.ok_or_else(|| "请包含一个有效主键（如 T、Space、F8）".to_string())?;
-    let has_mod = ctrl || alt || shift || super_key;
-    let is_fn = is_function_key(&key);
-    if !has_mod && !is_fn {
-        return Err("普通按键需搭配 Ctrl / Alt / Shift 修饰键使用".to_string());
+    // 单加 Shift 不算：Shift+A 就是大写的 A，占了它哪个软件都打不出来
+    if !(ctrl || alt || super_key) && !is_function_key(&key) {
+        return Err("普通按键要搭配 Ctrl / Alt / Cmd 使用".to_string());
     }
 
     let mut tokens: Vec<&str> = Vec::new();
@@ -75,6 +116,21 @@ pub fn parse_hotkey(raw: &str) -> Result<ParsedHotkey, String> {
         key,
         canonical,
     })
+}
+
+/// 给人看的写法："Alt+Super+N" 在 Mac 上是 "Option+Cmd+N"
+pub fn shown(canonical: &str) -> String {
+    let mac = cfg!(target_os = "macos");
+    canonical
+        .split('+')
+        .map(|part| match part {
+            "Alt" if mac => "Option",
+            "Super" if mac => "Cmd",
+            "Super" => "Win",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 fn is_function_key(k: &str) -> bool {
@@ -153,16 +209,14 @@ fn normalize_key_token(token: &str) -> Option<String> {
 #[cfg(target_os = "windows")]
 mod platform {
     use std::ptr;
-    use std::sync::mpsc;
-    use std::sync::{Arc, Mutex};
+    use std::sync::{mpsc, Mutex};
     use std::thread;
 
-    use super::{parse_hotkey, ParsedHotkey};
-    use crate::models::HotkeyStatus;
+    use super::{shown, HotkeySlot, ParsedHotkey};
 
     const WM_HOTKEY: u32 = 0x0312;
     const WM_APP_REBIND: u32 = 0x8001;
-    const HOTKEY_ID: i32 = 0x5444; // "TD"
+    const HOTKEY_ID: i32 = 0x5444; // "TD"，第几个快捷键就再加几
 
     const MOD_ALT: u32 = 0x0001;
     const MOD_CONTROL: u32 = 0x0002;
@@ -290,202 +344,115 @@ mod platform {
     }
 
     struct RebindReq {
-        enabled: bool,
-        parsed: Option<ParsedHotkey>,
+        slot: HotkeySlot,
+        want: Option<ParsedHotkey>,
         reply: mpsc::Sender<Result<bool, String>>,
     }
 
-    pub struct NativeHotkeyManager {
+    pub struct Backend {
         thread_id: u32,
-        pending: Arc<Mutex<Option<RebindReq>>>,
-        status: Arc<Mutex<HotkeyStatus>>,
+        requests: Mutex<mpsc::Sender<RebindReq>>,
     }
 
-    impl NativeHotkeyManager {
-        pub fn start<F>(enabled: bool, shortcut: &str, on_trigger: F) -> Self
+    /// 在监听线程里换掉一个组合；新的注册不上，旧的原样留着
+    unsafe fn rebind(
+        live: &mut Option<(u32, u32)>,
+        id: i32,
+        want: Option<&ParsedHotkey>,
+    ) -> Result<bool, String> {
+        let Some(p) = want else {
+            if live.take().is_some() {
+                let _ = UnregisterHotKey(0, id);
+            }
+            return Ok(false);
+        };
+        let vk = key_to_vk(&p.key).ok_or_else(|| format!("不支持的按键: {}", p.key))?;
+        let combo = (mods_to_win(p), vk);
+        if *live == Some(combo) {
+            return Ok(true);
+        }
+        let prev = live.take();
+        if prev.is_some() {
+            let _ = UnregisterHotKey(0, id);
+        }
+        if RegisterHotKey(0, id, combo.0, combo.1) != 0 {
+            *live = Some(combo);
+            return Ok(true);
+        }
+        let code = GetLastError();
+        if let Some((mods, vk)) = prev {
+            if RegisterHotKey(0, id, mods, vk) != 0 {
+                *live = prev;
+            }
+        }
+        let name = shown(&p.canonical);
+        Err(if code == 1409 {
+            format!("{name} 已经被别的软件占了，换一个吧")
+        } else {
+            format!("{name} 注册不上（错误码 {code}）")
+        })
+    }
+
+    impl Backend {
+        pub fn start<F>(on_trigger: F) -> Self
         where
-            F: Fn() + Send + Sync + 'static,
+            F: Fn(HotkeySlot) + Send + Sync + 'static,
         {
-            let pending: Arc<Mutex<Option<RebindReq>>> = Arc::new(Mutex::new(None));
-            let pending_bg = Arc::clone(&pending);
             let (tid_tx, tid_rx) = mpsc::channel::<u32>();
+            let (req_tx, req_rx) = mpsc::channel::<RebindReq>();
 
-            thread::spawn(move || {
-                unsafe {
-                    // 强制建立当前线程消息队列，确保 PostThreadMessageW 立即可达
-                    let mut msg = MSG::default();
-                    let _ = PeekMessageW(&mut msg, 0, 0, 0, 0);
-                    let tid = GetCurrentThreadId();
-                    let _ = tid_tx.send(tid);
+            thread::spawn(move || unsafe {
+                // 强制建立当前线程消息队列，确保 PostThreadMessageW 立即可达
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, 0, 0, 0, 0);
+                let _ = tid_tx.send(GetCurrentThreadId());
 
-                    let mut registered = false;
-                    let mut active_mods: u32 = 0;
-                    let mut active_vk: u32 = 0;
-                    while GetMessageW(&mut msg, 0, 0, 0) > 0 {
-                        if msg.message == WM_HOTKEY && msg.w_param == HOTKEY_ID as usize {
-                            on_trigger();
-                        } else if msg.message == WM_APP_REBIND {
-                            let req_opt = pending_bg.lock().ok().and_then(|mut g| g.take());
-                            if let Some(req) = req_opt {
-                                let prev = if registered {
-                                    let _ = UnregisterHotKey(0, HOTKEY_ID);
-                                    registered = false;
-                                    Some((active_mods, active_vk))
-                                } else {
-                                    None
-                                };
-                                let res = if !req.enabled {
-                                    Ok(false)
-                                } else if let Some(parsed) = req.parsed {
-                                    match key_to_vk(&parsed.key) {
-                                        Some(vk) => {
-                                            let mods = mods_to_win(&parsed);
-                                            if RegisterHotKey(0, HOTKEY_ID, mods, vk) != 0 {
-                                                registered = true;
-                                                active_mods = mods;
-                                                active_vk = vk;
-                                                Ok(true)
-                                            } else {
-                                                let code = GetLastError();
-                                                // 注册新快捷键失败时自动回滚恢复旧快捷键
-                                                if let Some((pm, pvk)) = prev {
-                                                    if RegisterHotKey(0, HOTKEY_ID, pm, pvk) != 0 {
-                                                        registered = true;
-                                                        active_mods = pm;
-                                                        active_vk = pvk;
-                                                    }
-                                                }
-                                                if code == 1409 {
-                                                    Err(format!(
-                                                        "快捷键 {} 已被其他程序占用，请换一个组合",
-                                                        parsed.canonical
-                                                    ))
-                                                } else {
-                                                    Err(format!(
-                                                        "注册快捷键 {} 失败 (错误码 {})",
-                                                        parsed.canonical, code
-                                                    ))
-                                                }
-                                            }
-                                        }
-                                        None => {
-                                            if let Some((pm, pvk)) = prev {
-                                                if RegisterHotKey(0, HOTKEY_ID, pm, pvk) != 0 {
-                                                    registered = true;
-                                                    active_mods = pm;
-                                                    active_vk = pvk;
-                                                }
-                                            }
-                                            Err(format!("不支持的按键: {}", parsed.key))
-                                        }
-                                    }
-                                } else {
-                                    Ok(false)
-                                };
-                                let _ = req.reply.send(res);
-                            }
+                let mut live: [Option<(u32, u32)>; HotkeySlot::ALL.len()] = Default::default();
+                while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                    if msg.message == WM_HOTKEY {
+                        let slot = msg
+                            .w_param
+                            .checked_sub(HOTKEY_ID as usize)
+                            .and_then(HotkeySlot::from_index);
+                        if let Some(slot) = slot {
+                            on_trigger(slot);
                         }
-                    }
-
-                    if registered {
-                        let _ = UnregisterHotKey(0, HOTKEY_ID);
+                    } else if msg.message == WM_APP_REBIND {
+                        while let Ok(req) = req_rx.try_recv() {
+                            let i = req.slot as usize;
+                            let res = rebind(&mut live[i], HOTKEY_ID + i as i32, req.want.as_ref());
+                            let _ = req.reply.send(res);
+                        }
                     }
                 }
             });
 
-            let thread_id = tid_rx.recv().unwrap_or(0);
-            let mgr = Self {
-                thread_id,
-                pending,
-                status: Arc::new(Mutex::new(HotkeyStatus {
-                    enabled,
-                    shortcut: shortcut.to_string(),
-                    active: false,
-                    error: None,
-                })),
-            };
-            let _ = mgr.apply(enabled, shortcut);
-            mgr
+            Self {
+                thread_id: tid_rx.recv().unwrap_or(0),
+                requests: Mutex::new(req_tx),
+            }
         }
 
-        pub fn apply(&self, enabled: bool, shortcut: &str) -> Result<HotkeyStatus, String> {
-            let trimmed = shortcut.trim();
-            let parsed = if trimmed.is_empty() {
-                None
-            } else {
-                Some(parse_hotkey(trimmed)?)
-            };
-            let canonical = parsed
-                .as_ref()
-                .map(|p| p.canonical.clone())
-                .unwrap_or_else(|| super::DEFAULT_HOTKEY.to_string());
-
+        pub fn bind(&self, slot: HotkeySlot, want: Option<&ParsedHotkey>) -> Result<bool, String> {
             if self.thread_id == 0 {
                 return Err("快捷键监听线程未就绪".to_string());
             }
-
-            let (tx, rx) = mpsc::channel();
-            {
-                let mut g = self
-                    .pending
-                    .lock()
-                    .map_err(|_| "快捷键状态锁异常".to_string())?;
-                *g = Some(RebindReq {
-                    enabled,
-                    parsed: if enabled { parsed } else { None },
-                    reply: tx,
-                });
-            }
-
+            let (reply, outcome) = mpsc::channel();
+            self.requests
+                .lock()
+                .map_err(|_| "快捷键状态锁异常".to_string())?
+                .send(RebindReq {
+                    slot,
+                    want: want.cloned(),
+                    reply,
+                })
+                .map_err(|_| "快捷键监听线程已退出".to_string())?;
             unsafe {
                 let _ = PostThreadMessageW(self.thread_id, WM_APP_REBIND, 0, 0);
             }
-
-            let outcome = rx
+            outcome
                 .recv_timeout(std::time::Duration::from_secs(2))
-                .map_err(|_| "更新全局快捷键超时".to_string())?;
-
-            match outcome {
-                Ok(active) => {
-                    let st = HotkeyStatus {
-                        enabled,
-                        shortcut: canonical,
-                        active,
-                        error: None,
-                    };
-                    if let Ok(mut g) = self.status.lock() {
-                        *g = st.clone();
-                    }
-                    Ok(st)
-                }
-                Err(err_msg) => {
-                    // 仅当之前没有任何生效快捷键（如启动阶段首次失败）时才更新错误状态；
-                    // 若已有生效旧快捷键，后台已回滚保留旧快捷键，不覆盖 active=true 的旧状态
-                    if let Ok(mut g) = self.status.lock() {
-                        if !g.active {
-                            *g = HotkeyStatus {
-                                enabled,
-                                shortcut: canonical,
-                                active: false,
-                                error: Some(err_msg.clone()),
-                            };
-                        }
-                    }
-                    Err(err_msg)
-                }
-            }
-        }
-
-        pub fn status(&self) -> HotkeyStatus {
-            self.status
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or(HotkeyStatus {
-                    enabled: false,
-                    shortcut: super::DEFAULT_HOTKEY.to_string(),
-                    active: false,
-                    error: Some("无法读取快捷键状态".to_string()),
-                })
+                .map_err(|_| "更新全局快捷键超时".to_string())?
         }
     }
 
@@ -533,19 +500,31 @@ mod platform {
             }
         }
     }
+
+    /// 窗口藏起来后，Windows 自己会把焦点交给下一扇窗
+    pub fn window_behind() -> isize {
+        0
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod platform {
     use std::ffi::c_void;
     use std::ptr;
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::sync::{Mutex, OnceLock};
 
-    use super::{parse_hotkey, ParsedHotkey};
-    use crate::models::HotkeyStatus;
+    use objc2::rc::Retained;
+    use objc2::runtime::NSObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::ns_string;
+
+    use super::{shown, HotkeySlot, ParsedHotkey};
 
     const K_EVENT_CLASS_KEYBOARD: u32 = 0x6b65_7962; // 'keyb'
     const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
+    const K_EVENT_PARAM_DIRECT_OBJECT: u32 = 0x2d2d_2d2d; // '----'
+    const TYPE_EVENT_HOT_KEY_ID: u32 = 0x686b_6964; // 'hkid'
+    const EVENT_HOT_KEY_EXISTS: i32 = -9878;
     const HOTKEY_SIGNATURE: u32 = 0x5444_4F54; // 'TDOT'
 
     const CMD_KEY: u32 = 1 << 8;
@@ -560,6 +539,7 @@ mod platform {
     }
 
     #[repr(C)]
+    #[derive(Default)]
     struct EventHotKeyID {
         signature: u32,
         id: u32,
@@ -588,17 +568,48 @@ mod platform {
             out_ref: *mut *mut c_void,
         ) -> i32;
         fn UnregisterEventHotKey(in_hot_key: *mut c_void) -> i32;
+        fn GetEventParameter(
+            in_event: *mut c_void,
+            in_name: u32,
+            in_desired_type: u32,
+            out_actual_type: *mut u32,
+            in_buffer_size: usize,
+            out_actual_size: *mut usize,
+            out_data: *mut c_void,
+        ) -> i32;
     }
 
-    static MAC_CALLBACK: OnceLock<Arc<dyn Fn() + Send + Sync>> = OnceLock::new();
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut NSObject;
+    }
+
+    type Trigger = Box<dyn Fn(HotkeySlot) + Send + Sync>;
+    static MAC_CALLBACK: OnceLock<Trigger> = OnceLock::new();
 
     extern "C" fn carbon_hotkey_handler(
         _next_handler: *mut c_void,
-        _event: *mut c_void,
+        event: *mut c_void,
         _user_data: *mut c_void,
     ) -> i32 {
-        if let Some(cb) = MAC_CALLBACK.get() {
-            cb();
+        let mut id = EventHotKeyID::default();
+        let rc = unsafe {
+            GetEventParameter(
+                event,
+                K_EVENT_PARAM_DIRECT_OBJECT,
+                TYPE_EVENT_HOT_KEY_ID,
+                ptr::null_mut(),
+                std::mem::size_of::<EventHotKeyID>(),
+                ptr::null_mut(),
+                &mut id as *mut EventHotKeyID as *mut c_void,
+            )
+        };
+        if rc == 0 && id.signature == HOTKEY_SIGNATURE {
+            if let (Some(cb), Some(slot)) =
+                (MAC_CALLBACK.get(), HotkeySlot::from_index(id.id as usize))
+            {
+                cb(slot);
+            }
         }
         0
     }
@@ -692,17 +703,19 @@ mod platform {
         m
     }
 
-    pub struct NativeHotkeyManager {
-        hotkey_ref: Mutex<usize>,
-        status: Arc<Mutex<HotkeyStatus>>,
+    /// 正生效的一个组合：(键码, 修饰键, 系统给的句柄)
+    type Live = Option<(u32, u32, usize)>;
+
+    pub struct Backend {
+        live: Mutex<[Live; HotkeySlot::ALL.len()]>,
     }
 
-    impl NativeHotkeyManager {
-        pub fn start<F>(enabled: bool, shortcut: &str, on_trigger: F) -> Self
+    impl Backend {
+        pub fn start<F>(on_trigger: F) -> Self
         where
-            F: Fn() + Send + Sync + 'static,
+            F: Fn(HotkeySlot) + Send + Sync + 'static,
         {
-            let _ = MAC_CALLBACK.set(Arc::new(on_trigger));
+            let _ = MAC_CALLBACK.set(Box::new(on_trigger));
             unsafe {
                 let spec = EventTypeSpec {
                     event_class: K_EVENT_CLASS_KEYBOARD,
@@ -718,178 +731,141 @@ mod platform {
                     &mut handler_ref,
                 );
             }
-
-            let mgr = Self {
-                hotkey_ref: Mutex::new(0),
-                status: Arc::new(Mutex::new(HotkeyStatus {
-                    enabled,
-                    shortcut: shortcut.to_string(),
-                    active: false,
-                    error: None,
-                })),
-            };
-            let _ = mgr.apply(enabled, shortcut);
-            mgr
+            Self {
+                live: Mutex::new(Default::default()),
+            }
         }
 
-        pub fn apply(&self, enabled: bool, shortcut: &str) -> Result<HotkeyStatus, String> {
-            let parsed = if shortcut.trim().is_empty() {
-                None
-            } else {
-                Some(parse_hotkey(shortcut.trim())?)
-            };
-            let canonical = parsed
-                .as_ref()
-                .map(|p| p.canonical.clone())
-                .unwrap_or_else(|| super::DEFAULT_HOTKEY.to_string());
-
+        /// 换掉一个组合；新的注册不上，旧的原样留着
+        pub fn bind(&self, slot: HotkeySlot, want: Option<&ParsedHotkey>) -> Result<bool, String> {
             let mut guard = self
-                .hotkey_ref
+                .live
                 .lock()
                 .map_err(|_| "快捷键状态锁异常".to_string())?;
-            if *guard != 0 {
-                unsafe {
-                    let _ = UnregisterEventHotKey(*guard as *mut c_void);
-                }
-                *guard = 0;
-            }
-
-            let st = if !enabled {
-                HotkeyStatus {
-                    enabled: false,
-                    shortcut: canonical,
-                    active: false,
-                    error: None,
-                }
-            } else if let Some(p) = parsed {
-                match key_to_mac_keycode(&p.key) {
-                    Some(kc) => {
-                        let id = EventHotKeyID {
-                            signature: HOTKEY_SIGNATURE,
-                            id: 1,
-                        };
-                        let mut out_ref: *mut c_void = ptr::null_mut();
-                        let rc = unsafe {
-                            RegisterEventHotKey(
-                                kc,
-                                mods_to_mac(&p),
-                                id,
-                                GetApplicationEventTarget(),
-                                0,
-                                &mut out_ref,
-                            )
-                        };
-                        if rc == 0 && !out_ref.is_null() {
-                            *guard = out_ref as usize;
-                            HotkeyStatus {
-                                enabled: true,
-                                shortcut: canonical,
-                                active: true,
-                                error: None,
-                            }
-                        } else {
-                            HotkeyStatus {
-                                enabled: true,
-                                shortcut: canonical.clone(),
-                                active: false,
-                                error: Some(format!(
-                                    "快捷键 {} 注册失败（可能已被占用）",
-                                    canonical
-                                )),
-                            }
-                        }
+            let live = &mut guard[slot as usize];
+            let next = match want {
+                None => None,
+                Some(p) => {
+                    let code = key_to_mac_keycode(&p.key)
+                        .ok_or_else(|| format!("不支持的按键: {}", p.key))?;
+                    let mods = mods_to_mac(p);
+                    if matches!(live, Some((c, m, _)) if (*c, *m) == (code, mods)) {
+                        return Ok(true);
                     }
-                    None => HotkeyStatus {
-                        enabled: true,
-                        shortcut: canonical,
-                        active: false,
-                        error: Some(format!("不支持的按键: {}", p.key)),
-                    },
-                }
-            } else {
-                HotkeyStatus {
-                    enabled: false,
-                    shortcut: canonical,
-                    active: false,
-                    error: None,
+                    let id = EventHotKeyID {
+                        signature: HOTKEY_SIGNATURE,
+                        id: slot as u32,
+                    };
+                    let mut handle: *mut c_void = ptr::null_mut();
+                    let rc = unsafe {
+                        RegisterEventHotKey(
+                            code,
+                            mods,
+                            id,
+                            GetApplicationEventTarget(),
+                            0,
+                            &mut handle,
+                        )
+                    };
+                    if rc != 0 || handle.is_null() {
+                        let name = shown(&p.canonical);
+                        return Err(if rc == EVENT_HOT_KEY_EXISTS {
+                            format!("{name} 已经被占了，换一个吧")
+                        } else {
+                            format!("{name} 注册不上（错误码 {rc}）")
+                        });
+                    }
+                    Some((code, mods, handle as usize))
                 }
             };
-
-            if let Ok(mut sg) = self.status.lock() {
-                *sg = st.clone();
+            let active = next.is_some();
+            if let Some((_, _, old)) = std::mem::replace(live, next) {
+                unsafe {
+                    let _ = UnregisterEventHotKey(old as *mut c_void);
+                }
             }
-
-            if let Some(ref err) = st.error {
-                Err(err.clone())
-            } else {
-                Ok(st)
-            }
-        }
-
-        pub fn status(&self) -> HotkeyStatus {
-            self.status
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or(HotkeyStatus {
-                    enabled: false,
-                    shortcut: super::DEFAULT_HOTKEY.to_string(),
-                    active: false,
-                    error: None,
-                })
+            Ok(active)
         }
     }
 
+    /// Mac 上按软件记，不按窗口：这几个函数里的 hwnd 是软件的进程号，自己在最前面时为 0
     pub fn get_foreground_hwnd() -> isize {
+        let pid: i32 = unsafe {
+            let workspace: Retained<NSObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let app: Option<Retained<NSObject>> = msg_send![&workspace, frontmostApplication];
+            app.map(|a| msg_send![&a, processIdentifier]).unwrap_or(0)
+        };
+        if pid <= 0 || pid as u32 == std::process::id() {
+            0
+        } else {
+            pid as isize
+        }
+    }
+
+    pub fn force_foreground_hwnd(_target_hwnd: isize) {}
+
+    /// 把键盘还给原来那个软件
+    pub fn restore_foreground_hwnd(prev_hwnd: isize, _self_hwnd: isize) {
+        if prev_hwnd <= 0 {
+            return;
+        }
+        unsafe {
+            let app: Option<Retained<NSObject>> = msg_send![
+                class!(NSRunningApplication),
+                runningApplicationWithProcessIdentifier: prev_hwnd as i32
+            ];
+            if let Some(app) = app {
+                let _: bool = msg_send![&app, activateWithOptions: 0usize];
+            }
+        }
+    }
+
+    /// 没记下从哪来（用户自己点进 TODOT 的）：叠在最前面的那扇普通窗口是谁的，就还给谁
+    pub fn window_behind() -> isize {
+        const ON_SCREEN_ONLY: u32 = 1;
+        const NO_DESKTOP: u32 = 1 << 4;
+        unsafe {
+            let raw = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | NO_DESKTOP, 0);
+            let Some(list) = Retained::from_raw(raw) else {
+                return 0;
+            };
+            let number = |entry: &NSObject, key: &objc2_foundation::NSString| -> i32 {
+                let value: Option<Retained<NSObject>> = msg_send![entry, objectForKey: key];
+                value.map(|v| msg_send![&v, intValue]).unwrap_or(-1)
+            };
+            let count: usize = msg_send![&list, count];
+            for i in 0..count {
+                let entry: Retained<NSObject> = msg_send![&list, objectAtIndex: i];
+                let pid = number(&entry, ns_string!("kCGWindowOwnerPID"));
+                let layer = number(&entry, ns_string!("kCGWindowLayer"));
+                if layer == 0 && pid > 0 && pid as u32 != std::process::id() {
+                    return pid as isize;
+                }
+            }
+        }
         0
     }
-    pub fn force_foreground_hwnd(_target_hwnd: isize) {}
-    pub fn restore_foreground_hwnd(_prev_hwnd: isize, _self_hwnd: isize) {}
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 mod platform {
-    use std::sync::Mutex;
+    use super::{HotkeySlot, ParsedHotkey};
 
-    use super::parse_hotkey;
-    use crate::models::HotkeyStatus;
+    pub struct Backend;
 
-    pub struct NativeHotkeyManager {
-        status: Mutex<HotkeyStatus>,
-    }
-
-    impl NativeHotkeyManager {
-        pub fn start<F>(enabled: bool, shortcut: &str, _on_trigger: F) -> Self
+    impl Backend {
+        pub fn start<F>(_on_trigger: F) -> Self
         where
-            F: Fn() + Send + Sync + 'static,
+            F: Fn(HotkeySlot) + Send + Sync + 'static,
         {
-            Self {
-                status: Mutex::new(HotkeyStatus {
-                    enabled,
-                    shortcut: shortcut.to_string(),
-                    active: false,
-                    error: Some("当前系统暂不支持原生全局快捷键".to_string()),
-                }),
-            }
+            Self
         }
 
-        pub fn apply(&self, enabled: bool, shortcut: &str) -> Result<HotkeyStatus, String> {
-            let canonical = parse_hotkey(shortcut)
-                .map(|p| p.canonical)
-                .unwrap_or_else(|_| super::DEFAULT_HOTKEY.to_string());
-            let st = HotkeyStatus {
-                enabled,
-                shortcut: canonical,
-                active: false,
-                error: Some("当前系统暂不支持原生全局快捷键".to_string()),
-            };
-            if let Ok(mut g) = self.status.lock() {
-                *g = st.clone();
+        pub fn bind(&self, _slot: HotkeySlot, want: Option<&ParsedHotkey>) -> Result<bool, String> {
+            match want {
+                None => Ok(false),
+                Some(_) => Err("当前系统暂不支持全局快捷键".to_string()),
             }
-            Ok(st)
-        }
-
-        pub fn status(&self) -> HotkeyStatus {
-            self.status.lock().unwrap().clone()
         }
     }
 
@@ -898,11 +874,102 @@ mod platform {
     }
     pub fn force_foreground_hwnd(_target_hwnd: isize) {}
     pub fn restore_foreground_hwnd(_prev_hwnd: isize, _self_hwnd: isize) {}
+    pub fn window_behind() -> isize {
+        0
+    }
 }
 
 pub use platform::{
-    force_foreground_hwnd, get_foreground_hwnd, restore_foreground_hwnd, NativeHotkeyManager,
+    force_foreground_hwnd, get_foreground_hwnd, restore_foreground_hwnd, window_behind,
 };
+
+pub struct HotkeyManager {
+    backend: platform::Backend,
+    status: Mutex<[HotkeyStatus; HotkeySlot::ALL.len()]>,
+}
+
+impl HotkeyManager {
+    pub fn start<F>(on_trigger: F) -> Self
+    where
+        F: Fn(HotkeySlot) + Send + Sync + 'static,
+    {
+        Self {
+            backend: platform::Backend::start(on_trigger),
+            status: Mutex::new(HotkeySlot::ALL.map(|slot| HotkeyStatus {
+                enabled: false,
+                shortcut: slot.default_shortcut().to_string(),
+                active: false,
+                error: None,
+            })),
+        }
+    }
+
+    /// 用户改了一个：成了就换上，不成就报原因，原来那个照旧能用
+    pub fn apply(
+        &self,
+        slot: HotkeySlot,
+        enabled: bool,
+        shortcut: &str,
+    ) -> Result<HotkeyStatus, String> {
+        let parsed = parse_hotkey(shortcut)?;
+        let mut all = self
+            .status
+            .lock()
+            .map_err(|_| "快捷键状态锁异常".to_string())?;
+        if enabled {
+            let taken = HotkeySlot::ALL.into_iter().find(|other| {
+                let st = &all[*other as usize];
+                *other != slot && st.enabled && st.shortcut == parsed.canonical
+            });
+            if let Some(other) = taken {
+                let name = shown(&parsed.canonical);
+                return Err(format!("{name} 已经给「{}」了", other.title()));
+            }
+        }
+        let active = self.backend.bind(slot, enabled.then_some(&parsed))?;
+        let st = HotkeyStatus {
+            enabled,
+            shortcut: parsed.canonical,
+            active,
+            error: None,
+        };
+        all[slot as usize] = st.clone();
+        Ok(st)
+    }
+
+    /// 启动、换数据目录时照存好的来；注册不上就记下原因，给设置页看
+    pub fn load(&self, settings: &AppSettings) {
+        // 先都放掉，免得新旧两份设置互相撞
+        for slot in HotkeySlot::ALL {
+            let _ = self.apply(slot, false, slot.default_shortcut());
+        }
+        for slot in HotkeySlot::ALL {
+            let (enabled, shortcut) = match slot {
+                HotkeySlot::QuickAdd => (settings.hotkey_enabled, &settings.quick_add_hotkey),
+                HotkeySlot::Summon => (settings.summon_enabled, &settings.summon_hotkey),
+            };
+            let Err(why) = self.apply(slot, enabled, shortcut) else {
+                continue;
+            };
+            if let Ok(mut all) = self.status.lock() {
+                all[slot as usize] = HotkeyStatus {
+                    enabled,
+                    shortcut: shortcut.clone(),
+                    active: false,
+                    error: Some(why),
+                };
+            }
+        }
+    }
+
+    pub fn status(&self) -> HotkeyStatuses {
+        let all = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        HotkeyStatuses {
+            quick_add: all[HotkeySlot::QuickAdd as usize].clone(),
+            summon: all[HotkeySlot::Summon as usize].clone(),
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct QuickAddSession {
@@ -912,9 +979,18 @@ pub struct QuickAddSession {
     pub prev_hwnd: isize,
 }
 
+/// 清单被唤出之前是什么样，再按一次好还回去
+#[derive(Default)]
+pub struct SummonSession {
+    pub prev_hwnd: isize,
+    pub was_visible: bool,
+    pub was_shaded: bool,
+}
+
 pub struct ManagedHotkey {
-    pub inner: Arc<NativeHotkeyManager>,
+    pub inner: HotkeyManager,
     pub session: Mutex<QuickAddSession>,
+    pub summon: Mutex<SummonSession>,
     pub recording: AtomicBool,
 }
 
@@ -944,5 +1020,22 @@ mod tests {
         assert!(parse_hotkey("Space").is_err());
         assert!(parse_hotkey("Ctrl+Alt").is_err());
         assert!(parse_hotkey("Alt+A+B").is_err());
+        assert!(parse_hotkey("Shift+A").is_err());
+        assert!(parse_hotkey("Shift+F8").is_ok());
+    }
+
+    #[test]
+    fn slots_line_up_with_what_the_system_reports_back() {
+        for (i, slot) in HotkeySlot::ALL.into_iter().enumerate() {
+            assert_eq!(slot as usize, i);
+            assert_eq!(HotkeySlot::from_index(i), Some(slot));
+            assert_eq!(
+                parse_hotkey(slot.default_shortcut()).unwrap().canonical,
+                slot.default_shortcut()
+            );
+            let named: HotkeySlot = serde_json::from_str(&format!("\"{}\"", slot.id())).unwrap();
+            assert_eq!(named, slot);
+        }
+        assert_eq!(HotkeySlot::from_index(HotkeySlot::ALL.len()), None);
     }
 }

@@ -27,10 +27,12 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::alert::{ManagedAlert, ALERT_WINDOW_LABEL};
 use crate::dock::{DockEdge, ManagedDock};
-use crate::hotkey::{ManagedHotkey, NativeHotkeyManager, QuickAddSession};
+use crate::hotkey::{
+    HotkeyManager, HotkeySlot, ManagedHotkey, QuickAddSession, SummonSession,
+};
 use crate::models::{
     AlertPayload, AlertTaskItem, AppSettings, AppStateData, BackupResult, ClipboardStagedItem,
-    HotkeyStatus, HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, ReviewAnalytics,
+    HotkeyStatuses, HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, ReviewAnalytics,
     StorageInfo, SwitchDirResult, TagNotesPayload, UndoResult, UpdateItemPatch,
     UpdateSettingsPatch,
 };
@@ -492,6 +494,7 @@ fn get_storage_info(store: State<'_, ManagedStore>) -> Result<StorageInfo, Strin
 
 #[tauri::command]
 fn set_data_dir(
+    app: tauri::AppHandle,
     window: WebviewWindow,
     store: State<'_, ManagedStore>,
     anim: State<'_, WindowAnimState>,
@@ -501,15 +504,14 @@ fn set_data_dir(
     let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
     let res = guard.switch_data_dir(&dir)?;
     apply_all_window_state(&window, Some(&anim), &res.state.settings, false);
-    let _ = hotkey_mgr.inner.apply(
-        res.state.settings.hotkey_enabled,
-        &res.state.settings.quick_add_hotkey,
-    );
+    hotkey_mgr.inner.load(&res.state.settings);
+    label_tray(&app, &res.state.settings);
     Ok(res)
 }
 
 #[tauri::command]
 fn reset_data_dir(
+    app: tauri::AppHandle,
     window: WebviewWindow,
     store: State<'_, ManagedStore>,
     anim: State<'_, WindowAnimState>,
@@ -518,10 +520,8 @@ fn reset_data_dir(
     let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
     let res = guard.switch_data_dir("")?;
     apply_all_window_state(&window, Some(&anim), &res.state.settings, false);
-    let _ = hotkey_mgr.inner.apply(
-        res.state.settings.hotkey_enabled,
-        &res.state.settings.quick_add_hotkey,
-    );
+    hotkey_mgr.inner.load(&res.state.settings);
+    label_tray(&app, &res.state.settings);
     Ok(res)
 }
 
@@ -918,20 +918,10 @@ fn reset_window_size(
     anim: State<'_, WindowAnimState>,
 ) -> Result<AppStateData, String> {
     let patch = UpdateSettingsPatch {
-        theme: None,
-        always_on_top: None,
-        translucent: None,
         shaded: Some(false),
-        done_collapsed: None,
-        hotkey_enabled: None,
-        quick_add_hotkey: None,
-        overdue_alert_enabled: None,
-        overdue_alert_sound: None,
-        edge_dock_enabled: None,
-        dock_edge: None,
         window_width: Some(WIN_WIDTH_DEFAULT),
         window_height: Some(WIN_HEIGHT_DEFAULT),
-        main_draft_text: None,
+        ..Default::default()
     };
     let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
     let next = guard.update_settings(patch)?;
@@ -1265,40 +1255,68 @@ fn window_hwnd(window: &WebviewWindow) -> isize {
 }
 
 #[tauri::command]
-fn get_hotkey_status(hotkey_mgr: State<'_, ManagedHotkey>) -> HotkeyStatus {
+fn get_hotkey_status(hotkey_mgr: State<'_, ManagedHotkey>) -> HotkeyStatuses {
     hotkey_mgr.inner.status()
 }
 
 #[tauri::command]
 fn set_global_hotkey(
+    app: tauri::AppHandle,
     store: State<'_, ManagedStore>,
     hotkey_mgr: State<'_, ManagedHotkey>,
+    slot: HotkeySlot,
     enabled: bool,
     shortcut: String,
 ) -> Result<HotkeyUpdateResult, String> {
-    let hotkey_status = hotkey_mgr.inner.apply(enabled, &shortcut)?;
-    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-    let patch = UpdateSettingsPatch {
-        theme: None,
-        always_on_top: None,
-        translucent: None,
-        shaded: None,
-        done_collapsed: None,
-        hotkey_enabled: Some(hotkey_status.enabled),
-        quick_add_hotkey: Some(hotkey_status.shortcut.clone()),
-        overdue_alert_enabled: None,
-        overdue_alert_sound: None,
-        edge_dock_enabled: None,
-        dock_edge: None,
-        window_width: None,
-        window_height: None,
-        main_draft_text: None,
+    let st = hotkey_mgr.inner.apply(slot, enabled, &shortcut)?;
+    let (enabled, shortcut) = (Some(st.enabled), Some(st.shortcut));
+    let patch = match slot {
+        HotkeySlot::QuickAdd => UpdateSettingsPatch {
+            hotkey_enabled: enabled,
+            quick_add_hotkey: shortcut,
+            ..Default::default()
+        },
+        HotkeySlot::Summon => UpdateSettingsPatch {
+            summon_enabled: enabled,
+            summon_hotkey: shortcut,
+            ..Default::default()
+        },
     };
+    let mut guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
     let state = guard.update_settings(patch)?;
+    label_tray(&app, &state.settings);
     Ok(HotkeyUpdateResult {
         state,
-        hotkey: hotkey_status,
+        hotkeys: hotkey_mgr.inner.status(),
     })
+}
+
+/// 托盘菜单里写着快捷键的那两项
+struct TrayLabels {
+    quick_add: MenuItem<tauri::Wry>,
+    toggle: MenuItem<tauri::Wry>,
+}
+
+fn tray_texts(s: &AppSettings) -> (String, String) {
+    let with_key = |name: &str, enabled: bool, key: &str| {
+        if enabled {
+            format!("{name} ({})", hotkey::shown(key))
+        } else {
+            name.to_string()
+        }
+    };
+    (
+        with_key("中心快速输入", s.hotkey_enabled, &s.quick_add_hotkey),
+        with_key("显示 / 隐藏主清单", s.summon_enabled, &s.summon_hotkey),
+    )
+}
+
+fn label_tray(app: &tauri::AppHandle, settings: &AppSettings) {
+    if let Some(labels) = app.try_state::<TrayLabels>() {
+        let (quick_add, toggle) = tray_texts(settings);
+        let _ = labels.quick_add.set_text(quick_add);
+        let _ = labels.toggle.set_text(toggle);
+    }
 }
 
 #[tauri::command]
@@ -1348,17 +1366,108 @@ fn finish_quick_add(
     Ok(next_state)
 }
 
-fn trigger_spotlight(app: &tauri::AppHandle) {
-    // 若用户正在设置页录制新快捷键且恰好按到了当前生效快捷键，直接通知设置页而不弹 Spotlight
+/// 按下了全局快捷键
+fn on_global_hotkey(app: &tauri::AppHandle, slot: HotkeySlot) {
+    // 正在设置页录新组合：系统先截走了这一下，网页收不到，替它说一声，别去开窗
     if let Some(hk) = app.try_state::<ManagedHotkey>() {
         if hk.recording.load(Ordering::SeqCst) {
             if let Some(main_win) = app.get_webview_window("main") {
-                let _ = main_win.eval("window.__todotHotkeySame && window.__todotHotkeySame();");
+                let _ = main_win.eval(&format!(
+                    "window.__todotHotkeyPressed && window.__todotHotkeyPressed('{}');",
+                    slot.id()
+                ));
             }
             return;
         }
     }
+    match slot {
+        HotkeySlot::QuickAdd => trigger_spotlight(app),
+        HotkeySlot::Summon => toggle_summon(app),
+    }
+}
 
+/// 唤出清单；它已经在最前面，就还成唤出之前的样子，键盘交回原来的软件
+fn toggle_summon(app: &tauri::AppHandle) {
+    let foreground = hotkey::get_foreground_hwnd();
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let (Some(win), Some(dock), Some(hk), Some(store)) = (
+            app.get_webview_window("main"),
+            app.try_state::<ManagedDock>(),
+            app.try_state::<ManagedHotkey>(),
+            app.try_state::<ManagedStore>(),
+        ) else {
+            return;
+        };
+        let set_shaded = |shaded: bool| {
+            let next = store.0.lock().ok().and_then(|mut guard| {
+                let patch = UpdateSettingsPatch {
+                    shaded: Some(shaded),
+                    ..Default::default()
+                };
+                guard.update_settings(patch).ok()
+            });
+            if let (Some(next), Some(anim)) = (next, app.try_state::<WindowAnimState>()) {
+                apply_all_window_state(&win, Some(&anim), &next.settings, true);
+                push_state_to_main(&app, &next);
+            }
+        };
+
+        let shaded = store
+            .0
+            .lock()
+            .map(|mut g| g.get_state().settings.shaded)
+            .unwrap_or(false);
+        let visible = win.is_visible().unwrap_or(false)
+            && !win.is_minimized().unwrap_or(false)
+            && !dock.is_retracted();
+
+        if visible && !shaded && win.is_focused().unwrap_or(false) {
+            let was = hk
+                .summon
+                .lock()
+                .map(|mut g| std::mem::take(&mut *g))
+                .unwrap_or_default();
+            if was.was_shaded {
+                set_shaded(true);
+            }
+            // 原来就摊在桌面上收成一条的，留在原处；别的收回屏边或藏起来
+            if !(was.was_shaded && was.was_visible) && !dock::tuck(&app) {
+                let _ = win.hide();
+            }
+            let back = match was.prev_hwnd {
+                0 => hotkey::window_behind(),
+                prev => prev,
+            };
+            hotkey::restore_foreground_hwnd(back, window_hwnd(&win));
+            return;
+        }
+
+        let popup = app
+            .get_webview_window(QUICK_ADD_WINDOW_LABEL)
+            .map(|w| window_hwnd(&w))
+            .unwrap_or(0);
+        if let Ok(mut g) = hk.summon.lock() {
+            *g = SummonSession {
+                prev_hwnd: if foreground == popup { 0 } else { foreground },
+                was_visible: visible,
+                was_shaded: shaded,
+            };
+        }
+        if shaded {
+            set_shaded(false);
+        }
+        dock::expand_if_retracted(&app);
+        dock::hold_open(&app);
+        let _ = win.show();
+        let _ = win.unminimize();
+        hotkey::force_foreground_hwnd(window_hwnd(&win));
+        let _ = win.set_focus();
+        let _ = win.eval("window.__todotSummoned && window.__todotSummoned();");
+    });
+}
+
+fn trigger_spotlight(app: &tauri::AppHandle) {
     let theme = app
         .try_state::<ManagedStore>()
         .and_then(|s| s.0.lock().ok().map(|mut g| g.get_state().settings.theme))
@@ -1782,16 +1891,12 @@ pub fn run() {
             }
 
             let app_handle_hk = app.handle().clone();
-            let hk_mgr = NativeHotkeyManager::start(
-                initial_settings.hotkey_enabled,
-                &initial_settings.quick_add_hotkey,
-                move || {
-                    trigger_spotlight(&app_handle_hk);
-                },
-            );
+            let hk_mgr = HotkeyManager::start(move |slot| on_global_hotkey(&app_handle_hk, slot));
+            hk_mgr.load(&initial_settings);
             app.manage(ManagedHotkey {
-                inner: Arc::new(hk_mgr),
+                inner: hk_mgr,
                 session: Mutex::new(QuickAddSession::default()),
+                summon: Mutex::new(SummonSession::default()),
                 recording: AtomicBool::new(false),
             });
 
@@ -1807,10 +1912,14 @@ pub fn run() {
                 }
             });
 
+            let (quick_add_text, toggle_text) = tray_texts(&initial_settings);
             let item_quick_add =
-                MenuItem::with_id(app, "quick_add", "中心快速输入 (Ctrl+Space)", true, None::<&str>)?;
-            let item_toggle =
-                MenuItem::with_id(app, "toggle", "显示 / 隐藏主清单", true, None::<&str>)?;
+                MenuItem::with_id(app, "quick_add", quick_add_text, true, None::<&str>)?;
+            let item_toggle = MenuItem::with_id(app, "toggle", toggle_text, true, None::<&str>)?;
+            app.manage(TrayLabels {
+                quick_add: item_quick_add.clone(),
+                toggle: item_toggle.clone(),
+            });
             let item_center =
                 MenuItem::with_id(app, "center", "居中并解除吸附", true, None::<&str>)?;
             let item_quit = MenuItem::with_id(app, "quit", "退出 TODOT", true, None::<&str>)?;

@@ -743,6 +743,9 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
                 "doneCollapsed" => settings.done_collapsed = v == "true",
                 "hotkeyEnabled" => settings.hotkey_enabled = v != "false",
                 "quickAddHotkey" if !v.trim().is_empty() => settings.quick_add_hotkey = v,
+                "summonEnabled" => settings.summon_enabled = v != "false",
+                "summonHotkey" if !v.trim().is_empty() => settings.summon_hotkey = v,
+                "windowKeys" => settings.window_keys = serde_json::from_str(&v).unwrap_or_default(),
                 "hotkeyMigratedCtrlSpace" => hotkey_migrated_ctrl_space = v == "1",
                 "overdueAlertEnabled" => settings.overdue_alert_enabled = v != "false",
                 "overdueAlertSound" => settings.overdue_alert_sound = v != "false",
@@ -953,6 +956,12 @@ fn save_settings_in_tx(tx: &rusqlite::Transaction<'_>, s: &AppSettings) -> Resul
         ("doneCollapsed", s.done_collapsed.to_string()),
         ("hotkeyEnabled", s.hotkey_enabled.to_string()),
         ("quickAddHotkey", s.quick_add_hotkey.clone()),
+        ("summonEnabled", s.summon_enabled.to_string()),
+        ("summonHotkey", s.summon_hotkey.clone()),
+        (
+            "windowKeys",
+            serde_json::to_string(&s.window_keys).unwrap_or_default(),
+        ),
         ("overdueAlertEnabled", s.overdue_alert_enabled.to_string()),
         ("overdueAlertSound", s.overdue_alert_sound.to_string()),
         ("edgeDockEnabled", s.edge_dock_enabled.to_string()),
@@ -2000,6 +2009,18 @@ impl TodoStorage {
             if !trimmed.is_empty() {
                 self.state.settings.quick_add_hotkey = trimmed.to_string();
             }
+        }
+        if let Some(v) = patch.summon_enabled {
+            self.state.settings.summon_enabled = v;
+        }
+        if let Some(v) = patch.summon_hotkey {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                self.state.settings.summon_hotkey = trimmed.to_string();
+            }
+        }
+        if let Some(v) = patch.window_keys {
+            self.state.settings.window_keys = v;
         }
         if let Some(v) = patch.overdue_alert_enabled {
             self.state.settings.overdue_alert_enabled = v;

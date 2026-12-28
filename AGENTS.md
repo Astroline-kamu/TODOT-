@@ -13,15 +13,15 @@ This document defines the architecture, conventions, and **non-negotiable engine
   - `src/autostart.rs` — Cross-platform login auto-start (`HKCU\...\Run` on Windows, `LaunchAgents` on macOS) (**P0 baseline**).
   - `src/models.rs` — Serde data models (`camelCase` JSON over Tauri IPC).
   - `src/storage.rs` — SQLite WAL database, migrations, incremental CRUD, daily retention (`daily_logs`, `item_events`), draft/attachment storage, daily `.txt` export.
-  - `src/hotkey.rs` — Native global hotkey listener (Win32 `RegisterHotKey`, macOS Carbon `RegisterEventHotKey`, default `Ctrl+Space`).
+  - `src/hotkey.rs` — Native global hotkey listener (Win32 `RegisterHotKey`, macOS Carbon `RegisterEventHotKey`) with two slots: quick input (`Ctrl+Space`) and bringing TODOT up / putting it away (`Ctrl+Shift+Space`).
   - `src/spotlight.rs` — Centered quick-add Spotlight popup (`quick-add` window, solid high-contrast surface, persistent drafts).
   - `src/screen.rs` — macOS only: puts the popup and the reminder on the screen that has keyboard focus, and keeps every window visible on all Spaces and over other apps' full-screen Spaces. Create new floating windows through `screen::build_floating`: macOS decides that at creation time.
   - `src/dock.rs` — Screen-edge auto-snap and smooth retract/hover-expand engine.
   - `src/edge.rs` — macOS only: a docked list tucks into a small mark (`ui/mark.*`, window `edge-mark`) that follows the pointer from screen to screen and opens the list on the screen where it is touched. It replaces the slide-out in `dock.rs`, which would slide onto the neighbouring display. Keep the mark still: tucked away, TODOT should cost almost nothing.
   - `src/alert.rs` — Background overdue watcher and full-screen transparent ink reminder (`alert-overlay` window).
   - `src/clipboard.rs` — Native clipboard reader for screenshots (`PNG`/`CF_DIB`) and copied Explorer/Finder files (`CF_HDROP`/`NSPasteboard`).
-  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `notetext.js` for list editing and per-page undo in the notepad, `notemark.js` for reading Markdown, `noteeditor.js` for drawing it while you type, `vendor/` for CodeMirror 6, `spotlight.*`, `alert.*`).
-  - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js`, `node ui-tests/notetext.test.js` and `node ui-tests/notemark.test.js` from `app/`).
+  - `ui/` — Vanilla HTML/CSS/JS frontend (`index.html`, `styles.css`, `ink.css` / `ink.js` / `ink-live.js` / `ink/` for the ink-wash scene, textures, one-off motion and the always-moving parts, `backend.js`, `app.js`, `timepicker.js`, `quickparse.js`, `keys.js` for the list of customizable shortcuts, their defaults and clash checks (global ids and defaults must match `HotkeySlot`; a new fixed key in the notepad also goes into its `FIXED` table), `notetext.js` for list editing and per-page undo in the notepad, `notemark.js` for reading Markdown, `noteeditor.js` for drawing it while you type, `vendor/` for CodeMirror 6, `spotlight.*`, `alert.*`).
+  - `ui-tests/` — Plain-JS tests for UI logic (`node ui-tests/quickparse.test.js`, `node ui-tests/keys.test.js`, `node ui-tests/notetext.test.js` and `node ui-tests/notemark.test.js` from `app/`).
   - `scripts/vendor-codemirror.py` — Rebuilds `ui/vendor/codemirror.js`, the only third-party code in the UI: pinned npm packages, checksum-verified, joined into one plain script (no bundler, no Node). Never edit the output by hand; change the pinned versions and rerun `python3 -I scripts/vendor-codemirror.py` from `app/`.
 - `prototype/` — Legacy standalone HTML prototype (keep intact as reference; active product work targets `app/`).
 
@@ -35,7 +35,7 @@ All changes MUST uphold these three foundational requirements:
 - Before opening SQLite (`TodoStorage::init()`), registering global hotkeys, or building Tauri windows, `run()` MUST acquire the OS single-instance lock (`instance::acquire_single_instance()`).
 - If another TODOT instance is already running:
   - Signal the existing instance to restore, un-dock (if retracted at a screen edge), show (if hidden in system tray), and focus its `"main"` window.
-  - Exit cleanly (`return`) immediately without touching `todot.db` or competing for `Ctrl+Space`.
+  - Exit cleanly (`return`) immediately without touching `todot.db` or competing for the global shortcuts.
 - The single-instance guard MUST remain alive for the entire lifetime of `app.run(...)`.
 
 ### 2.2 Cross-Platform Login Auto-Start (开机自启动)

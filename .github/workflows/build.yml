@@ -47,6 +47,7 @@ jobs:
           key: ${{ runner.os }}-test-${{ hashFiles('app/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-test-
       - run: node ui-tests/quickparse.test.js
+      - run: node ui-tests/keys.test.js
       - run: node ui-tests/notetext.test.js
       - run: node ui-tests/notemark.test.js
       - run: cargo test --lib --locked
@@ -95,6 +96,7 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-
       - run: node ui-tests/quickparse.test.js
+      - run: node ui-tests/keys.test.js
       - run: node ui-tests/notetext.test.js
       - run: node ui-tests/notemark.test.js
       - run: cargo test --lib --locked
