@@ -7,6 +7,8 @@ mod instance;
 mod models;
 #[cfg(target_os = "macos")]
 mod edge;
+#[cfg(target_os = "windows")]
+mod edge_win;
 #[cfg(target_os = "macos")]
 mod screen;
 mod spotlight;
@@ -124,6 +126,7 @@ mod win_acrylic {
 
     #[link(name = "user32")]
     extern "system" {
+        fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
         fn SetWindowPos(
             hwnd: isize,
             hwnd_insert_after: isize,
@@ -133,6 +136,59 @@ mod win_acrylic {
             cy: i32,
             u_flags: u32,
         ) -> i32;
+        #[cfg(target_pointer_width = "64")]
+        fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+        #[cfg(target_pointer_width = "64")]
+        fn SetWindowLongPtrW(hwnd: isize, n_index: i32, dw_new_long: isize) -> isize;
+        #[cfg(target_pointer_width = "32")]
+        fn GetWindowLongW(hwnd: isize, n_index: i32) -> i32;
+        #[cfg(target_pointer_width = "32")]
+        fn SetWindowLongW(hwnd: isize, n_index: i32, dw_new_long: i32) -> i32;
+    }
+
+    pub fn ensure_shown(hwnd: isize) {
+        const SW_SHOW: i32 = 5;
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+    }
+
+    /// 让主窗口只常驻系统托盘（最小化通知区域面板），绝不在 Windows 任务栏占页签：
+    /// 结合 `WS_EX_TOOLWINDOW` + 清除 `WS_EX_APPWINDOW`，即使反复 hide / show 也不会重新冒出任务栏图标。
+    pub fn set_tool_window_no_taskbar(hwnd: isize) {
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+        const WS_EX_APPWINDOW: isize = 0x0004_0000;
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOMOVE: u32 = 0x0002;
+        const SWP_NOZORDER: u32 = 0x0004;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        const SWP_FRAMECHANGED: u32 = 0x0020;
+
+        unsafe {
+            #[cfg(target_pointer_width = "64")]
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            #[cfg(target_pointer_width = "32")]
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as isize;
+
+            let next = (ex | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+            if next != ex {
+                #[cfg(target_pointer_width = "64")]
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                #[cfg(target_pointer_width = "32")]
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next as i32);
+
+                let _ = SetWindowPos(
+                    hwnd,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
+        }
     }
 
     #[link(name = "kernel32")]
@@ -325,6 +381,33 @@ mod mac_glass {
             }
         }
     }
+}
+
+pub(crate) fn apply_windows_no_taskbar(window: &WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = window.set_skip_taskbar(true);
+        if let Ok(hwnd) = window.hwnd() {
+            win_acrylic::set_tool_window_no_taskbar(hwnd.0 as isize);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window;
+    }
+}
+
+pub(crate) fn show_main_focused(window: &WebviewWindow) {
+    apply_windows_no_taskbar(window);
+    let _ = window.show();
+    let _ = window.unminimize();
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = window.hwnd() {
+        win_acrylic::ensure_shown(hwnd.0 as isize);
+    }
+    apply_windows_no_taskbar(window);
+    hotkey::force_foreground_hwnd(window_hwnd(window));
+    let _ = window.set_focus();
 }
 
 fn apply_spotlight_glass(window: &WebviewWindow, theme: &str) {
@@ -852,6 +935,7 @@ fn update_settings(
     if let Some(enabled) = dock_toggle {
         if !enabled {
             dock::expand_if_retracted(&app);
+            dock::hide_edge_mark(&app);
             dock.set_enabled(false);
             dock::notify_frontend_dock(&window, DockEdge::None, false);
         } else {
@@ -863,6 +947,7 @@ fn update_settings(
         spotlight::sync_spotlight_theme(&app, &next.settings.theme, |w, t| {
             apply_spotlight_glass(w, t);
         });
+        dock::refresh_edge_mark(&app);
     }
 
     apply_all_window_state(&window, Some(&anim), &next.settings, shade_changed);
@@ -1238,7 +1323,14 @@ fn open_spotlight(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn hide_to_tray(window: WebviewWindow) -> Result<(), String> {
+fn hide_to_tray(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if let Some(dock) = app.try_state::<ManagedDock>() {
+        if let Ok(mut g) = dock.inner.lock() {
+            g.retracted = false;
+            g.outside_since = None;
+        }
+    }
+    dock::hide_edge_mark(&app);
     window.hide().map_err(|e| e.to_string())
 }
 
@@ -1457,12 +1549,13 @@ fn toggle_summon(app: &tauri::AppHandle) {
         if shaded {
             set_shaded(false);
         }
-        dock::expand_if_retracted(&app);
-        dock::hold_open(&app);
-        let _ = win.show();
-        let _ = win.unminimize();
-        hotkey::force_foreground_hwnd(window_hwnd(&win));
-        let _ = win.set_focus();
+        if dock.is_retracted() {
+            dock::expand_if_retracted(&app);
+            dock::hold_open(&app);
+        } else {
+            dock::hold_open(&app);
+            show_main_focused(&win);
+        }
         let _ = win.eval("window.__todotSummoned && window.__todotSummoned();");
     });
 }
@@ -1553,8 +1646,7 @@ fn push_state_to_main(app: &tauri::AppHandle, next: &AppStateData) {
             let _ = win.eval(&js);
         }
     }
-    #[cfg(target_os = "macos")]
-    edge::refresh_mark(app, None);
+    dock::refresh_edge_mark(app);
 }
 
 #[tauri::command]
@@ -1685,10 +1777,7 @@ fn alert_open_item(
                 }
             }
         }
-        let _ = win.show();
-        let _ = win.unminimize();
-        hotkey::force_foreground_hwnd(window_hwnd(&win));
-        let _ = win.set_focus();
+        show_main_focused(&win);
         if let Ok(id_json) = serde_json::to_string(&id) {
             let js = format!("window.__todotOpenItem && window.__todotOpenItem({});", id_json);
             let _ = win.eval(&js);
@@ -1800,12 +1889,24 @@ fn toggle_window_visibility(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let is_visible = win.is_visible().unwrap_or(true);
         if is_visible {
+            if let Some(dock) = app.try_state::<ManagedDock>() {
+                if let Ok(mut g) = dock.inner.lock() {
+                    g.retracted = false;
+                    g.outside_since = None;
+                }
+            }
+            dock::hide_edge_mark(app);
             let _ = win.hide();
         } else {
-            dock::expand_if_retracted(app);
-            let _ = win.show();
-            let _ = win.unminimize();
-            let _ = win.set_focus();
+            let was_retracted = app
+                .try_state::<ManagedDock>()
+                .map(|d| d.is_retracted())
+                .unwrap_or(false);
+            if was_retracted {
+                dock::expand_if_retracted(app);
+            } else {
+                show_main_focused(&win);
+            }
         }
     }
 }
@@ -1855,6 +1956,8 @@ pub fn run() {
         .manage(spotlight_state);
     #[cfg(target_os = "macos")]
     let builder = builder.manage(edge::ManagedEdge::default());
+    #[cfg(target_os = "windows")]
+    let builder = builder.manage(edge_win::ManagedEdge::default());
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = builder
@@ -1863,18 +1966,21 @@ pub fn run() {
             single_instance.listen_activations(move || {
                 let h = app_for_activate.clone();
                 let _ = app_for_activate.run_on_main_thread(move || {
-                    dock::expand_if_retracted(&h);
-                    if let Some(win) = h.get_webview_window("main") {
-                        let _ = win.show();
-                        let _ = win.unminimize();
-                        hotkey::force_foreground_hwnd(window_hwnd(&win));
-                        let _ = win.set_focus();
+                    let was_retracted = h
+                        .try_state::<ManagedDock>()
+                        .map(|d| d.is_retracted())
+                        .unwrap_or(false);
+                    if was_retracted {
+                        dock::expand_if_retracted(&h);
+                    } else if let Some(win) = h.get_webview_window("main") {
+                        show_main_focused(&win);
                     }
                 });
             });
             app.manage(single_instance);
 
             if let Some(win) = app.get_webview_window("main") {
+                apply_windows_no_taskbar(&win);
                 #[cfg(target_os = "macos")]
                 {
                     screen::follow_spaces(&win);
@@ -1939,6 +2045,7 @@ pub fn run() {
                         if let Some(dock) = app.try_state::<ManagedDock>() {
                             dock.clear_dock();
                         }
+                        dock::hide_edge_mark(app);
                         if let Some(store) = app.try_state::<ManagedStore>() {
                             if let Ok(mut guard) = store.0.lock() {
                                 guard.save_dock_edge("none");
@@ -1947,8 +2054,7 @@ pub fn run() {
                         if let Some(win) = app.get_webview_window("main") {
                             dock::notify_frontend_dock(&win, DockEdge::None, false);
                             let _ = win.center();
-                            let _ = win.show();
-                            let _ = win.set_focus();
+                            show_main_focused(&win);
                         }
                     }
                     "quit" => {
@@ -2055,10 +2161,19 @@ pub fn run() {
             WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == "main" {
                     api.prevent_close();
+                    if let Some(dock) = window.try_state::<ManagedDock>() {
+                        if let Ok(mut g) = dock.inner.lock() {
+                            g.retracted = false;
+                            g.outside_since = None;
+                        }
+                    }
+                    dock::hide_edge_mark(window.app_handle());
                     let _ = window.hide();
                 } else if window.label() == QUICK_ADD_WINDOW_LABEL {
                     api.prevent_close();
                     spotlight::hide_spotlight_inner(window.app_handle(), false);
+                } else if window.label() == "edge-mark" {
+                    api.prevent_close();
                 } else if window.label() == ALERT_WINDOW_LABEL {
                     if let Some(alert_mgr) = window.try_state::<ManagedAlert>() {
                         if let Ok(mut rt) = alert_mgr.runtime.lock() {

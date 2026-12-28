@@ -22,7 +22,7 @@
         "transparent": true,
         "shadow": true,
         "alwaysOnTop": true,
-        "skipTaskbar": false,
+        "skipTaskbar": true,
         "center": true,
         "acceptFirstMouse": true,
         "dragDropEnabled": false

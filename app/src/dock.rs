@@ -1,21 +1,21 @@
-//! 屏幕边缘自动吸附与滑出/收起引擎（macOS 上换成屏边一道墨痕，见 edge.rs）
-//! - 拖动主窗口靠近左 / 右 / 上屏幕边缘松手后，自动贴边吸附
-//! - 鼠标移开且非编辑态时，平滑滑入屏幕边缘仅保留 10px 极简光学句柄
-//! - 鼠标滑到边缘句柄时，丝滑划出恢复完整窗口；拖离边缘即自动解除吸附
+//! 屏幕边缘自动吸附与滑出/收起引擎
+//! - macOS（`edge.rs`）与 Windows（`edge_win.rs`）均将贴边窗口收成屏边一道墨痕小把手（`edge-mark`），
+//!   多屏下跟随鼠标所在屏幕，悬停 130ms 平滑展开清单
+//! - 其他平台回退为窗口沿边缘滑入滑出
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tauri::WebviewWindow;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use tauri::{Manager, PhysicalPosition};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const SNAP_THRESHOLD_LOGICAL: f64 = 24.0;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const PEEK_WIDTH_LOGICAL: f64 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,8 +51,8 @@ pub struct DockInner {
     pub edge: DockEdge,
     pub retracted: bool,
     pub editing_input: bool,
-    /// macOS 直接问系统鼠标在哪，用不着它
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    /// macOS / Windows 直接问系统鼠标在哪，用不着它
+    #[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(dead_code))]
     pub frontend_hovered: bool,
     pub pending_snap_check: bool,
     pub last_user_move: Instant,
@@ -60,8 +60,8 @@ pub struct DockInner {
     pub outside_since: Option<Instant>,
     /// 刚启动、刚被唤出的一小会儿，先不收
     pub grace_until: Instant,
-    /// 不是用鼠标碰开的，等鼠标进来过一回再谈收起（macOS 的记在 edge.rs）
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    /// 不是用鼠标碰开的，等鼠标进来过一回再谈收起（macOS / Windows 的记在 edge*.rs）
+    #[cfg_attr(any(target_os = "macos", target_os = "windows"), allow(dead_code))]
     pub await_entry: bool,
 }
 
@@ -124,7 +124,7 @@ impl ManagedDock {
             .unwrap_or(false)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn touch_programmatic(&self) {
         if let Ok(mut g) = self.inner.lock() {
             g.last_programmatic_move = Instant::now();
@@ -180,57 +180,12 @@ impl ManagedDock {
     }
 }
 
-#[cfg(target_os = "windows")]
-pub fn monitor_rect_for_window(win: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
-    #[repr(C)]
-    #[derive(Default)]
-    struct RECT {
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
-    }
-
-    #[repr(C)]
-    struct MONITORINFO {
-        cb_size: u32,
-        rc_monitor: RECT,
-        rc_work: RECT,
-        dw_flags: u32,
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
-        fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MONITORINFO) -> i32;
-    }
-
-    if let Ok(hwnd) = win.hwnd() {
-        unsafe {
-            let hmon = MonitorFromWindow(hwnd.0 as isize, 2 /* MONITOR_DEFAULTTONEAREST */);
-            if hmon != 0 {
-                let mut info = MONITORINFO {
-                    cb_size: std::mem::size_of::<MONITORINFO>() as u32,
-                    rc_monitor: RECT::default(),
-                    rc_work: RECT::default(),
-                    dw_flags: 0,
-                };
-                if GetMonitorInfoW(hmon, &mut info) != 0 {
-                    let r = info.rc_monitor;
-                    return Some((r.left, r.top, r.right, r.bottom));
-                }
-            }
-        }
-    }
-    fallback_monitor_rect(win)
-}
-
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn monitor_rect_for_window(win: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
     fallback_monitor_rect(win)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn fallback_monitor_rect(win: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
     let mon = win
         .current_monitor()
@@ -240,31 +195,6 @@ fn fallback_monitor_rect(win: &WebviewWindow) -> Option<(i32, i32, i32, i32)> {
     let p = mon.position();
     let s = mon.size();
     Some((p.x, p.y, p.x + s.width as i32, p.y + s.height as i32))
-}
-
-#[cfg(target_os = "windows")]
-fn cursor_and_lbutton() -> Option<(i32, i32, bool)> {
-    #[repr(C)]
-    #[derive(Default)]
-    struct POINT {
-        x: i32,
-        y: i32,
-    }
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetCursorPos(lp_point: *mut POINT) -> i32;
-        fn GetAsyncKeyState(vkey: i32) -> i16;
-    }
-
-    unsafe {
-        let mut pt = POINT::default();
-        if GetCursorPos(&mut pt) != 0 {
-            let down = (GetAsyncKeyState(0x01 /* VK_LBUTTON */) as u16 & 0x8000) != 0;
-            return Some((pt.x, pt.y, down));
-        }
-    }
-    None
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -281,7 +211,7 @@ pub fn notify_frontend_dock(win: &WebviewWindow, edge: DockEdge, retracted: bool
     let _ = win.eval(&js);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn animate_move_to(
     app: &tauri::AppHandle,
     win: &WebviewWindow,
@@ -359,7 +289,7 @@ fn animate_move_to(
     });
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn target_coords_for_edge(
     edge: DockEdge,
     retracted: bool,
@@ -396,10 +326,18 @@ pub fn expand_if_retracted(app: &tauri::AppHandle) {
     crate::edge::open(app, false);
 }
 
+#[cfg(target_os = "windows")]
+pub fn expand_if_retracted(app: &tauri::AppHandle) {
+    crate::edge_win::open(app, false);
+}
+
 #[cfg(target_os = "macos")]
 pub use crate::edge::{hold_open, spawn_watcher as spawn_dock_watcher, tuck};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub use crate::edge_win::{hold_open, spawn_watcher as spawn_dock_watcher, tuck};
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn hold_open(app: &tauri::AppHandle) {
     if let Some(dock) = app.try_state::<ManagedDock>() {
         dock.hold_open();
@@ -407,19 +345,35 @@ pub fn hold_open(app: &tauri::AppHandle) {
 }
 
 /// 贴着边的收回屏边；没贴边就什么也不做，返回 false
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn tuck(app: &tauri::AppHandle) -> bool {
     slide(app, true)
 }
 
+pub fn refresh_edge_mark(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    crate::edge::refresh_mark(app, None);
+    #[cfg(target_os = "windows")]
+    crate::edge_win::refresh_mark(app, None);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = app;
+}
+
+pub fn hide_edge_mark(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    crate::edge_win::hide_mark(app);
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
 /// 强制将停靠状态下的主窗口展开（例如点击打开明细或关闭吸附开关时）
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn expand_if_retracted(app: &tauri::AppHandle) {
     slide(app, false);
 }
 
 /// 贴着边的主窗口滑进（`away`）或滑出屏边；没贴边、或已经在那头了，返回 false
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn slide(app: &tauri::AppHandle, away: bool) -> bool {
     let Some(win) = app.get_webview_window("main") else {
         return false;
@@ -458,7 +412,7 @@ fn slide(app: &tauri::AppHandle, away: bool) -> bool {
 }
 
 /// 启动后台边缘吸附与悬停划出守护线程
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn spawn_dock_watcher<F>(app: tauri::AppHandle, on_persist_dock: F)
 where
     F: Fn(DockEdge, i32, i32) + Send + Sync + 'static,
