@@ -50,6 +50,7 @@ jobs:
       - run: node ui-tests/keys.test.js
       - run: node ui-tests/notetext.test.js
       - run: node ui-tests/notemark.test.js
+      - run: node ui-tests/notepics.test.js
       - run: node ui-tests/camera.test.js
       - run: cargo test --lib --locked
 
@@ -100,6 +101,7 @@ jobs:
       - run: node ui-tests/keys.test.js
       - run: node ui-tests/notetext.test.js
       - run: node ui-tests/notemark.test.js
+      - run: node ui-tests/notepics.test.js
       - run: node ui-tests/camera.test.js
       - run: cargo test --lib --locked
       - run: rm -rf target/universal-apple-darwin/release/bundle

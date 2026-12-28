@@ -378,6 +378,40 @@ pub struct TagNote {
     pub order: i32,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub images: Vec<NoteImage>,
+}
+
+/// 记事本里摆着的一张图。`line` 是它钉着的那一行（从 0 数），`x`、`dy` 是离那一行左上角多远
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteImage {
+    pub id: String,
+    pub file_name: String,
+    pub name: String,
+    pub mime: String,
+    /// 图自己的大小
+    pub pic_w: i64,
+    pub pic_h: i64,
+    pub line: i64,
+    pub x: f64,
+    pub dy: f64,
+    /// 摆出来多宽，高按比例来
+    pub width: f64,
+    /// 复制成 Markdown 链接时用的地址
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteImagePlace {
+    pub id: String,
+    pub pic_w: i64,
+    pub pic_h: i64,
+    pub line: i64,
+    pub x: f64,
+    pub dy: f64,
+    pub width: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -265,8 +265,18 @@
       return invoke('create_tag_note', { name });
     }
 
-    async updateTagNoteContent(id, content) {
-      return invoke('update_tag_note_content', { id, content });
+    /** 正文和图摆的位置一起存 */
+    async updateTagNoteContent(id, content, images) {
+      return invoke('update_tag_note_content', { id, content, images });
+    }
+
+    async addNoteImage(noteId, image) {
+      return invoke('add_note_image', { noteId, image });
+    }
+
+    /** 贴回来的图：文件还在就给这一页再记一条，不在了返回空 */
+    async adoptNoteImage(noteId, fileName) {
+      return invoke('adopt_note_image', { noteId, fileName });
     }
 
     async renameTagNote(id, name) {
@@ -281,8 +291,8 @@
       return invoke('restore_tag_note', { id });
     }
 
-    async exportTagNoteText(id) {
-      return invoke('export_tag_note_text', { id });
+    async exportTagNoteText(id, content) {
+      return invoke('export_tag_note_text', { id, content });
     }
 
     async hideToTray() {

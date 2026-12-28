@@ -4,7 +4,8 @@
  * 记号平时藏着，光标碰到哪一处，哪一处才露出来：标题、引用看整行，粗体、链接看那几个字，
  * 列表的点和方框看行首，表格和代码围栏看整段。按着鼠标选字时先不变，免得字在手底下跳。
  *
- * 内核是 CodeMirror 6（vendor/）；认 Markdown 在 notemark.js，列表的手感在 notetext.js。
+ * 内核是 CodeMirror 6（vendor/）；认 Markdown 在 notemark.js，列表的手感在 notetext.js，
+ * 摆着的图在 notelayer.js。
  */
 (function (root) {
   'use strict';
@@ -15,6 +16,8 @@
   } = root.CodeMirror;
   const T = root.TodotNoteText;
   const M = root.TodotNoteMark;
+  const P = root.TodotNotePics;
+  const L = root.TodotNoteLayer;
 
   // ---- 状态 ----
 
@@ -312,11 +315,22 @@
 
   // ---- 接到页面上 ----
 
+  /** 每一行从第几个字开始 */
+  function lineStarts(text) {
+    const out = [0];
+    for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) out.push(i + 1);
+    return out;
+  }
+
   /**
    * 返回的东西用起来跟原来的 textarea 差不多：value、selectionStart、focus() 都在。
-   * open(页号, 正文, 位置) 换页；place() 记下眼下的光标和滚动位置，换回来时还给 open。
+   * open(页号, 正文, 图, 位置) 换页；place() 记下眼下的光标和滚动位置，换回来时还给 open。
+   *
+   * pics 管图的几件外头的事：load(图) 取来看、onView(图) 看大图、onMenu(图, 坐标) 右键、
+   * onFiles(文件, 坐标, 贴进来的吗) 收进来几个文件、adopt(文件名) 认领贴回来的图、
+   * copy({ text } 或 { pic }) 放进剪贴板，成了返回 true。
    */
-  function create(host, { onInput, onBlur, onOpen }) {
+  function create(host, { onInput, onBlur, onOpen, pics }) {
     const pages = new Map(); // 每页各记各的撤销
     let history = null;
     let hint = '';
@@ -324,15 +338,56 @@
     let composing = 0;
     let pressed = null; // 按下鼠标之前，光标在哪、在不在写
     const hintBox = new Compartment();
+    const layer = L.create({
+      load: pics.load,
+      onView: pics.onView,
+      onMenu: pics.onMenu,
+      commit: (list, picked) => step({ effects: [L.setPics.of(list), L.setPicked.of(picked)] })
+    });
 
     const read = (state = view.state) => {
       const { from, to } = state.selection.main;
-      return { text: state.doc.toString(), start: from, end: to };
+      return { text: state.doc.toString(), start: from, end: to, pics: state.field(L.field).list };
     };
 
+    /** 自己拼好的一步：发出去，记进撤销 */
+    function step(spec) {
+      const { from, to } = view.state.selection.main;
+      history.caret(from, to);
+      ours = true;
+      view.dispatch(spec);
+      ours = false;
+      history.push(read());
+      return true;
+    }
+
+    /**
+     * 整篇换过之后，图该跟着哪一行。改动是从光标那儿起的：上面的行不动，下面的行跟着增减走。
+     * （照变了的那一截去对不行：回车会把后面的编号全改一遍，那一截就成了一大片）
+     */
+    function carry(next) {
+      const { list } = view.state.field(L.field);
+      const { doc, selection: { main } } = view.state;
+      if (!list.length) return list;
+      const starts = lineStarts(next.text);
+      const more = starts.length - doc.lines;
+      const [a, z] = [doc.lineAt(main.from), doc.lineAt(main.to)];
+      return list.map((p) => {
+        let { number: n } = doc.lineAt(p.pos);
+        if (more && n > z.number) n += more;
+        else if (more > 0 && n === a.number && main.to === a.from && a.length) n += more; // 在行首回车，字和图一起往下
+        else if (more && n > a.number) n = a.number;
+        const pos = starts[Math.max(0, Math.min(n - 1, starts.length - 1))];
+        return pos === p.pos ? p : { ...p, pos };
+      });
+    }
+
     /** 换成 next：只动变了的那一截，外面的记号和滚动位置才稳 */
-    function put(next, scroll = true) {
+    function put(next, scroll = true, gone = []) {
       const old = view.state.doc.toString();
+      let list = next.pics || carry(next).filter((p) => !gone.includes(p.id));
+      const { list: was } = view.state.field(L.field);
+      if (list.length === was.length && list.every((p, i) => p === was[i])) list = was;
       const max = Math.min(old.length, next.text.length);
       let a = 0;
       while (a < max && old[a] === next.text[a]) a += 1;
@@ -342,17 +397,19 @@
       view.dispatch({
         changes: { from: a, to: old.length - b, insert: next.text.slice(a, next.text.length - b) },
         selection: { anchor: next.start, head: next.end },
+        effects: L.setPics.of(list),
         scrollIntoView: scroll
       });
       ours = false;
     }
 
-    function change(next, scroll) {
+    /** next 不带 pics 就让图跟着各自那一行走；gone 是跟着选中的字一起换掉的几张 */
+    function change(next, scroll, gone) {
       if (!next) return false;
       const { from, to } = view.state.selection.main;
       history.caret(from, to);
-      put(next, scroll);
-      history.push(next);
+      put(next, scroll, gone);
+      history.push(read());
       return true;
     }
 
@@ -369,7 +426,7 @@
       const it = T.parse(line.text);
       if (!it || !it.box) return;
       const x = line.from + it.pad + it.inner + 1;
-      change({ ...s, text: s.text.slice(0, x) + (it.box === 'x' ? ' ' : 'x') + s.text.slice(x + 1) }, false);
+      change({ text: s.text.slice(0, x) + (it.box === 'x' ? ' ' : 'x') + s.text.slice(x + 1), start: s.start, end: s.end }, false);
     }
 
     const inCode = (pos) => {
@@ -380,14 +437,160 @@
     function insert(text) {
       const s = read();
       const at = s.start + text.length;
-      return change({ text: s.text.slice(0, s.start) + text + s.text.slice(s.end), start: at, end: at });
+      return change({ text: s.text.slice(0, s.start) + text + s.text.slice(s.end), start: at, end: at }, true, s.start < s.end ? layer.chosen() : []);
+    }
+
+    // ---- 图 ----
+
+    const without = (ids) => layer.list.filter((p) => !ids.includes(p.id));
+    const drop = (ids) => step({ effects: L.setPics.of(without(ids)) });
+    const height = (p) => (p.width * p.picH) / p.picW;
+    const fit = (p) => ({ ...p, width: Math.min(p.width || Infinity, P.firstWidth(p.picW, p.picH, layer.room, Math.max(180, view.scrollDOM.clientHeight * 0.6))) });
+
+    /**
+     * 新图放进来。有坐标就摆在放手的地方，不动正文；没有就排在光标那行下面，
+     * 空出几行给它，光标落到图下面接着写。
+     */
+    function addPics(added, point) {
+      const picked = added.map((p) => p.id);
+      if (point) {
+        const { x, top } = layer.spot(point);
+        const list = added.map(fit).map((p, i) => layer.anchor(p, {
+          x: Math.max(0, Math.min(x - p.width / 2, layer.room - p.width)) + i * 14,
+          top: Math.max(0, top - Math.min(height(p) / 2, 60)) + i * 14,
+          width: p.width
+        }));
+        return step({ effects: [L.setPics.of([...layer.list, ...list]), L.setPicked.of(picked)] });
+      }
+      const { doc, selection } = view.state;
+      const line = doc.lineAt(selection.main.head);
+      const { group } = view.state.field(blockField)[line.number - 1];
+      const last = group ? doc.line(group.to + 1) : line; // 别插进表格和代码中间
+      let text = group || last.text.trim() ? '\n' : '';
+      const list = added.map(fit).map((p) => {
+        const at = last.to + text.length;
+        text += '\n'.repeat(P.rowsFor(height(p), view.defaultLineHeight));
+        return { ...p, at };
+      });
+      return lay({ from: last.to, to: last.to, insert: text }, list, last.to + text.length);
+    }
+
+    /** 改正文，同时把图摆在改完以后的 at 那一行，上面留一点空 */
+    function lay(changes, list, caret) {
+      const { state } = view;
+      const set = state.changes(changes);
+      const doc = set.apply(state.doc);
+      const kept = L.follow(layer.list, set, state.doc, doc);
+      const laid = list.map(({ at, ...p }) => ({ ...p, pos: doc.lineAt(at).from, x: p.x || 0, dy: P.GAP }));
+      return step({ changes: set, selection: { anchor: caret }, effects: L.setPics.of([...kept, ...laid]), scrollIntoView: true });
+    }
+
+    /** 贴回来的字里带着自己复制出去的图：认领得到的摆成图，认不到的留着链接 */
+    async function pasteParts(parts, page) {
+      const rows = [];
+      for (const part of parts) {
+        const found = part.files ? await Promise.all(part.files.map(pics.adopt)) : [];
+        const ok = found.filter(Boolean).map(fit);
+        if (part.files && ok.length === found.length) rows.push({ pics: ok });
+        else rows.push({ text: part.text });
+      }
+      if (api.page !== page) return;
+      const { from, to } = view.state.selection.main;
+      const line = view.state.doc.lineAt(from);
+      const lines = [];
+      const list = [];
+      const offset = () => from + lines.reduce((n, l) => n + l.length + 1, 0);
+      if (rows[0].pics && view.state.sliceDoc(line.from, from).trim()) lines.push('');
+      for (const row of rows) {
+        if (!row.pics) {
+          lines.push(...row.text.split('\n'));
+          continue;
+        }
+        let shelf = []; // 并排放得下的一排
+        const flush = () => {
+          if (!shelf.length) return;
+          list.push(...shelf.map((p) => ({ ...p, at: offset() })));
+          lines.push(...Array(P.rowsFor(Math.max(...shelf.map(height)), view.defaultLineHeight)).fill(''));
+          shelf = [];
+        };
+        for (const p of row.pics) {
+          const end = shelf.length ? shelf[shelf.length - 1].x + shelf[shelf.length - 1].width + 8 : 0;
+          if (end && end + p.width > layer.room) flush();
+          shelf.push({ ...p, x: shelf.length ? end : 0 });
+        }
+        flush();
+      }
+      if (rows[rows.length - 1].pics) lines.push('');
+      const text = lines.join('\n');
+      lay({ from, to, insert: text }, list, from + text.length);
+    }
+
+    /** 选中的里有图：连字带图写成 Markdown */
+    function pickedText(ids) {
+      const { from, to } = view.state.selection.main;
+      return from === to ? P.links(layer.items(ids)) : P.compose(read().text, layer.items(ids), from, to);
+    }
+
+    /** 删掉选中的，字和图都算 */
+    function erase() {
+      const ids = layer.chosen();
+      const { from, to } = view.state.selection.main;
+      if (from === to) return ids.length ? drop(ids) : false;
+      view.dispatch({ changes: { from, to }, selection: { anchor: from }, scrollIntoView: true, userEvent: 'delete.selection' });
+      return true;
+    }
+
+    /** 单独一张图复制的是图本身，不然是 Markdown */
+    async function copy(cut) {
+      const ids = layer.chosen();
+      const { list } = layer;
+      const one = view.state.selection.main.empty && ids.length === 1;
+      const page = api.page;
+      const done = await pics.copy(one ? { pic: list.find((p) => p.id === ids[0]) } : { text: pickedText(ids) });
+      if (done && cut && api.page === page) erase();
+    }
+
+    function clip(e) {
+      if (!e.clipboardData || view.state.selection.main.empty) return false;
+      const ids = layer.chosen();
+      if (!ids.length) return false; // 光有字，内核自己会
+      e.clipboardData.setData('text/plain', pickedText(ids));
+      if (e.type === 'cut') erase();
+      return true;
+    }
+
+    function paste(e) {
+      const data = e.clipboardData;
+      if (!data) return false;
+      const text = data.getData('text/plain');
+      const parts = inCode(view.state.selection.main.from) ? null : P.pull(text);
+      if (parts) {
+        pasteParts(parts, api.page);
+        return true;
+      }
+      const files = [...data.files];
+      if (text.trim() || !(files.length || data.types.includes('Files') || !data.types.length)) return false;
+      pics.onFiles(files, null, true);
+      return true;
+    }
+
+    const carriesFiles = (e) => e.dataTransfer && e.dataTransfer.types.includes('Files');
+    for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
+      host.addEventListener(type, (e) => {
+        if (!carriesFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        host.classList.toggle('is-drop', type === 'dragover' || type === 'dragenter' || (type === 'dragleave' && host.contains(e.relatedTarget)));
+        if (type === 'dragover') e.dataTransfer.dropEffect = 'copy';
+        if (type === 'drop') pics.onFiles([...e.dataTransfer.files], { x: e.clientX, y: e.clientY }, false);
+      }, true);
     }
 
     function enter() {
       const s = read();
       const line = view.state.doc.lineAt(s.start);
       const code = inCode(s.start);
-      if (!code) return change(T.enter(s)) || insert('\n');
+      if (!code) return change(T.enter(s), true, s.start < s.end ? layer.chosen() : []) || insert('\n');
       const pad = /^[ \t]*/.exec(line.text)[0].slice(0, s.start - line.from);
       // 刚敲完 ``` 就回车：顺手把下半边围栏补上，省得后面的字全变成代码
       if (code.open && !code.group.closed && s.start === s.end && s.start === line.to) {
@@ -478,12 +681,25 @@
           if (key === 'e') return change(M.wrap(read(), '`'));
           if (key === 'k') return change(M.link(read()));
           if (key === 'a') {
-            view.dispatch({ selection: { anchor: 0, head: view.state.doc.length }, userEvent: 'select' });
+            view.dispatch({ selection: { anchor: 0, head: view.state.doc.length }, effects: L.setPicked.of(layer.list.map((p) => p.id)), userEvent: 'select' });
+            return true;
+          }
+          // 只点选了图、没选字的时候，系统觉得没东西可复制，不会来问
+          if ((key === 'c' || key === 'x') && layer.picked.length && view.state.selection.main.empty) {
+            copy(key === 'x');
             return true;
           }
         }
       }
       const plain = !mod && !e.altKey;
+      if (layer.picked.length) {
+        if (e.key === 'Backspace' || e.key === 'Delete') return erase();
+        if (e.key === 'Escape') {
+          e.stopPropagation(); // 只是不选了，别把整页关掉
+          view.dispatch({ effects: L.setPicked.of([]) });
+          return true;
+        }
+      }
       if (e.key === 'Enter' && !e.altKey) {
         if (mod) return change(T.check(read())) || true;
         return e.shiftKey ? insert('\n') : enter();
@@ -500,11 +716,13 @@
     function hold() {
       const { from, to } = caretOf(view.state);
       pressed = { selection: view.state.selection, focus: view.hasFocus };
+      host.classList.add('is-sweeping'); // 划过图的时候别让图挡着
       view.dispatch({ effects: setUi.of({ hold: { from, to } }) });
       const free = () => {
         window.removeEventListener('mouseup', free, true);
         window.removeEventListener('dragend', free, true);
         window.removeEventListener('blur', free);
+        host.classList.remove('is-sweeping');
         setTimeout(() => view.dispatch({ effects: setUi.of({ hold: null }) }), 0);
       };
       window.addEventListener('mouseup', free, true);
@@ -551,6 +769,9 @@
         onOpen(link.dataset.url);
         return true;
       },
+      copy: clip,
+      cut: clip,
+      paste,
       compositionstart: () => {
         const { from, to } = view.state.selection.main;
         history.caret(from, to);
@@ -589,7 +810,7 @@
 
     const watch = EditorView.updateListener.of((u) => {
       if (u.state.field(ui).focus !== u.view.hasFocus) setTimeout(syncFocus, 0);
-      if (!u.docChanged) return;
+      if (!u.docChanged && u.startState.field(L.field).list === u.state.field(L.field).list) return;
       if (!ours) {
         const before = u.startState.selection.main;
         const kind = u.transactions.map((tr) => tr.annotation(root.CodeMirror.Transaction.userEvent)).find(Boolean) || '';
@@ -611,11 +832,11 @@
       return node;
     });
 
-    const fresh = (text, spot) => EditorState.create({
+    const fresh = (text, list, spot) => EditorState.create({
       doc: text,
       selection: spot ? { anchor: Math.min(spot.start, text.length), head: Math.min(spot.end, text.length) } : { anchor: text.length },
       extensions: [
-        ui, blockField, live, tables, events, typed, watch,
+        ui, blockField, live, tables, events, typed, watch, layer.setup(list),
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ 'aria-label': '记事本正文', spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
         EditorState.tabSize.of(2),
@@ -624,15 +845,33 @@
       ]
     });
 
-    const view = new EditorView({ parent: host, state: fresh('') });
+    const view = new EditorView({ parent: host, state: fresh('', []) });
     history = new T.History(read());
 
-    return {
+    /** 存的时候记第几行，用的时候记那一行在哪儿 */
+    const toLines = (list) => list.map(({ pos, ...p }) => ({ ...p, line: view.state.doc.lineAt(pos).number - 1 }));
+    const alike = (a, b) => a.length === b.length && a.every((p, i) => ['id', 'line', 'x', 'dy', 'width'].every((k) => p[k] === b[i][k]));
+
+    const api = {
       view,
       page: null,
       get value() {
         return view.state.doc.toString();
       },
+      /** 摆着的图，存起来的样子 */
+      get images() {
+        return toLines(layer.list);
+      },
+      /** 整页的 Markdown，图按位置写成链接 */
+      get markdown() {
+        return P.compose(read().text, layer.items());
+      },
+      /** 正显示的是不是这些 */
+      holds: (content, images) => view.state.doc.toString() === content.replace(/\r\n?/g, '\n') && alike(toLines(layer.list), images),
+      addPics,
+      erase,
+      copy,
+      dropPic: (id) => drop([id]),
       get selectionStart() {
         return view.state.selection.main.from;
       },
@@ -654,17 +893,23 @@
       place() {
         return { start: this.selectionStart, end: this.selectionEnd, scroll: view.scrollSnapshot() };
       },
-      open(page, content, spot) {
+      open(page, content, images, spot) {
         const text = content.replace(/\r\n?/g, '\n');
+        const kept = pages.get(page);
+        const same = Boolean(kept) && kept.now.text === text;
+        const starts = lineStarts(text);
+        let list = images.map(({ line, ...p }) => ({ ...p, pos: starts[Math.max(0, Math.min(line, starts.length - 1))] }));
+        const back = same && kept.now.pics.length === list.length && kept.now.pics.every((p, i) => ['id', 'pos', 'x', 'dy', 'width'].every((k) => p[k] === list[i][k]));
+        if (back) list = kept.now.pics; // 撤销记录认的是同一个数组
         this.page = page;
         composing = 0;
-        view.setState(fresh(text, spot));
+        view.setState(fresh(text, list, spot));
         view.dispatch({ effects: [setUi.of({ focus: view.hasFocus }), spot && spot.scroll ? spot.scroll : EditorView.scrollIntoView(view.state.selection.main.head)] });
-        const kept = pages.get(page);
-        history = kept && kept.now.text === text ? kept : new T.History(read());
+        history = back ? kept : new T.History(read());
         pages.set(page, history);
       }
     };
+    return api;
   }
 
   root.TodotNoteEditor = { create };

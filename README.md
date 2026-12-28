@@ -55,6 +55,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 
 ### Tabbed Tag Notepad, Search, Review & Local-First Data
 - **Tabbed Tag Notepad (`记事`)**: Write Markdown and see it laid out as you type: headings, bold, italics, highlights, lists, tick boxes, quotes, tables, code blocks and links. The marks stay hidden until the caret reaches them, and what gets saved is always the plain Markdown text. Pages sit on horizontal Tag tabs (`Ctrl+N` for a fresh page named after its first line, `+` to name it first, double-click rename, undoable soft-delete, per-page undo history, debounced SQLite auto-save, and snippet-to-todo conversion).
+- **Pictures Anywhere on a Page**: Paste a screenshot, drop image files, or click `插图`. Pictures float over the text: drag them anywhere, resize by a corner, click for the full-screen viewer, right-click to copy, cut or delete, all undoable. Copy or export text and pictures together and each picture becomes a Markdown link at the spot it sits; paste that back into the notepad and it is a picture again.
 - **Daily Retention, Review & Export**:
   - Historical unfinished tasks stay pinned in the top **Carryover** section until closed.
   - **History (`历史`)** view preserves every recorded day with a **7 / 30-day pure-SVG review trend chart** and exports any day on its own.

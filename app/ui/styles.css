@@ -2249,6 +2249,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 
 .notes-editor .cm-content {
   padding: 13px 0 40px;
+  min-height: max(100%, var(--pics-bottom, 0px)); /* 图摆得比字还低，也要卷得到 */
   -webkit-user-select: text;
   user-select: text;
   cursor: text;
@@ -2397,6 +2398,66 @@ html[data-theme="ceramic"] {
 .nm-table :is(th, td) { min-width: 34px; padding: 3px 9px; border: 1px solid var(--border-strong); text-align: left; vertical-align: top; cursor: text; }
 .nm-table th { background: var(--note-wash); font-weight: 700; }
 
+/* ---------- 记事本里摆着的图（notelayer.js 画的） ---------- */
+.notes-editor.has-pics .nm-hint { display: none; }
+.notes-editor.has-picked .cm-cursorLayer { visibility: hidden; }
+.notes-editor.is-drop { box-shadow: inset 0 0 0 1.5px var(--accent); }
+
+.note-pics { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2; }
+.note-pic {
+  position: absolute;
+  cursor: zoom-in;
+  touch-action: none;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--border-strong);
+  transition: opacity 0.18s;
+}
+.note-pic img { display: block; width: 100%; height: 100%; border-radius: inherit; }
+.note-pic.is-over { opacity: 0.28; }
+.note-pic.is-live { cursor: grabbing; opacity: 0.86; }
+.note-pic.is-on { box-shadow: 0 0 0 2px var(--accent); }
+.note-pic.is-on::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--note-pick);
+  pointer-events: none;
+}
+.note-pic.is-one::after { background: none; }
+.is-sweeping .note-pic { pointer-events: none; }
+
+.note-pic.is-lost { background: var(--note-wash); }
+.note-pic.is-lost img { visibility: hidden; }
+.note-pic.is-lost::before {
+  content: attr(data-name);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  overflow: hidden;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+/* 四个角：看得见的小，抓得住的大 */
+.note-pic-grip { position: absolute; z-index: 1; width: 18px; height: 18px; opacity: 0; }
+.note-pic-grip::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.note-pic-grip.is-nw { left: -9px; top: -9px; cursor: nwse-resize; }
+.note-pic-grip.is-se { right: -9px; bottom: -9px; cursor: nwse-resize; }
+.note-pic-grip.is-ne { right: -9px; top: -9px; cursor: nesw-resize; }
+.note-pic-grip.is-sw { left: -9px; bottom: -9px; cursor: nesw-resize; }
+.note-pic:hover .note-pic-grip, .note-pic.is-one .note-pic-grip { opacity: 1; }
+
 .notes-footer {
   height: 32px;
   padding: 0 12px;
@@ -2413,6 +2474,7 @@ html[data-theme="ceramic"] {
 .notes-footer .footer-btn:hover { background: var(--accent-soft); color: var(--accent); }
 
 .notes-status {
+  flex: 1;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-muted);
@@ -2960,6 +3022,7 @@ html[data-theme="ceramic"] {
   font-weight: 400;
   color: var(--text);
 }
+.export-menu.is-short { width: 92px; }
 .export-menu span { display: block; margin-top: 1px; font-size: 12px; color: var(--text-muted); }
 
 .undo-bar {

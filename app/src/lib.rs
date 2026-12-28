@@ -37,7 +37,7 @@ use crate::hotkey::{
 };
 use crate::models::{
     AlertPayload, AlertTaskItem, AppSettings, AppStateData, BackupResult, ClipboardStagedItem,
-    HotkeyStatuses, HotkeyUpdateResult, PendingAttachmentInput, QuickDraft, ReviewAnalytics,
+    HotkeyStatuses, HotkeyUpdateResult, NoteImage, NoteImagePlace, PendingAttachmentInput, QuickDraft, ReviewAnalytics,
     StorageInfo, SwitchDirResult, TagNotesPayload, UndoResult, UpdateItemPatch,
     UpdateSettingsPatch,
 };
@@ -1645,9 +1645,30 @@ fn update_tag_note_content(
     store: State<'_, ManagedStore>,
     id: String,
     content: String,
+    images: Option<Vec<NoteImagePlace>>,
 ) -> Result<String, String> {
     let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-    guard.update_tag_note_content(&id, content)
+    guard.update_tag_note(&id, content, images)
+}
+
+#[tauri::command]
+async fn add_note_image(
+    store: State<'_, ManagedStore>,
+    note_id: String,
+    image: PendingAttachmentInput,
+) -> Result<NoteImage, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.add_note_image(&note_id, &image)
+}
+
+#[tauri::command]
+fn adopt_note_image(
+    store: State<'_, ManagedStore>,
+    note_id: String,
+    file_name: String,
+) -> Result<Option<NoteImage>, String> {
+    let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
+    guard.adopt_note_image(&note_id, &file_name)
 }
 
 #[tauri::command]
@@ -1683,6 +1704,8 @@ async fn export_tag_note_text(
     app: tauri::AppHandle,
     store: State<'_, ManagedStore>,
     id: String,
+    // 界面排好的正文：图已经按位置写成链接了
+    content: String,
 ) -> Result<Option<String>, String> {
     let (note, default_dir) = {
         let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
@@ -1709,7 +1732,7 @@ async fn export_tag_note_text(
         "# {}\n更新于：{}\n========================================\n\n{}",
         note.name,
         note.updated_at.replace('T', " "),
-        note.content
+        content
     );
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -2701,6 +2724,8 @@ pub fn run() {
             set_active_tag_note,
             create_tag_note,
             update_tag_note_content,
+            add_note_image,
+            adopt_note_image,
             rename_tag_note,
             delete_tag_note,
             restore_tag_note,

@@ -9,11 +9,13 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod note_images;
+
 use crate::clipboard::{guess_mime_from_ext, is_image_mime_or_ext};
 use crate::models::{
     AppSettings, AppStateData, BackupResult, DailySummary, DraftAttachment, FileAttachment,
     ImageAttachment, PendingAttachmentInput, QuickDraft, ReviewAnalytics, ReviewDayPoint,
-    StorageInfo, SwitchDirResult, TagNote, TagNotesPayload, TodoItem, UndoResult, UpdateItemPatch,
+    NoteImagePlace, StorageInfo, SwitchDirResult, TagNote, TagNotesPayload, TodoItem, UndoResult, UpdateItemPatch,
     UpdateSettingsPatch,
 };
 
@@ -434,6 +436,8 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
         ",
     )
     .map_err(|e| format!("初始化 SQLite 表结构失败: {}", e))?;
+    conn.execute_batch(note_images::SCHEMA)
+        .map_err(|e| format!("初始化记事本图片表失败: {}", e))?;
 
     for (col, ddl) in [
         (
@@ -1020,6 +1024,35 @@ fn ensure_subfolders(dir: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> 
     Ok((imgs, files, drafts))
 }
 
+/// 把一个附件写到 `dst`：给了路径就直接复制，不然解开 dataUrl。返回它的类型和大小
+fn write_attachment(input: &PendingAttachmentInput, dst: &Path) -> Result<(String, u64), String> {
+    let mut mime = input.mime.trim().to_string();
+    if let Some(ref src_str) = input.source_path {
+        let src = Path::new(src_str);
+        if !src.is_file() {
+            return Err(format!("源文件不存在: {}", src_str));
+        }
+        let size = fs::copy(src, dst).map_err(|e| format!("复制附件文件失败: {}", e))?;
+        return Ok((mime, size));
+    }
+    let Some(ref data_url) = input.data_url else {
+        return Err("缺少附件源路径或数据".to_string());
+    };
+    let (header, b64) = data_url
+        .split_once(',')
+        .ok_or_else(|| "无效的附件数据格式".to_string())?;
+    if let Some(m) = header.strip_prefix("data:").and_then(|s| s.split(';').next()) {
+        if !m.is_empty() {
+            mime = m.to_string();
+        }
+    }
+    let bytes = BASE64
+        .decode(b64.trim())
+        .map_err(|e| format!("附件解码失败: {}", e))?;
+    fs::write(dst, &bytes).map_err(|e| format!("写入附件文件失败: {}", e))?;
+    Ok((mime, bytes.len() as u64))
+}
+
 impl TodoStorage {
     pub fn init() -> Result<Self, String> {
         let bootstrap_file = bootstrap_config_path();
@@ -1058,6 +1091,7 @@ impl TodoStorage {
             last_backup_dir: None,
         };
         storage.cleanup_orphan_attachments();
+        storage.sweep_note_images();
         Ok(storage)
     }
 
@@ -1191,10 +1225,10 @@ impl TodoStorage {
         if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
             return Err("非法附件文件名".to_string());
         }
-        let base = if kind == "image" {
-            &self.images_dir
-        } else {
-            &self.files_dir
+        let base = match kind {
+            "image" => self.images_dir.clone(),
+            "note-image" => self.note_images_dir(),
+            _ => self.files_dir.clone(),
         };
         let p = base.join(file_name);
         if !p.exists() {
@@ -1206,7 +1240,11 @@ impl TodoStorage {
     pub fn get_storage_info(&self) -> StorageInfo {
         let def = default_data_dir();
         let db_size_bytes = fs::metadata(&self.db_file).map(|m| m.len()).unwrap_or(0);
-        let image_count: usize = self.state.items.iter().map(|i| i.images.len()).sum();
+        let in_notes: usize = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM note_images WHERE deleted_at = ''", [], |row| row.get(0))
+            .unwrap_or(0);
+        let image_count = in_notes + self.state.items.iter().map(|i| i.images.len()).sum::<usize>();
         let file_count: usize = self.state.items.iter().map(|i| i.files.len()).sum();
         let total_events: i64 = self
             .conn
@@ -1332,6 +1370,7 @@ impl TodoStorage {
                     }
                 }
             }
+            self.copy_note_images(&new_conn, &target_dir)?;
             if let Ok(active_tag) = self.conn.query_row(
                 "SELECT value FROM settings WHERE key = 'activeNoteTagId'",
                 [],
@@ -1418,9 +1457,11 @@ impl TodoStorage {
         let dst_images = backup_dir.join("images");
         let dst_files = backup_dir.join("files");
         let dst_drafts = backup_dir.join("drafts");
+        let dst_note_images = note_images::dir_in(&backup_dir);
         fs::create_dir_all(&dst_images).map_err(|e| format!("创建备份目录失败: {}", e))?;
         fs::create_dir_all(&dst_files).map_err(|e| format!("创建备份目录失败: {}", e))?;
         fs::create_dir_all(&dst_drafts).map_err(|e| format!("创建备份目录失败: {}", e))?;
+        fs::create_dir_all(&dst_note_images).map_err(|e| format!("创建备份目录失败: {}", e))?;
 
         // 先将 WAL 刷盘，优先使用 SQLite 原生 VACUUM INTO 导出干净一致的独立库文件
         self.checkpoint_and_flush();
@@ -1455,7 +1496,9 @@ impl TodoStorage {
             Ok((count, bytes))
         };
 
-        let (image_count, image_bytes) = copy_flat_dir(&self.images_dir, &dst_images)?;
+        let (item_images, item_image_bytes) = copy_flat_dir(&self.images_dir, &dst_images)?;
+        let (note_images, note_image_bytes) = copy_flat_dir(&self.note_images_dir(), &dst_note_images)?;
+        let (image_count, image_bytes) = (item_images + note_images, item_image_bytes + note_image_bytes);
         let (file_count, file_bytes) = copy_flat_dir(&self.files_dir, &dst_files)?;
         let (draft_count, draft_bytes) = copy_flat_dir(&self.drafts_dir, &dst_drafts)?;
         let created_at = now_local_str();
@@ -1524,29 +1567,10 @@ impl TodoStorage {
             self.files_dir.join(&file_name)
         };
 
-        let size_bytes: u64 = if let Some(ref src_str) = input.source_path {
-            let src = Path::new(src_str);
-            if !src.is_file() {
-                return Err(format!("源文件不存在: {}", src_str));
-            }
-            fs::copy(src, &dst_path).map_err(|e| format!("复制附件文件失败: {}", e))?
-        } else if let Some(ref data_url) = input.data_url {
-            let (header, b64) = data_url
-                .split_once(',')
-                .ok_or_else(|| "无效的附件数据格式".to_string())?;
-            if let Some(m) = header.strip_prefix("data:").and_then(|s| s.split(';').next()) {
-                if !m.is_empty() {
-                    mime = m.to_string();
-                }
-            }
-            let bytes = BASE64
-                .decode(b64.trim())
-                .map_err(|e| format!("附件解码失败: {}", e))?;
-            fs::write(&dst_path, &bytes).map_err(|e| format!("写入附件文件失败: {}", e))?;
-            bytes.len() as u64
-        } else {
-            return Err("缺少附件源路径或数据".to_string());
-        };
+        let (written_mime, size_bytes) = write_attachment(input, &dst_path)?;
+        if !written_mime.is_empty() {
+            mime = written_mime;
+        }
 
         if is_img {
             Ok((
@@ -2570,12 +2594,15 @@ impl TodoStorage {
                     order: row.get(3)?,
                     created_at: row.get(4)?,
                     updated_at: row.get(5)?,
+                    images: Vec::new(),
                 })
             })
             .map_err(|e| e.to_string())?;
         let mut notes = Vec::new();
         for r in rows {
-            notes.push(r.map_err(|e| e.to_string())?);
+            let mut note = r.map_err(|e| e.to_string())?;
+            note.images = self.images_of_note(&note.id).map_err(|e| e.to_string())?;
+            notes.push(note);
         }
         Ok(notes)
     }
@@ -2645,14 +2672,26 @@ impl TodoStorage {
         self.build_tag_notes_payload(Some(&id))
     }
 
-    pub fn update_tag_note_content(&self, id: &str, content: String) -> Result<String, String> {
+    /// 正文和图摆的位置一起存：图记的是第几行，两样分开存会对不上。`images` 不给就不动图
+    pub fn update_tag_note(
+        &self,
+        id: &str,
+        content: String,
+        images: Option<Vec<NoteImagePlace>>,
+    ) -> Result<String, String> {
         let now_str = now_local_str();
-        self.conn
-            .execute(
+        let save = || -> rusqlite::Result<()> {
+            let tx = self.conn.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE tag_notes SET content = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at = ''",
                 params![content, now_str, id],
-            )
-            .map_err(|e| format!("保存记事内容失败: {}", e))?;
+            )?;
+            if let Some(places) = &images {
+                note_images::place(&tx, id, places)?;
+            }
+            tx.commit()
+        };
+        save().map_err(|e| format!("保存记事内容失败: {}", e))?;
         Ok(now_str)
     }
 
@@ -2719,6 +2758,7 @@ impl TodoStorage {
                         order: row.get(3)?,
                         created_at: row.get(4)?,
                         updated_at: row.get(5)?,
+                        images: self.images_of_note(id)?,
                     })
                 },
             )
@@ -2944,7 +2984,7 @@ mod export_tests {
         let new_id_str = created.active_id.clone();
         assert_eq!(created.notes.iter().find(|n| n.id == new_id_str).unwrap().name, "私有化");
 
-        storage.update_tag_note_content(&new_id_str, "第一行\n第二行".to_string()).unwrap();
+        storage.update_tag_note(&new_id_str, "第一行\n第二行".to_string(), None).unwrap();
         let after_edit = storage.get_tag_note_by_id(&new_id_str).unwrap();
         assert_eq!(after_edit.content, "第一行\n第二行");
 

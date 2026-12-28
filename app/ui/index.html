@@ -363,6 +363,8 @@
 
       <footer class="notes-footer">
         <span class="notes-status" id="notesStatusText">0 字 · 1 行</span>
+        <button type="button" class="footer-btn" id="btnNotePic" title="放一张图进来。直接粘贴、把图拖进来也行">插图</button>
+        <input type="file" id="notePicInput" accept="image/*" multiple class="hidden" />
         <button type="button" class="footer-btn" id="btnNoteToTodo" title="把选中的字（或光标所在行）转成一条待办">转待办</button>
       </footer>
     </section>
@@ -565,8 +567,16 @@
 
     <!-- 按“导出”弹出来的两选一，几处共用 -->
     <div class="export-menu hidden" id="exportMenu" role="menu" aria-label="导出到">
-      <button type="button" role="menuitem" data-export="copy"><b>剪贴板</b><span>直接去别处粘贴</span></button>
-      <button type="button" role="menuitem" data-export="save"><b>文件夹</b><span>存成文件，自己挑地方</span></button>
+      <button type="button" role="menuitem" data-pick="copy"><b>剪贴板</b><span>直接去别处粘贴</span></button>
+      <button type="button" role="menuitem" data-pick="save"><b>文件夹</b><span>存成文件，自己挑地方</span></button>
+    </div>
+
+    <!-- 记事本里的图，右键 -->
+    <div class="export-menu is-short hidden" id="picMenu" role="menu" aria-label="这张图">
+      <button type="button" role="menuitem" data-pick="view"><b>看大图</b></button>
+      <button type="button" role="menuitem" data-pick="copy"><b>复制</b></button>
+      <button type="button" role="menuitem" data-pick="cut"><b>剪切</b></button>
+      <button type="button" role="menuitem" data-pick="drop"><b>删除</b></button>
     </div>
 
     <!-- 轻量撤销条 -->
@@ -583,6 +593,8 @@
   <script defer src="vendor/codemirror.js"></script>
   <script defer src="notetext.js"></script>
   <script defer src="notemark.js"></script>
+  <script defer src="notepics.js"></script>
+  <script defer src="notelayer.js"></script>
   <script defer src="noteeditor.js"></script>
   <script defer src="ink.js"></script>
   <script defer src="ink-live.js"></script>

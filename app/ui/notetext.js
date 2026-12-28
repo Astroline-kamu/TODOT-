@@ -274,7 +274,7 @@
 
   /**
    * 一页的撤销记录。浏览器自带的那份是整个窗口共用的：换了页再按撤销，
-   * 会把上一页的字塞进这一页，所以每页自己记一份。
+   * 会把上一页的字塞进这一页，所以每页自己记一份。摆着的图（pics）没动过就一直是同一个数组。
    */
   class History {
     constructor(state) {
@@ -286,7 +286,7 @@
 
     /** group 相同且隔得不久的连着算一步；传 null 就单独成一步 */
     push(state, group = null, at = 0) {
-      if (state.text === this.now.text) {
+      if (state.text === this.now.text && state.pics === this.now.pics) {
         this.now = state;
         return;
       }

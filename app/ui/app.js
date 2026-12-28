@@ -115,6 +115,9 @@
     notesView: $('notesView'),
     btnNotesBack: $('btnNotesBack'),
     btnNoteExport: $('btnNoteExport'),
+    btnNotePic: $('btnNotePic'),
+    notePicInput: $('notePicInput'),
+    picMenu: $('picMenu'),
     notesTagStrip: $('notesTagStrip'),
     notesNewTagWrap: $('notesNewTagWrap'),
     notesNewTagInput: $('notesNewTagInput'),
@@ -524,6 +527,16 @@
       }
     }
     await ingestPreparedAttachments(prepared, targetMode);
+  }
+
+  /** 剪贴板里的截图和文件：系统给得出原件就用系统的，给不出返回空，用网页拿到的 */
+  async function nativeClipboardItems(webFiles) {
+    if (!store.isNative()) return [];
+    let items = [];
+    try {
+      items = (await store.readClipboardAttachments()) || [];
+    } catch (_err) { /* 读不出来就当没有 */ }
+    return !webFiles.length || items.some((it) => it.sourcePath || it.mime === 'image/png') ? items : [];
   }
 
   async function pasteFromNativeClipboard(targetMode = 'auto') {
@@ -1628,8 +1641,10 @@
 
   function updateNotesStatus(savingState = '') {
     const text = el.notesEditor.value || '';
-    const chars = text.length;
-    const lines = text ? text.split('\n').length : 1;
+    const chars = text.replace(/\n/g, '').length;
+    const pics = el.notesEditor.images.length;
+    // 有图的时候不数行：给图腾的空行也会算进去
+    const size = pics ? `${pics} 图` : `${text ? text.split('\n').length : 1} 行`;
     const cur = getActiveTagNote();
     let suffix = '';
     if (savingState === 'saving') {
@@ -1638,7 +1653,7 @@
       const hm = cur.updatedAt.split('T')[1] || '';
       if (hm) suffix = ` · 已保存 ${hm}`;
     }
-    el.notesStatusText.textContent = `${chars} 字 · ${lines} 行${suffix}`;
+    el.notesStatusText.textContent = `${chars} 字 · ${size}${suffix}`;
   }
 
   async function flushActiveNoteNow() {
@@ -1649,12 +1664,14 @@
     if (!noteDirty || !activeNoteTagId) return;
     const targetId = activeNoteTagId;
     const content = el.notesEditor.value || '';
+    const { images } = el.notesEditor;
     noteDirty = false;
     try {
-      const updatedAt = await store.updateTagNoteContent(targetId, content);
+      const updatedAt = await store.updateTagNoteContent(targetId, content, images);
       const item = tagNotes.find((n) => n.id === targetId);
       if (item) {
         item.content = content;
+        item.images = images;
         if (updatedAt) item.updatedAt = updatedAt;
       }
       if (notesOpen && activeNoteTagId === targetId) {
@@ -1666,7 +1683,10 @@
   function scheduleNoteSave() {
     noteDirty = true;
     const cur = getActiveTagNote();
-    if (cur) cur.content = el.notesEditor.value || '';
+    if (cur) {
+      cur.content = el.notesEditor.value || '';
+      cur.images = el.notesEditor.images;
+    }
     updateNotesStatus('saving');
     if (noteSaveTimer) clearTimeout(noteSaveTimer);
     noteSaveTimer = setTimeout(() => {
@@ -1719,8 +1739,9 @@
     }
 
     const activeContent = cur ? cur.content || '' : '';
-    if (el.notesEditor.page !== activeNoteTagId || (!el.notesEditor.focused && el.notesEditor.value !== activeContent.replace(/\r\n?/g, '\n'))) {
-      el.notesEditor.open(activeNoteTagId, activeContent, noteCarets.get(activeNoteTagId));
+    const activeImages = (cur && cur.images) || [];
+    if (el.notesEditor.page !== activeNoteTagId || (!el.notesEditor.focused && !el.notesEditor.holds(activeContent, activeImages))) {
+      el.notesEditor.open(activeNoteTagId, activeContent, activeImages, noteCarets.get(activeNoteTagId));
     }
     const keys = K.current(state.settings);
     const withKey = (text, combo) => (combo ? `${text} (${keyLabel(combo)})` : text);
@@ -1732,6 +1753,7 @@
       '# 标题　**重点**　==标亮==',
       '- 列表　1. 编号　- [ ] 打勾',
       '> 引用　[字](网址)　``` 代码',
+      '图片直接粘贴、拖进来，想放哪儿放哪儿',
       '',
       keys.newNote ? `${keyLabel(keys.newNote)} 新的一页，名字取自第一行` : '新的一页，名字取自第一行'
     ].join('\n');
@@ -1744,6 +1766,84 @@
     }
     if (focusEditor && !renamingTagId) {
       requestAnimationFrame(() => el.notesEditor.focus());
+    }
+  }
+
+  // ---- 记事本里的图 ----
+
+  function viewNotePic(pic) {
+    const { fileName, name, mime } = pic;
+    store.viewImage({ kind: 'note-image', fileName, name, mime }, () => {
+      el.notesEditor.dropPic(pic.id);
+      showUndo(`图删掉了，按 ${keyLabel('Mod+Z')} 找回来`, false);
+    }).catch(() => showUndo('打不开看图窗口', false));
+  }
+
+  async function decodePic(src) {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    return img;
+  }
+
+  /** 画成 PNG：剪贴板只认它，截图里的 BMP 也换成它再存 */
+  async function onCanvas(src) {
+    const img = await decodePic(src);
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 300;
+    canvas.height = img.naturalHeight || 300;
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  /** 收进来几个文件：存好，量好大小，摆到页上。native 为真时先问系统要原件 */
+  async function addNotePics(files, point, native) {
+    const page = activeNoteTagId;
+    let found = native ? await nativeClipboardItems(files) : [];
+    if (!found.length) {
+      found = await Promise.all(files.map(async (f) => ({
+        kind: isImageFileObj(f) ? 'image' : 'file',
+        name: f.name,
+        mime: f.type,
+        dataUrl: isImageFileObj(f) ? await readFileAsDataUrl(f) : null
+      })));
+    }
+    const images = found.filter((f) => f.kind === 'image');
+    const added = [];
+    for (const image of images) {
+      try {
+        const item = { ...image };
+        if (item.mime === 'image/bmp' && item.dataUrl) {
+          item.dataUrl = (await onCanvas(item.dataUrl)).toDataURL('image/png');
+          item.mime = 'image/png';
+          item.name = item.name.replace(/\.bmp$/i, '.png');
+        }
+        const pic = await store.addNoteImage(page, toBackendPayload(item));
+        const img = await decodePic(await store.readImage({ ...pic, kind: 'note-image' }));
+        added.push({ ...pic, picW: img.naturalWidth || 300, picH: img.naturalHeight || 300 });
+      } catch (_err) { /* 打不开的，下面一起说 */ }
+    }
+    if (page !== activeNoteTagId || !notesOpen) {
+      if (added.length) showUndo('刚才换了页，图没放进去，再来一次', false);
+      return;
+    }
+    if (added.length) el.notesEditor.addPics(added, point);
+    if (added.length < images.length) showUndo('有图打不开，没放进来', false);
+    else if (images.length < found.length) showUndo('记事本里只能放图片', false);
+  }
+
+  /** 单独一张图放的是图本身，不然是 Markdown 文字 */
+  async function copyFromNote({ pic, text }) {
+    try {
+      const item = pic
+        ? { 'image/png': store.readImage({ ...pic, kind: 'note-image' }).then(onCanvas).then((c) => new Promise((ok) => { c.toBlob(ok, 'image/png'); })) }
+        : { 'text/plain': Promise.resolve(new Blob([text], { type: 'text/plain' })) };
+      await navigator.clipboard.write([new ClipboardItem(item)]);
+      showUndo(pic ? '图片已复制' : '已复制', false);
+      return true;
+    } catch (_err) {
+      showUndo('没能放进剪贴板', false);
+      return false;
     }
   }
 
@@ -1804,7 +1904,7 @@
       if (!notesOpen) await openNotes();
       await leaveNotePage();
       const cur = getActiveTagNote();
-      if (!cur || !UNNAMED_NOTE.test(cur.name) || (cur.content || '').trim()) {
+      if (!cur || !UNNAMED_NOTE.test(cur.name) || (cur.content || '').trim() || (cur.images || []).length) {
         const taken = new Set(tagNotes.map((n) => n.name));
         let n = 1;
         while (taken.has(`新记 ${n}`)) n += 1;
@@ -2111,50 +2211,54 @@
     const copyDay = (date) => exportToClipboard(store.getDailyExportText(date));
     const saveDay = (date) => exportToFile(() => store.exportDailyText(date));
 
-    let exportChoice = null; // 菜单开着时：{ anchor, copy, save }
-    const closeExportMenu = () => {
-      exportChoice = null;
-      el.exportMenu.classList.add('hidden');
+    // 小菜单：导出、图片右键共用。开着时是 { menu, anchor, back, 各项做什么 }
+    let picking = null;
+    const closeMenu = () => {
+      if (picking) picking.menu.classList.add('hidden');
+      picking = null;
     };
-    function toggleExportMenu(anchor, actions) {
-      if (exportChoice) {
-        closeExportMenu();
-        return;
-      }
-      exportChoice = { anchor, ...actions };
-      const menu = el.exportMenu;
+    /** at 是贴着谁弹（按钮的框，或者鼠标点的那一下）；actions 的名字对着按钮上的 data-pick */
+    function openMenu(menu, at, back, actions, anchor = null) {
+      closeMenu();
+      picking = { menu, anchor, back, actions };
       menu.classList.remove('hidden');
       const box = menu.offsetParent.getBoundingClientRect();
-      const at = anchor.getBoundingClientRect();
-      const up = at.top - box.top > box.height / 2; // 按钮在下半截就往上弹
+      const up = at.top - box.top > box.height / 2; // 在下半截就往上弹
       menu.style.top = `${up ? at.top - box.top - menu.offsetHeight - 6 : at.bottom - box.top + 6}px`;
       menu.style.left = `${Math.max(8, Math.min(at.right - box.left, box.width - 8) - menu.offsetWidth)}px`;
       menu.querySelector('button').focus({ preventScroll: true });
     }
+    function toggleExportMenu(anchor, actions) {
+      if (picking && picking.anchor === anchor) closeMenu();
+      else openMenu(el.exportMenu, anchor.getBoundingClientRect(), anchor, actions, anchor);
+    }
 
-    el.exportMenu.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-export]');
-      if (!btn || !exportChoice) return;
-      const run = exportChoice[btn.dataset.export];
-      closeExportMenu();
-      run();
-    });
-    el.exportMenu.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        const { anchor } = exportChoice;
-        closeExportMenu();
-        anchor.focus();
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        const other = [...el.exportMenu.children].find((b) => b !== document.activeElement);
-        other.focus();
-      } else return;
-      e.preventDefault();
-      e.stopPropagation(); // 只收菜单，别连整页一起关了
-    });
+    for (const menu of [el.exportMenu, el.picMenu]) {
+      menu.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-pick]');
+        if (!btn || !picking) return;
+        const run = picking.actions[btn.dataset.pick];
+        closeMenu();
+        run();
+      });
+      menu.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          const { back } = picking;
+          closeMenu();
+          back.focus();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          const all = [...menu.children];
+          const to = all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1);
+          all[(to + all.length) % all.length].focus();
+        } else return;
+        e.preventDefault();
+        e.stopPropagation(); // 只收菜单，别连整页一起关了
+      });
+    }
     document.addEventListener('mousedown', (e) => {
-      if (exportChoice && !el.exportMenu.contains(e.target) && !exportChoice.anchor.contains(e.target)) closeExportMenu();
+      if (picking && !picking.menu.contains(e.target) && !(picking.anchor && picking.anchor.contains(e.target))) closeMenu();
     }, true);
-    window.addEventListener('blur', closeExportMenu);
+    window.addEventListener('blur', closeMenu);
 
     el.btnOpenNotes.addEventListener('click', openNotes);
     el.btnNotesBack.addEventListener('click', closeNotes);
@@ -2309,18 +2413,41 @@
         } catch (err) {
           showUndo(String(err.message || err || '打不开这个链接'), false);
         }
+      },
+      pics: {
+        load: (pic) => store.readImage({ ...pic, kind: 'note-image' }),
+        onView: viewNotePic,
+        onMenu: (pic, { x, y }) => openMenu(el.picMenu, { top: y, bottom: y, right: x + 96 }, el.notesEditor, {
+          view: () => viewNotePic(pic),
+          copy: () => el.notesEditor.copy(false),
+          cut: () => el.notesEditor.copy(true),
+          drop: () => {
+            el.notesEditor.erase();
+            el.notesEditor.focus();
+          }
+        }),
+        onFiles: addNotePics,
+        adopt: (fileName) => store.adoptNoteImage(activeNoteTagId, fileName),
+        copy: copyFromNote
       }
+    });
+    el.btnNotePic.addEventListener('click', () => el.notePicInput.click());
+    el.notePicInput.addEventListener('change', async () => {
+      const files = [...el.notePicInput.files];
+      el.notePicInput.value = '';
+      await addNotePics(files, null, false);
+      el.notesEditor.focus();
     });
 
     el.btnNoteExport.addEventListener('click', () => toggleExportMenu(el.btnNoteExport, {
       copy: () => {
-        const text = el.notesEditor.value;
+        const text = el.notesEditor.markdown;
         if (text.trim()) exportToClipboard(text);
         else showUndo('这一页还没有内容', false);
       },
       save: () => exportToFile(async () => {
         await flushActiveNoteNow();
-        return store.exportTagNoteText(activeNoteTagId);
+        return store.exportTagNoteText(activeNoteTagId, el.notesEditor.markdown);
       })
     }));
 
@@ -2924,30 +3051,13 @@
 
       if (store.isNative()) {
         e.preventDefault();
-        let nativeItems = [];
-        try {
-          nativeItems = (await store.readClipboardAttachments()) || [];
-        } catch (_err) {
-          nativeItems = [];
-        }
-
-        // 优先走原生文件零拷贝（支持多选文件 / 大文件）或原生 PNG 截图
-        const preferNative =
-          nativeItems.length > 0 &&
-          (nativeItems.some((it) => Boolean(it.sourcePath)) ||
-            nativeItems.some((it) => it.mime === 'image/png') ||
-            dtFiles.length === 0);
-
-        if (preferNative) {
+        const nativeItems = await nativeClipboardItems(dtFiles);
+        if (nativeItems.length > 0) {
           await ingestPreparedAttachments(nativeItems, targetMode);
           return;
         }
         if (dtFiles.length > 0) {
           await handleBrowserFiles(dtFiles, targetMode);
-          return;
-        }
-        if (nativeItems.length > 0) {
-          await ingestPreparedAttachments(nativeItems, targetMode);
           return;
         }
         if (
