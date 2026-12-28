@@ -31,6 +31,12 @@
 
   window.__todotHeld = (on) => slip.classList.toggle('is-held', on);
 
+  slip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    window.__TAURI__?.core?.invoke('begin_mark_drag').catch(() => {});
+  });
+
   slip.dataset.edge = window.__todotEdge || 'right';
   setInterval(() => { if (!document.hidden) draw(); }, 60_000);
   draw();

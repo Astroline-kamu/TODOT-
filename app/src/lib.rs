@@ -1381,6 +1381,14 @@ fn drag_from_maximized(
 }
 
 #[tauri::command]
+fn begin_mark_drag(app: tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    edge_win::begin_mark_drag(&app);
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
+#[tauri::command]
 fn start_resize(window: WebviewWindow, direction: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -2700,6 +2708,7 @@ pub fn run() {
             close_image_viewer,
             start_drag,
             drag_from_maximized,
+            begin_mark_drag,
             start_resize,
             toggle_maximize,
             reset_window_size,

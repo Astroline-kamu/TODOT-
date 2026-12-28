@@ -33,9 +33,11 @@ body {
   border: 1px solid var(--edge);
   color: var(--ink);
   cursor: grab;
+  touch-action: none;
 }
 
 /* 拖着走的时候 */
+.slip:active,
 .slip.is-held {
   border-color: var(--ink);
   cursor: grabbing;

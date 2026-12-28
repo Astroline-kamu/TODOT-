@@ -92,6 +92,12 @@ fn pointer() -> (NSPoint, bool) {
     (NSEvent::mouseLocation(), NSEvent::pressedMouseButtons() & 1 != 0)
 }
 
+/// 记录左键状态并返回本次是否为“刚按下”沿（绝不能对 `replace` 短路，否则松手后 `was_down` 会永久卡在 `true`）
+fn track_press(was_down: &mut bool, down: bool) -> bool {
+    let prev = std::mem::replace(was_down, down);
+    down && !prev
+}
+
 fn contains(r: &NSRect, p: NSPoint, pad: f64) -> bool {
     p.x >= r.origin.x - pad
         && p.x <= r.origin.x + r.size.width + pad
@@ -388,12 +394,14 @@ fn drag_mark(
     let Ok(mut g) = state.inner.lock() else {
         return false;
     };
-    let pressed_now = down && !std::mem::replace(&mut g.was_down, down);
+    let pressed_now = track_press(&mut g.was_down, down);
     let mark = g.mark.filter(|_| shown);
     let over = mark.is_some_and(|r| contains(&r, at, 1.0));
     let moved = g.last_at.replace(at) != Some(at);
     state.near.store(
-        g.grip.is_some() || (moved && mark.is_some_and(|r| contains(&r, at, NEAR))),
+        g.grip.is_some()
+            || over
+            || (moved && mark.is_some_and(|r| contains(&r, at, NEAR))),
         Ordering::SeqCst,
     );
     g.just_dropped &= over;

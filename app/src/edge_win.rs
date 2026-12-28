@@ -2,7 +2,7 @@
 //! - 拖动主窗口靠近左 / 右 / 上屏边松手自动吸附；展开时主窗口严丝合缝贴齐屏边（抵消 Win11 隐形缩放边，零缝隙）
 //! - 鼠标移开后隐藏主窗口，在屏边浮现 `mark.html` 墨痕小把手；悬停 130ms 即在当前屏平滑展开清单并收起墨痕
 //! - 收起态下按住墨痕能拖着换地方，左、右、上三条外边从头到尾都行，自动跳过两屏共享接缝并记住落点
-//! - 墨痕窗口是工具窗、不夺焦点，不占任务栏、不进 Alt+Tab；鼠标不在它上面时点击穿透，不挡底下软件的滚动条
+//! - 墨痕窗口是工具窗、不夺焦点，不占任务栏、不进 Alt+Tab；收起态下现身于屏边，支持即时拖拽与轻点展开
 //! - 全程使用 Win32 物理屏幕像素 + `rcWork`（自动避开任务栏）+ Per-Monitor DPI 缩放
 
 use std::ffi::c_void;
@@ -154,6 +154,7 @@ struct MONITORINFO {
 extern "system" {
     fn GetCursorPos(lp_point: *mut POINT) -> i32;
     fn GetAsyncKeyState(vkey: i32) -> i16;
+    fn GetSystemMetrics(n_index: i32) -> i32;
     fn MonitorFromPoint(pt: POINT, dw_flags: u32) -> isize;
     fn MonitorFromWindow(hwnd: isize, dw_flags: u32) -> isize;
     fn EnumDisplayMonitors(
@@ -434,15 +435,31 @@ fn window_rect(win: &WebviewWindow) -> Option<WinRect> {
     None
 }
 
+fn primary_mouse_vk() -> i32 {
+    unsafe {
+        if GetSystemMetrics(23 /* SM_SWAPBUTTON */) != 0 {
+            0x02 /* VK_RBUTTON */
+        } else {
+            0x01 /* VK_LBUTTON */
+        }
+    }
+}
+
 fn cursor_and_lbutton() -> Option<(i32, i32, bool)> {
     unsafe {
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt) != 0 {
-            let down = (GetAsyncKeyState(0x01 /* VK_LBUTTON */) as u16 & 0x8000) != 0;
+            let down = (GetAsyncKeyState(primary_mouse_vk()) as u16 & 0x8000) != 0;
             return Some((pt.x, pt.y, down));
         }
     }
     None
+}
+
+/// 记录主按键状态并返回本次是否为“刚按下”沿（绝不能对 `replace` 短路，否则松手后 `was_down` 会永久卡在 `true`）
+fn track_press(was_down: &mut bool, down: bool) -> bool {
+    let prev = std::mem::replace(was_down, down);
+    down && !prev
 }
 
 /// 检查主窗口是否正被模态对话框（文件/目录选择框）禁用或正在使用其他自有浮窗
@@ -779,6 +796,52 @@ pub fn hide_mark(app: &tauri::AppHandle) {
     };
 }
 
+/// 前端 `mark.js` 在 `pointerdown` 时立刻锁定抓手，彻底消除 80ms 空闲轮询窗口漏掉快速拖拽或轻点的可能
+pub fn begin_mark_drag(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(state) = handle.try_state::<ManagedEdge>() else {
+            return;
+        };
+        if !state.mark_shown.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some((x, y, _down)) = cursor_and_lbutton() else {
+            return;
+        };
+        let mark_hwnd = handle
+            .get_webview_window(MARK_WINDOW_LABEL)
+            .and_then(|w| w.hwnd().ok().map(|h| h.0 as isize))
+            .unwrap_or(0);
+        if let Ok(mut g) = state.inner.lock() {
+            if g.grip.is_some() {
+                return;
+            }
+            let Some(r) = g.mark else {
+                return;
+            };
+            let fg = hotkey::get_foreground_hwnd();
+            if fg != 0 && fg != mark_hwnd {
+                g.front_app = fg;
+            }
+            g.touched_since = None;
+            g.was_down = true;
+            g.last_over = Some((x, y));
+            let share = if r.width() > r.height() {
+                ((x - r.left) as f64 / r.width().max(1) as f64).clamp(0.0, 1.0)
+            } else {
+                ((y - r.top) as f64 / r.height().max(1) as f64).clamp(0.0, 1.0)
+            };
+            g.grip = Some(Grip {
+                from: (x, y),
+                share,
+                moving: false,
+            });
+            state.near.store(true, Ordering::SeqCst);
+        };
+    });
+}
+
 /// 看着墨痕被按下、拖动、松开。归它管的这一刻返回 true，别的事都先放一放
 fn drag_mark(
     app: &tauri::AppHandle,
@@ -799,7 +862,7 @@ fn drag_mark(
     let Ok(mut g) = state.inner.lock() else {
         return false;
     };
-    let pressed_now = down && !std::mem::replace(&mut g.was_down, down);
+    let pressed_now = track_press(&mut g.was_down, down);
     let mark = g.mark.filter(|_| shown);
     // 墨痕自己的大小就带着这块屏的缩放
     let scale = mark.map_or(1.0, |r| r.width().max(r.height()) as f64 / MARK_LONG_LOGICAL);
@@ -808,25 +871,29 @@ fn drag_mark(
     let over = mark.is_some_and(|r| r.contains(x, y, grab_pad));
     let moved = g.last_at.replace(at) != Some(at);
     state.near.store(
-        g.grip.is_some() || (moved && mark.is_some_and(|r| r.contains(x, y, near))),
+        g.grip.is_some()
+            || over
+            || (moved && mark.is_some_and(|r| r.contains(x, y, near))),
         Ordering::SeqCst,
     );
     g.just_dropped &= over;
     // 按下就甩开时，这一眼鼠标已经不在上面了，按上一眼的位置算
     let from = if over { Some(at) } else { g.last_over };
     g.last_over = over.then_some(at);
-    if let (true, Some(from), Some(r)) = (pressed_now, from, mark) {
-        let fg = hotkey::get_foreground_hwnd();
-        if fg != 0 && fg != mark_hwnd {
-            g.front_app = fg;
+    if g.grip.is_none() {
+        if let (true, Some(from), Some(r)) = (pressed_now, from, mark) {
+            let fg = hotkey::get_foreground_hwnd();
+            if fg != 0 && fg != mark_hwnd {
+                g.front_app = fg;
+            }
+            g.touched_since = None;
+            let share = if r.width() > r.height() {
+                ((from.0 - r.left) as f64 / r.width().max(1) as f64).clamp(0.0, 1.0)
+            } else {
+                ((from.1 - r.top) as f64 / r.height().max(1) as f64).clamp(0.0, 1.0)
+            };
+            g.grip = Some(Grip { from, share, moving: false });
         }
-        g.touched_since = None;
-        let share = if r.width() > r.height() {
-            (from.0 - r.left) as f64 / r.width().max(1) as f64
-        } else {
-            (from.1 - r.top) as f64 / r.height().max(1) as f64
-        };
-        g.grip = Some(Grip { from, share, moving: false });
     }
     let Some(mut grip) = g.grip else {
         drop(g);
@@ -1690,6 +1757,23 @@ mod tests {
         // 停靠在 Top 时两屏顶边都是外边缘，随鼠标平滑跟到右屏顶边
         let resolved_top = resolve_outer_area(DockEdge::Top, right_mon, &all, (2800, 500));
         assert_eq!(resolved_top.monitor, right_mon.monitor);
+    }
+
+    #[test]
+    fn track_press_resets_on_release_for_repeated_drags() {
+        let mut was_down = false;
+        // 首次按下触发一次，按住期间不重复触发
+        assert!(!track_press(&mut was_down, false));
+        assert!(track_press(&mut was_down, true));
+        assert!(was_down);
+        assert!(!track_press(&mut was_down, true));
+        // 松手必须清回 false，后续再次按下才能重新触发抓手拖拽
+        assert!(!track_press(&mut was_down, false));
+        assert!(!was_down);
+        assert!(track_press(&mut was_down, true));
+        assert!(!track_press(&mut was_down, true));
+        assert!(!track_press(&mut was_down, false));
+        assert!(track_press(&mut was_down, true));
     }
 
     #[test]
