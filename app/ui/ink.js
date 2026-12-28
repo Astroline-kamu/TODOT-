@@ -67,7 +67,7 @@
           spawn('ink-blot', `left:${x}px;top:${y}px`, 1300);
         } else if (old && !old.done && v.done) {
           playing.set(id, { cls: 'ink-struck', at: t });
-          v.li.style.setProperty('--was', old.li.querySelector('.card-time-fill')?.style.width || '0%');
+          v.li.style.setProperty('--was', old.li.querySelector('.card-time-fill')?.style.getPropertyValue('--to') || '0%');
         } else if (old && !old.important && v.important) {
           playing.set(id, { cls: 'ink-stamped', at: t });
         }

@@ -182,7 +182,7 @@
 .ink-new { animation: inkSoak 0.78s cubic-bezier(0.2, 0.7, 0.2, 1) var(--late, 0s) both; }
 @keyframes inkSoak {
   0%, 16% { clip-path: circle(0 at 34px 22px); }
-  100% { clip-path: circle(440px at 34px 22px); }
+  100% { clip-path: circle(max(440px, 150%) at 34px 22px); } /* 再宽的卡片也洇得满 */
 }
 
 .ink-drop {
@@ -224,7 +224,7 @@
 .ink-struck { animation: inkDilute 1.3s ease calc(var(--late, 0s) + 0.3s) both; }
 .ink-struck .ink-line { animation: inkStroke 0.46s cubic-bezier(0.3, 0.1, 0.2, 1) calc(var(--late, 0s) + 0.06s) both; }
 .ink-struck .card-time-fill { animation: inkArrive 0.9s cubic-bezier(0.3, 0.1, 0.2, 1) var(--late, 0s) both; }
-@keyframes inkArrive { from { width: var(--was, 0%); } }
+@keyframes inkArrive { from { clip-path: inset(0 calc(100% - var(--was, 0%)) 0 0); } }
 @keyframes inkStroke { from { background-size: 0% 3.5px; } to { background-size: 100% 3.5px; } }
 @keyframes inkDilute { from { background-color: var(--wash-wet); } to { background-color: var(--wash-qing); } }
 html[data-theme="ceramic"] .ink-struck { --wash-wet: rgba(30, 33, 38, 0.28); }

@@ -1292,13 +1292,14 @@ html[data-platform="mac"][data-theme="ceramic"] {
   pointer-events: none;
 }
 
+/* 整行画满一笔，再裁到船尾（--to）：卡片多宽，这一笔就多长 */
 .card-time-fill {
   height: 100%;
   opacity: 0.55;
-  transition: width 0.45s ease;
   background: var(--ink);
-  -webkit-mask: url("ink/ink-stroke.png") 0 0 / 322px 100% no-repeat;
-  mask: url("ink/ink-stroke.png") 0 0 / 322px 100% no-repeat;
+  -webkit-mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+  mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
+  clip-path: inset(0 calc(100% - var(--to, 0%)) 0 0);
 }
 
 .todo-item.is-important .card-time-fill { background: var(--signal); opacity: 0.8; }

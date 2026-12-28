@@ -69,7 +69,7 @@ All changes MUST uphold these three foundational requirements:
 - **One view, one window**: maximize, pin, collapse and resize change the window, never the interface.
   - Each window action has one function in `lib.rs` (`pin_window`, `resize_window`, `shade_window`, `fill_screen`). Change settings through `change_settings`, which touches only what differs: pinning never resizes, changing theme never moves the window.
   - `fill_screen` is the only way in and out of maximized, and `ManagedDock` holds the only flag for it. Never save the window's place or size while it is set.
-  - Layout follows the window's width (`--column`), not its state. `.is-maximized` may only swap the button icon and switch off what cannot be done then (dragging, corner resize).
+  - Layout follows the window's width (`--column`), not its state. Size textures and strokes that span a card or the window in percentages, never in the pixels of the small window. `.is-maximized` may only swap the button icon and switch off what cannot be done then (dragging, corner resize).
 - **Typography**: `LXGW WenKai` (`霞鹜文楷`) for UI/body text, `LXGW WenKai Mono` (`霞鹜文楷等宽`) for timestamps, counters, and telemetry.
 - **Themes**: Dual theme via `html[data-theme]`: `ceramic` = 宣纸 (light), `graphite` = 夜墨 (dark, mountains inverted like a rubbing). The stored values keep their original names so existing databases stay valid. Every new view or component MUST support both themes cleanly.
 - **Time UX**:

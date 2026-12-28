@@ -568,7 +568,7 @@
   function buildCardTimeBar(item) {
     if (!item.dueAt) return '';
     if (item.done) {
-      return `<div class="card-time-rail"><div class="card-time-fill" style="width:100%"></div></div>`;
+      return `<div class="card-time-rail"><div class="card-time-fill" style="--to:100%"></div></div>`;
     }
     const startDt = parseLocalDateTime(item.createdAt) || new Date();
     const endDt = parseLocalDateTime(item.dueAt);
@@ -586,7 +586,7 @@
 
     const pct = (ratio * 100).toFixed(1);
     return `<div class="card-time-rail">
-      <div class="card-time-fill" style="width:max(0px, calc(${pct}% - 9px))"></div>
+      <div class="card-time-fill" style="--to:calc(${pct}% - 9px)"></div>
       ${ferrySvg(pct, ratio >= 1)}
     </div>`;
   }
