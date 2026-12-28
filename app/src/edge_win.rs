@@ -1,7 +1,7 @@
 //! Windows：贴边的 TODOT 收成屏边一小道墨痕（与 macOS `edge.rs` 体验一致）。
-//! - 拖动主窗口靠近左 / 右 / 上屏边松手自动吸附；鼠标移开后隐藏主窗口，在屏边浮现 `mark.html` 墨痕小把手
-//! - 多屏场景下鼠标移到哪块屏，墨痕就自动跟到哪块屏的同侧屏边；鼠标停够 130ms 即在该屏平滑展开清单
-//! - 按住墨痕能拖着换地方，左、右、上三条外边从头到尾都行；清单展开时它也留在旁边，好随时拖走
+//! - 拖动主窗口靠近左 / 右 / 上屏边松手自动吸附；展开时主窗口严丝合缝贴齐屏边（抵消 Win11 隐形缩放边，零缝隙）
+//! - 鼠标移开后隐藏主窗口，在屏边浮现 `mark.html` 墨痕小把手；悬停 130ms 即在当前屏平滑展开清单并收起墨痕
+//! - 收起态下按住墨痕能拖着换地方，左、右、上三条外边从头到尾都行，自动跳过两屏共享接缝并记住落点
 //! - 墨痕窗口是工具窗、不夺焦点，不占任务栏、不进 Alt+Tab；鼠标不在它上面时点击穿透，不挡底下软件的滚动条
 //! - 全程使用 Win32 物理屏幕像素 + `rcWork`（自动避开任务栏）+ Per-Monitor DPI 缩放
 
@@ -19,8 +19,6 @@ use crate::hotkey;
 pub const MARK_WINDOW_LABEL: &str = "edge-mark";
 const MARK_THICK_LOGICAL: f64 = 14.0;
 const MARK_LONG_LOGICAL: f64 = 84.0;
-/// 清单离屏边这么远，给墨痕让出地方
-const PANEL_INSET_LOGICAL: f64 = MARK_THICK_LOGICAL + 4.0;
 const SNAP_LOGICAL: f64 = 24.0;
 /// 按住后挪出这么远才算拖
 const DRAG_START_LOGICAL: f64 = 4.0;
@@ -166,6 +164,8 @@ extern "system" {
     ) -> i32;
     fn GetMonitorInfoW(hmonitor: isize, lpmi: *mut MONITORINFO) -> i32;
     fn GetWindowRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
+    fn GetClientRect(hwnd: isize, lp_rect: *mut RECT) -> i32;
+    fn ClientToScreen(hwnd: isize, lp_point: *mut POINT) -> i32;
     fn SetWindowPos(
         hwnd: isize,
         hwnd_insert_after: isize,
@@ -520,10 +520,49 @@ fn mark_rect(edge: DockEdge, area: &MonitorArea, along: f64) -> WinRect {
     rect_at_edge(edge, &area.work, mark_size(edge, area.scale), along, 0)
 }
 
-/// 清单在墨痕旁边的位置
-fn panel_home(edge: DockEdge, area: &MonitorArea, size: (i32, i32), along: f64) -> (i32, i32) {
-    let inset = (PANEL_INSET_LOGICAL * area.scale).round() as i32;
-    let r = rect_at_edge(edge, &area.work, size, along, inset);
+/// Win11 无边框可缩放窗口外框比可见客户区大一圈隐形缩放边 (left, top, right, bottom)
+fn window_frame_insets(win: &WebviewWindow) -> (i32, i32, i32, i32) {
+    let Ok(hwnd) = win.hwnd() else {
+        return (0, 0, 0, 0);
+    };
+    let h = hwnd.0 as isize;
+    unsafe {
+        let mut wr = RECT::default();
+        let mut cr = RECT::default();
+        let mut pt = POINT::default();
+        if GetWindowRect(h, &mut wr) != 0
+            && GetClientRect(h, &mut cr) != 0
+            && ClientToScreen(h, &mut pt) != 0
+        {
+            let l = (pt.x - wr.left).clamp(0, 24);
+            let t = (pt.y - wr.top).clamp(0, 48);
+            let r = (wr.right - (pt.x + cr.right)).clamp(0, 24);
+            let b = (wr.bottom - (pt.y + cr.bottom)).clamp(0, 24);
+            return (l, t, r, b);
+        }
+    }
+    (0, 0, 0, 0)
+}
+
+fn padded_work(work: &WinRect, insets: (i32, i32, i32, i32)) -> WinRect {
+    WinRect {
+        left: work.left - insets.0,
+        top: work.top - insets.1,
+        right: work.right + insets.2,
+        bottom: work.bottom + insets.3,
+    }
+}
+
+/// 清单展开时严丝合缝贴齐屏边（抵消 Win11 隐形缩放边框，不留空条）
+fn panel_home(
+    edge: DockEdge,
+    area: &MonitorArea,
+    size: (i32, i32),
+    along: f64,
+    insets: (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let bounds = padded_work(&area.work, insets);
+    let r = rect_at_edge(edge, &bounds, size, along, 0);
     (r.left, r.top)
 }
 
@@ -645,7 +684,7 @@ fn spawn_create_mark(app: &tauri::AppHandle, edge: DockEdge) {
                             return None;
                         }
                         d.inner.lock().ok().and_then(|g| {
-                            if g.enabled && g.edge != DockEdge::None {
+                            if g.enabled && g.retracted && g.edge != DockEdge::None {
                                 Some(g.edge)
                             } else {
                                 None
@@ -903,7 +942,8 @@ fn settle(
         return;
     };
     dock.touch_programmatic();
-    let home = panel_home(edge, &area, outer_size_on(win, &area), along);
+    let insets = window_frame_insets(win);
+    let home = panel_home(edge, &area, outer_size_on(win, &area), along, insets);
     move_main_no_activate(win, home);
     notify_frontend_dock(win, edge, true);
     persist(edge, Some(along), home.0, home.1);
@@ -1137,9 +1177,10 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
             let _ = win.show();
             return;
         };
-        show_mark(&handle, edge, &area, along);
+        hide_mark(&handle);
 
-        let home = panel_home(edge, &area, fit_main(&win, &area), along);
+        let insets = window_frame_insets(&win);
+        let home = panel_home(edge, &area, fit_main(&win, &area), along, insets);
         let slide_px = SLIDE_LOGICAL * area.scale;
         let start = slide_from(edge, home, slide_px, 1.0);
 
@@ -1318,23 +1359,26 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             g.outside_since = None;
             g.last_programmatic_move = Instant::now();
         }
-        // 还在墨痕旁边原来的位置上（启动时放回去的），就别重新量，量出来的没有存的准
+        // 还在贴边原来的位置上（启动时放回去的），就别重新量，量出来的没有存的准
+        let insets = window_frame_insets(&win);
+        let bounds = padded_work(&area.work, insets);
         let size = (frame.width(), frame.height());
         let kept = state.inner.lock().ok().and_then(|g| g.along).filter(|a| {
-            let home = panel_home(found, &area, size, *a);
+            let home = panel_home(found, &area, size, *a, insets);
             found == edge && (home.0 - frame.left).abs() <= 1 && (home.1 - frame.top).abs() <= 1
         });
         let along = (found != DockEdge::None)
-            .then(|| kept.unwrap_or_else(|| along_of(found, &area.work, &frame)));
+            .then(|| kept.unwrap_or_else(|| along_of(found, &bounds, &frame)));
         if let Ok(mut g) = state.inner.lock() {
             g.along = along;
         }
         let mut spot = (frame.left, frame.top);
         if let Some(along) = along {
-            spot = panel_home(found, &area, size, along);
+            spot = panel_home(found, &area, size, along, insets);
             move_main_no_activate(&win, spot);
             dock.touch_programmatic();
         }
+        hide_mark(app);
         notify_frontend_dock(&win, found, false);
         persist(found, along, spot.0, spot.1);
         return;
@@ -1360,26 +1404,30 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
         return;
     }
 
-    // 3. 展开态：墨痕留在旁边，想换地方随时能拖
+    // 3. 展开态：严丝合缝贴齐屏边并收起墨痕，不留多余空条；鼠标离开后再切回可拖动的屏边墨痕
+    hide_mark(app);
+    let insets = window_frame_insets(&win);
+    let bounds = padded_work(&area.work, insets);
     let (known, placed) = state
         .inner
         .lock()
         .map(|mut g| (g.along, std::mem::replace(&mut g.placed, true)))
         .unwrap_or((None, true));
-    let along = known.unwrap_or_else(|| along_of(edge, &area.work, &frame));
+    let along = known.unwrap_or_else(|| along_of(edge, &bounds, &frame));
     if known.is_none() || !placed {
         if let Ok(mut g) = state.inner.lock() {
             g.along = Some(along);
         }
         dock.touch_programmatic();
-        move_main_no_activate(&win, panel_home(edge, &area, (frame.width(), frame.height()), along));
+        move_main_no_activate(
+            &win,
+            panel_home(edge, &area, (frame.width(), frame.height()), along, insets),
+        );
     }
-    show_mark(app, edge, &area, along);
 
     // 鼠标挪开一会儿就缩回屏边墨痕；打字、模态弹窗或刚被非鼠标唤醒时不收
     let pad = (6.0 * area.scale).round() as i32;
-    let on_mark = state.inner.lock().ok().and_then(|g| g.mark);
-    let inside = frame.contains(mx, my, pad) || on_mark.is_some_and(|r| r.contains(mx, my, pad));
+    let inside = frame.contains(mx, my, pad);
     let is_focused = win.is_focused().unwrap_or(false);
     let awaiting = state
         .inner
@@ -1512,14 +1560,18 @@ mod tests {
     }
 
     #[test]
-    fn mark_reaches_both_ends_and_stays_beside_the_panel() {
+    fn mark_reaches_both_ends_and_panel_sits_flush_to_edge() {
         let area = side_by_side()[1];
+        let insets = (8, 0, 8, 8);
         for along in [0.0, 0.02, 0.5, 1.0] {
             let mark = mark_rect(DockEdge::Right, &area, along);
-            let panel = panel_home(DockEdge::Right, &area, (510, 870), along);
-            assert!(panel.0 + 510 <= mark.left);
-            assert!(mark.top >= panel.1 && mark.bottom <= panel.1 + 870);
+            let panel = panel_home(DockEdge::Right, &area, (510, 870), along, insets);
+            // 可见右边缘 = outer_left + outer_width - right_inset，应与工作区右边缘严丝合缝
+            assert_eq!(panel.0 + 510 - insets.2, area.work.right);
+            assert!(mark.top >= panel.1 + insets.1 && mark.bottom <= panel.1 + 870 - insets.3);
         }
+        let left_panel = panel_home(DockEdge::Left, &side_by_side()[0], (340, 580), 0.5, insets);
+        assert_eq!(left_panel.0 + insets.0, 0);
         assert_eq!(mark_rect(DockEdge::Right, &area, 0.0).top, 0);
         assert_eq!(mark_rect(DockEdge::Right, &area, 1.0).bottom, 1032);
     }

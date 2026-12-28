@@ -1,5 +1,5 @@
-//! macOS：贴边的 TODOT 收成屏边一小道墨痕。鼠标在哪块屏，墨痕就在哪块屏；碰一下，清单就在这块屏上展开。
-//! 按住墨痕能拖着换地方，左、右、上三条边从头到尾都行；清单展开时它也留在旁边，好随时拖走。
+//! macOS：贴边的 TODOT 收成屏边一小道墨痕。鼠标在哪块屏，墨痕就在哪块屏；碰一下，清单就在这块屏上紧贴屏边展开。
+//! 收起态下按住墨痕能拖着换地方，左、右、上三条边从头到尾都行；清单展开时收起墨痕、紧贴屏边不留缝隙。
 //! 两块屏中间那条接缝不算边，吸附、跟随、拖动都跳过它。Windows 的写法在 edge_win.rs，规矩一样。
 //! 全程用系统坐标（单位是点，y 轴朝上），不经过物理像素换算。
 
@@ -20,8 +20,6 @@ use crate::screen::{build_floating, follow_spaces, top_left, with_window};
 const MARK_WINDOW_LABEL: &str = "edge-mark";
 const MARK_THICK: f64 = 14.0;
 const MARK_LONG: f64 = 84.0;
-/// 清单离屏边这么远，给墨痕让出地方
-const PANEL_INSET: f64 = MARK_THICK + 4.0;
 const SNAP: f64 = 24.0;
 /// 按住后挪出这么远才算拖
 const DRAG_START: f64 = 4.0;
@@ -123,9 +121,9 @@ fn mark_size(edge: DockEdge) -> NSSize {
     }
 }
 
-/// 清单在墨痕旁边的位置
+/// 清单展开时紧贴屏边的位置
 fn panel_home(edge: DockEdge, area: &NSRect, size: NSSize, along: f64) -> NSPoint {
-    rect_at_edge(edge, area, size, along, PANEL_INSET).origin
+    rect_at_edge(edge, area, size, along, 0.0).origin
 }
 
 /// 离 `area` 的某条边 `inset` 远，放一个 `size` 大的矩形
@@ -603,7 +601,7 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
             let Some(area) = area_for_edge(edge, pointer().0, main_thread) else {
                 return;
             };
-            show_mark(&handle, edge, &area, along);
+            hide_mark(&handle);
             let home = panel_home(edge, &area, ns_window.frame().size, along);
             if !ns_window.isVisible() {
                 ns_window.setAlphaValue(0.0);
@@ -820,7 +818,8 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             return;
         }
 
-        // 展开着：墨痕留在旁边，想换地方随时能拖
+        // 展开着：紧贴屏边并隐藏墨痕，不留空条；鼠标移开后再切回可拖动的屏边墨痕
+        hide_mark(app);
         let (known, placed) = state
             .inner
             .lock()
@@ -834,11 +833,9 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             dock.touch_programmatic();
             ns_window.setFrameOrigin(panel_home(edge, &area, frame.size, along));
         }
-        show_mark(app, edge, &area, along);
 
         // 鼠标挪开一会儿就收；正在打字、开着系统对话框时不收
-        let on_mark = state.inner.lock().ok().and_then(|g| g.mark);
-        let inside = contains(&frame, mouse, 6.0) || on_mark.is_some_and(|r| contains(&r, mouse, 6.0));
+        let inside = contains(&frame, mouse, 6.0);
         let is_key = ns_window.isKeyWindow();
         let awaiting = state
             .inner
@@ -925,15 +922,15 @@ mod tests {
     fn panel_hugs_its_edge_and_stays_on_the_same_screen() {
         let size = NSSize::new(340.0, 580.0);
         let left = panel_home(DockEdge::Left, &area(), size, 0.5);
-        assert_eq!(left.x, 1920.0 + PANEL_INSET);
+        assert_eq!(left.x, 1920.0);
         let right = panel_home(DockEdge::Right, &area(), size, 0.5);
-        assert_eq!(right.x + 340.0, 3840.0 - PANEL_INSET);
+        assert_eq!(right.x + 340.0, 3840.0);
         let top = panel_home(DockEdge::Top, &area(), size, 0.5);
-        assert_eq!(top.y + 580.0, 1050.0 - PANEL_INSET);
+        assert_eq!(top.y + 580.0, 1050.0);
     }
 
     #[test]
-    fn mark_reaches_both_ends_and_stays_beside_the_panel() {
+    fn mark_reaches_both_ends_and_aligns_with_the_panel() {
         let size = NSSize::new(340.0, 580.0);
         for along in [0.0, 0.02, 0.5, 1.0] {
             let mark = rect_at_edge(DockEdge::Right, &area(), mark_size(DockEdge::Right), along, 0.0);
@@ -970,7 +967,7 @@ mod tests {
     fn position_along_the_edge_survives_a_round_trip() {
         let size = NSSize::new(340.0, 580.0);
         for edge in [DockEdge::Left, DockEdge::Right, DockEdge::Top] {
-            let r = rect_at_edge(edge, &area(), size, 0.6, PANEL_INSET);
+            let r = rect_at_edge(edge, &area(), size, 0.6, 0.0);
             assert!((along_of(edge, &area(), &r) - 0.6).abs() < 2e-3); // 位置取整到点
         }
     }
