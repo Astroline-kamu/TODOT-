@@ -19,12 +19,14 @@
   }
 
   // 每次把它摆出来时带上贴的是哪条边；清单有变动时不带
-  window.__todotMark = (edge) => {
+  window.__todotMark = (edge, animate = true) => {
     if (edge) {
       slip.dataset.edge = edge;
-      slip.classList.remove('is-in');
-      void slip.offsetWidth;
-      slip.classList.add('is-in');
+      if (animate) {
+        slip.classList.remove('is-in');
+        void slip.offsetWidth;
+        slip.classList.add('is-in');
+      }
     }
     draw();
   };

@@ -6,7 +6,7 @@
 //! - 全程使用 Win32 物理屏幕像素 + `rcWork`（自动避开任务栏）+ Per-Monitor DPI 缩放
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,8 +28,6 @@ const EDGE_STICK_LOGICAL: f64 = 24.0;
 const NEAR_LOGICAL: f64 = 60.0;
 /// 鼠标停够这么久才算“碰一下”；多屏之间路过不会误开，展开后抓手仍保留在鼠标下随时可拖
 const DWELL: Duration = Duration::from_millis(160);
-/// 展开、收起时顺着屏边挪的一小段（逻辑像素）
-const SLIDE_LOGICAL: f64 = 14.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WinRect {
@@ -109,6 +107,7 @@ pub struct ManagedEdge {
     inner: Mutex<EdgeInner>,
     mark_shown: Arc<AtomicBool>,
     mark_creating: Arc<AtomicBool>,
+    mark_anim_gen: Arc<AtomicU64>,
     near: AtomicBool,
 }
 
@@ -199,6 +198,31 @@ extern "system" {
         pv_attribute: *const c_void,
         cb_attribute: u32,
     ) -> i32;
+}
+
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(u_period: u32) -> u32;
+    fn timeEndPeriod(u_period: u32) -> u32;
+}
+
+/// 动画期间临时将 Windows 定时器粒度提到 1ms，结束（或被打断）即刻释放，平时零耗电
+struct HiResTimer(bool);
+
+impl HiResTimer {
+    fn new() -> Self {
+        Self(unsafe { timeBeginPeriod(1) == 0 })
+    }
+}
+
+impl Drop for HiResTimer {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                let _ = timeEndPeriod(1);
+            }
+        }
+    }
 }
 
 #[link(name = "kernel32")]
@@ -639,6 +663,41 @@ fn dragged_to(
     Some((edge, along))
 }
 
+/// 弹出缓动：起手干脆、落位轻柔减速
+fn ease_out_cubic(t: f64) -> f64 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+/// 收起缓动：起手不生硬、中段利落收回屏边
+fn ease_in_out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// 沿当前外边缘把整扇面板从屏外抽屉式滑出 / 滑回所需的物理距离
+fn drawer_slide_px(edge: DockEdge, outer_size: (i32, i32)) -> f64 {
+    match edge {
+        DockEdge::Top => f64::from(outer_size.1.max(1)),
+        _ => f64::from(outer_size.0.max(1)),
+    }
+}
+
+/// 根据抽屉行程动态微调动画时长，窄窗利落、宽窗从容自然
+fn glide_duration(slide_px: f64, scale: f64, opening: bool) -> Duration {
+    let logical = slide_px / scale.max(0.5);
+    let ms = if opening {
+        (205.0 + logical * 0.08).clamp(215.0, 275.0)
+    } else {
+        (175.0 + logical * 0.07).clamp(185.0, 235.0)
+    };
+    Duration::from_millis(ms.round() as u64)
+}
+
 /// 展开时从屏边冒出来，收起时缩回去：离屏边还差的那一小段
 fn slide_from(edge: DockEdge, at: (i32, i32), slide_px: f64, share: f64) -> (i32, i32) {
     let d = (slide_px * share).round() as i32;
@@ -763,23 +822,86 @@ fn show_mark(app: &tauri::AppHandle, edge: DockEdge, area: &MonitorArea, along: 
         g.mark = Some(rect);
         g.touched_since = None;
     }
+    state.mark_anim_gen.fetch_add(1, Ordering::SeqCst);
     let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) else {
         spawn_create_mark(app, edge);
         return;
     };
     configure_mark_win32(&win);
-    let _ = win.set_size(PhysicalSize::new(rect.width() as u32, rect.height() as u32));
-    let _ = win.set_position(PhysicalPosition::new(rect.left, rect.top));
+    let my_gen = state.mark_anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let gen = Arc::clone(&state.mark_anim_gen);
+    let home = (rect.left, rect.top);
+    let size = (rect.width(), rect.height());
+    let slide_px = match edge {
+        DockEdge::Top => f64::from(size.1.max(1)),
+        _ => f64::from(size.0.max(1)),
+    };
+    let start = slide_from(edge, home, slide_px, 1.0);
+    let start_rect = WinRect {
+        left: start.0,
+        top: start.1,
+        right: start.0 + size.0,
+        bottom: start.1 + size.1,
+    };
+    let _ = win.set_size(PhysicalSize::new(size.0 as u32, size.1 as u32));
     if let Ok(hwnd) = win.hwnd() {
+        put_mark(&win, &start_rect);
         unsafe {
             let _ = ShowWindow(hwnd.0 as isize, SW_SHOWNOACTIVATE);
         }
-        put_mark(&win, &rect);
     } else {
+        let _ = win.set_position(PhysicalPosition::new(rect.left, rect.top));
         let _ = win.show();
     }
     state.mark_shown.store(true, Ordering::SeqCst);
     refresh_mark(app, Some(edge));
+
+    let total = Duration::from_millis(150);
+    let win_bg = win.clone();
+    thread::spawn(move || {
+        let _timer = HiResTimer::new();
+        let started = Instant::now();
+        let pending = Arc::new(AtomicBool::new(false));
+        loop {
+            if gen.load(Ordering::SeqCst) != my_gen {
+                return;
+            }
+            if started.elapsed() >= total {
+                break;
+            }
+            if !pending.swap(true, Ordering::SeqCst) {
+                let (w, gen_c, done) = (win_bg.clone(), Arc::clone(&gen), Arc::clone(&pending));
+                if win_bg
+                    .run_on_main_thread(move || {
+                        if gen_c.load(Ordering::SeqCst) == my_gen {
+                            let t = (started.elapsed().as_secs_f64() / total.as_secs_f64())
+                                .clamp(0.0, 1.0);
+                            let pos = slide_from(edge, home, slide_px, 1.0 - ease_out_cubic(t));
+                            let r = WinRect {
+                                left: pos.0,
+                                top: pos.1,
+                                right: pos.0 + size.0,
+                                bottom: pos.1 + size.1,
+                            };
+                            put_mark(&w, &r);
+                        }
+                        done.store(false, Ordering::SeqCst);
+                    })
+                    .is_err()
+                {
+                    pending.store(false, Ordering::SeqCst);
+                    return;
+                }
+            }
+            thread::sleep(Duration::from_millis(8));
+        }
+        let win_end = win_bg.clone();
+        let _ = win_bg.run_on_main_thread(move || {
+            if gen.load(Ordering::SeqCst) == my_gen {
+                put_mark(&win_end, &rect);
+            }
+        });
+    });
 }
 
 fn put_mark(win: &WebviewWindow, rect: &WinRect) {
@@ -827,6 +949,7 @@ pub fn hide_mark(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<ManagedEdge>() else {
         return;
     };
+    state.mark_anim_gen.fetch_add(1, Ordering::SeqCst);
     let was_shown = state.mark_shown.swap(false, Ordering::SeqCst);
     if let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) {
         if let Ok(hwnd) = win.hwnd() {
@@ -845,6 +968,87 @@ pub fn hide_mark(app: &tauri::AppHandle) {
         g.touched_since = None;
         g.grip = None;
     };
+}
+
+/// 鼠标离开抓手进入弹出窗口时，让抓手轻柔滑回屏边再隐藏；中途鼠标移回则立即打断复位
+fn hide_mark_smooth(app: &tauri::AppHandle, edge: DockEdge) {
+    let Some(state) = app.try_state::<ManagedEdge>() else {
+        return;
+    };
+    let was_shown = state.mark_shown.swap(false, Ordering::SeqCst);
+    let start_rect = state.inner.lock().ok().and_then(|mut g| {
+        let r = g.mark.take();
+        g.touched_since = None;
+        g.grip = None;
+        r
+    });
+    if !was_shown {
+        return;
+    }
+    let (Some(win), Some(rect)) = (app.get_webview_window(MARK_WINDOW_LABEL), start_rect) else {
+        hide_mark(app);
+        return;
+    };
+    let my_gen = state.mark_anim_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let gen = Arc::clone(&state.mark_anim_gen);
+    let slide_px = match edge {
+        DockEdge::Top => f64::from(rect.height().max(1)),
+        _ => f64::from(rect.width().max(1)),
+    };
+    let home = (rect.left, rect.top);
+    let size = (rect.width(), rect.height());
+    let total = Duration::from_millis(120);
+    let app_bg = app.clone();
+    thread::spawn(move || {
+        let _timer = HiResTimer::new();
+        let started = Instant::now();
+        let pending = Arc::new(AtomicBool::new(false));
+        loop {
+            if gen.load(Ordering::SeqCst) != my_gen {
+                return;
+            }
+            if started.elapsed() >= total {
+                break;
+            }
+            if !pending.swap(true, Ordering::SeqCst) {
+                let (w, gen_c, done) = (win.clone(), Arc::clone(&gen), Arc::clone(&pending));
+                if win
+                    .run_on_main_thread(move || {
+                        if gen_c.load(Ordering::SeqCst) == my_gen {
+                            let t = (started.elapsed().as_secs_f64() / total.as_secs_f64())
+                                .clamp(0.0, 1.0);
+                            let pos = slide_from(edge, home, slide_px, ease_in_out_cubic(t));
+                            let r = WinRect {
+                                left: pos.0,
+                                top: pos.1,
+                                right: pos.0 + size.0,
+                                bottom: pos.1 + size.1,
+                            };
+                            put_mark(&w, &r);
+                        }
+                        done.store(false, Ordering::SeqCst);
+                    })
+                    .is_err()
+                {
+                    pending.store(false, Ordering::SeqCst);
+                    return;
+                }
+            }
+            thread::sleep(Duration::from_millis(8));
+        }
+        let _ = app_bg.run_on_main_thread(move || {
+            if gen.load(Ordering::SeqCst) != my_gen {
+                return;
+            }
+            if let Ok(hwnd) = win.hwnd() {
+                unsafe {
+                    let _ = ShowWindow(hwnd.0 as isize, SW_HIDE);
+                }
+            } else {
+                let _ = win.hide();
+            }
+        });
+    });
 }
 
 /// 前端 `mark.js` 在 `pointerdown` 时立刻锁定抓手，彻底消除 80ms 空闲轮询窗口漏掉快速拖拽或轻点的可能
@@ -1006,6 +1210,7 @@ fn drag_mark(
             g.along = Some(along);
             g.mark = Some(rect);
         }
+        state.mark_anim_gen.fetch_add(1, Ordering::SeqCst);
         if let Some(mark_win) = app.get_webview_window(MARK_WINDOW_LABEL) {
             put_mark(&mark_win, &rect);
         }
@@ -1130,8 +1335,10 @@ pub fn refresh_mark(app: &tauri::AppHandle, edge: Option<DockEdge>) {
         return;
     }
     if let Some(win) = app.get_webview_window(MARK_WINDOW_LABEL) {
-        let edge = edge.map(|e| format!("'{}'", e.as_str())).unwrap_or_default();
-        let _ = win.eval(&format!("window.__todotMark && window.__todotMark({edge});"));
+        let args = edge
+            .map(|e| format!("'{}', false", e.as_str()))
+            .unwrap_or_default();
+        let _ = win.eval(&format!("window.__todotMark && window.__todotMark({args});"));
     }
 }
 
@@ -1220,7 +1427,7 @@ fn set_main_rect_no_activate(win: &WebviewWindow, pos: (i32, i32), outer_size: (
     }
 }
 
-/// 沿屏边轻盈滑入 / 滑出；中途被新操作打断立即让位；全程显式锁定外框尺寸，防止 Win11 Aero Snap 悄悄缩窗
+/// 沿屏边抽屉式顺滑滑出 / 滑回：基于真实时钟 + 1ms 动画定时器 + 防积压背压，全程锁定外框尺寸防 Aero Snap 干扰
 fn glide(
     app: &tauri::AppHandle,
     win: &WebviewWindow,
@@ -1228,6 +1435,7 @@ fn glide(
     home: (i32, i32),
     outer_size: (i32, i32),
     slide_px: f64,
+    scale: f64,
     opening: bool,
     after: impl FnOnce(&tauri::AppHandle, &WebviewWindow) + Send + 'static,
 ) {
@@ -1238,24 +1446,42 @@ fn glide(
     dock.animating.store(true, Ordering::SeqCst);
     let (gen, animating) = (Arc::clone(&dock.anim_gen), Arc::clone(&dock.animating));
     let (app, win) = (app.clone(), win.clone());
+    let total = glide_duration(slide_px, scale, opening);
     thread::spawn(move || {
-        const STEPS: u32 = 8;
-        for step in 1..=STEPS {
+        let _timer = HiResTimer::new();
+        let started = Instant::now();
+        let pending = Arc::new(AtomicBool::new(false));
+        loop {
             if gen.load(Ordering::SeqCst) != my_gen {
                 return;
             }
-            let t = f64::from(step) / f64::from(STEPS);
-            let eased = 1.0 - (1.0 - t).powi(3);
-            let open_ratio = if opening { eased } else { 1.0 - eased };
-            let target = slide_from(edge, home, slide_px, 1.0 - open_ratio);
-            let (w, gen_c) = (win.clone(), Arc::clone(&gen));
-            let _ = win.run_on_main_thread(move || {
-                if gen_c.load(Ordering::SeqCst) != my_gen {
+            if started.elapsed() >= total {
+                break;
+            }
+            if !pending.swap(true, Ordering::SeqCst) {
+                let (w, gen_c, done) = (win.clone(), Arc::clone(&gen), Arc::clone(&pending));
+                if win
+                    .run_on_main_thread(move || {
+                        if gen_c.load(Ordering::SeqCst) == my_gen {
+                            let t = (started.elapsed().as_secs_f64() / total.as_secs_f64())
+                                .clamp(0.0, 1.0);
+                            let open_ratio = if opening {
+                                ease_out_cubic(t)
+                            } else {
+                                1.0 - ease_in_out_cubic(t)
+                            };
+                            let target = slide_from(edge, home, slide_px, 1.0 - open_ratio);
+                            set_main_rect_no_activate(&w, target, outer_size);
+                        }
+                        done.store(false, Ordering::SeqCst);
+                    })
+                    .is_err()
+                {
+                    pending.store(false, Ordering::SeqCst);
                     return;
                 }
-                set_main_rect_no_activate(&w, target, outer_size);
-            });
-            thread::sleep(Duration::from_millis(12));
+            }
+            thread::sleep(Duration::from_millis(8));
         }
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
@@ -1312,7 +1538,7 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
         let outer_size = restore_main_size(&win, &area, saved_size);
         let insets = window_frame_insets(&win);
         let home = panel_home(edge, &area, outer_size, along, insets);
-        let slide_px = SLIDE_LOGICAL * area.scale;
+        let slide_px = drawer_slide_px(edge, outer_size);
         let start = slide_from(edge, home, slide_px, 1.0);
 
         show_main_without_stealing_focus(&win, start, outer_size, !by_mouse);
@@ -1320,12 +1546,22 @@ pub fn open(app: &tauri::AppHandle, by_mouse: bool) {
             raise_mark(&handle);
         }
         notify_frontend_dock(&win, edge, false);
-        glide(&handle, &win, edge, home, outer_size, slide_px, true, move |app, w| {
-            set_main_rect_no_activate(w, home, outer_size);
-            if by_mouse {
-                raise_mark(app);
-            }
-        });
+        glide(
+            &handle,
+            &win,
+            edge,
+            home,
+            outer_size,
+            slide_px,
+            area.scale,
+            true,
+            move |app, w| {
+                set_main_rect_no_activate(w, home, outer_size);
+                if by_mouse {
+                    raise_mark(app);
+                }
+            },
+        );
     });
 }
 
@@ -1382,13 +1618,23 @@ fn close(app: &tauri::AppHandle, win: &WebviewWindow, edge: DockEdge, area: Moni
     }
     let outer_size = (frame.width(), frame.height());
     let home = (frame.left, frame.top);
-    let slide_px = SLIDE_LOGICAL * area.scale;
-    glide(app, win, edge, home, outer_size, slide_px, false, move |app, w| {
-        hide_main(w);
-        set_main_rect_no_activate(w, home, outer_size);
-        notify_frontend_dock(w, edge, true);
-        place_mark(app, edge);
-    });
+    let slide_px = drawer_slide_px(edge, outer_size);
+    glide(
+        app,
+        win,
+        edge,
+        home,
+        outer_size,
+        slide_px,
+        area.scale,
+        false,
+        move |app, w| {
+            hide_main(w);
+            set_main_rect_no_activate(w, home, outer_size);
+            notify_frontend_dock(w, edge, true);
+            place_mark(app, edge);
+        },
+    );
 }
 
 fn place_mark(app: &tauri::AppHandle, edge: DockEdge) {
@@ -1613,7 +1859,13 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
 
     match expanded_mark_action(on_mark, in_panel, busy, awaiting) {
         ExpandedMarkAction::Show => show_mark(app, edge, &area, along),
-        ExpandedMarkAction::Hide => hide_mark(app),
+        ExpandedMarkAction::Hide => {
+            if viewer_open {
+                hide_mark(app);
+            } else {
+                hide_mark_smooth(app, edge);
+            }
+        }
         ExpandedMarkAction::Keep => {}
     }
 
@@ -1773,9 +2025,19 @@ mod tests {
 
     #[test]
     fn slide_direction_moves_into_docked_edge() {
-        assert_eq!(slide_from(DockEdge::Left, (1920, 200), 14.0, 1.0), (1906, 200));
-        assert_eq!(slide_from(DockEdge::Right, (3500, 200), 14.0, 1.0), (3514, 200));
-        assert_eq!(slide_from(DockEdge::Top, (2400, 0), 14.0, 1.0), (2400, -14));
+        assert_eq!(slide_from(DockEdge::Left, (1920, 200), 340.0, 1.0), (1580, 200));
+        assert_eq!(slide_from(DockEdge::Right, (3500, 200), 340.0, 1.0), (3840, 200));
+        assert_eq!(slide_from(DockEdge::Top, (2400, 0), 580.0, 1.0), (2400, -580));
+        assert_eq!(drawer_slide_px(DockEdge::Left, (356, 588)), 356.0);
+        assert_eq!(drawer_slide_px(DockEdge::Top, (356, 588)), 588.0);
+        assert!((ease_out_cubic(0.0) - 0.0).abs() < 1e-6);
+        assert!((ease_out_cubic(1.0) - 1.0).abs() < 1e-6);
+        assert!(ease_out_cubic(0.5) > 0.8);
+        assert!((ease_in_out_cubic(0.0) - 0.0).abs() < 1e-6);
+        assert!((ease_in_out_cubic(0.5) - 0.5).abs() < 1e-6);
+        assert!((ease_in_out_cubic(1.0) - 1.0).abs() < 1e-6);
+        assert!(glide_duration(340.0, 1.0, true) >= Duration::from_millis(215));
+        assert!(glide_duration(960.0, 1.0, false) <= Duration::from_millis(235));
     }
 
     #[test]

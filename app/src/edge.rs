@@ -29,8 +29,8 @@ const EDGE_STICK: f64 = 24.0;
 const NEAR: f64 = 60.0;
 /// 鼠标停够这么久才算“碰一下”；两块屏之间路过不会误开，展开后抓手仍保留在鼠标下随时可拖
 const DWELL: Duration = Duration::from_millis(160);
-/// 展开、收起时顺着屏边挪的一小段
-const SLIDE: f64 = 14.0;
+/// 展开、收起时顺着屏边滑动的距离（配合透明度渐显/渐隐，顺滑弹出收起）
+const SLIDE: f64 = 44.0;
 
 /// 鼠标按在墨痕上了
 #[derive(Clone, Copy)]
@@ -565,7 +565,21 @@ pub fn refresh_mark(app: &tauri::AppHandle, edge: Option<DockEdge>) {
     }
 }
 
-/// 一格一格挪位置、改浓淡；中途又被叫去做别的就让位
+fn ease_out_cubic(t: f64) -> f64 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+fn ease_in_out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// 基于真实时钟平滑滑出 / 滑回并伴随透明度渐显渐隐；中途被打断立即让位
 fn glide(
     app: &tauri::AppHandle,
     win: &WebviewWindow,
@@ -582,26 +596,47 @@ fn glide(
     let (gen, animating) = (Arc::clone(&dock.anim_gen), Arc::clone(&dock.animating));
     let (app, win) = (app.clone(), win.clone());
     let (home_x, home_y) = (home.x, home.y);
+    let total = Duration::from_millis(if opening { 220 } else { 190 });
     thread::spawn(move || {
-        const STEPS: u32 = 10;
-        for step in 1..=STEPS {
+        let started = Instant::now();
+        let pending = Arc::new(AtomicBool::new(false));
+        loop {
             if gen.load(Ordering::SeqCst) != my_gen {
                 return;
             }
-            let t = f64::from(step) / f64::from(STEPS);
-            let eased = 1.0 - (1.0 - t).powi(3);
-            let open = if opening { eased } else { 1.0 - eased };
-            let (w, gen) = (win.clone(), Arc::clone(&gen));
-            let _ = win.run_on_main_thread(move || {
-                if gen.load(Ordering::SeqCst) != my_gen {
+            if started.elapsed() >= total {
+                break;
+            }
+            if !pending.swap(true, Ordering::SeqCst) {
+                let (w, gen_c, done) = (win.clone(), Arc::clone(&gen), Arc::clone(&pending));
+                if win
+                    .run_on_main_thread(move || {
+                        if gen_c.load(Ordering::SeqCst) == my_gen {
+                            let t = (started.elapsed().as_secs_f64() / total.as_secs_f64())
+                                .clamp(0.0, 1.0);
+                            let open = if opening {
+                                ease_out_cubic(t)
+                            } else {
+                                1.0 - ease_in_out_cubic(t)
+                            };
+                            with_window(&w, |ns_window, _| {
+                                ns_window.setAlphaValue(open);
+                                ns_window.setFrameOrigin(slide_from(
+                                    edge,
+                                    NSPoint::new(home_x, home_y),
+                                    1.0 - open,
+                                ));
+                            });
+                        }
+                        done.store(false, Ordering::SeqCst);
+                    })
+                    .is_err()
+                {
+                    pending.store(false, Ordering::SeqCst);
                     return;
                 }
-                with_window(&w, |ns_window, _| {
-                    ns_window.setAlphaValue(open);
-                    ns_window.setFrameOrigin(slide_from(edge, NSPoint::new(home_x, home_y), 1.0 - open));
-                });
-            });
-            thread::sleep(Duration::from_millis(14));
+            }
+            thread::sleep(Duration::from_millis(8));
         }
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
