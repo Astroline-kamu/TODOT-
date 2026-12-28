@@ -45,6 +45,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 - **Your Own Shortcuts**: Settings lists the two global shortcuts plus search, new notepad page and note-to-task. Click one and press the new combination; clashes are refused with the reason, `Backspace` turns a shortcut off, and one button restores the defaults.
 - **Auto-Expanding Multi-Line Input**: Starts as a sleek single-line bar and expands seamlessly when typing long text or pressing `Shift + Enter` (first line becomes the title, subsequent lines automatically populate item details).
 - **Native Clipboard Images & Files**: Press `Ctrl + V` / `Cmd + V` anywhere (main input, detail view, or Spotlight) to paste screenshots (`PNG` / `CF_DIB`) or local files copied in Windows Explorer / macOS Finder (`CF_HDROP` / `NSPasteboard`, zero-copy disk storage). Click any attached file to open with its system default app.
+- **Full-Screen Picture Viewer**: Click any picture and it floats over a half-transparent wash on the current screen. Zoom around the pointer with the wheel or a pinch, without a limit, down to single pixels; drag to move, or use the minimap in the corner. Click the empty area, `✕` or `Esc` to close.
 
 ### Precision Time, Alerts & Closure
 - **Custom 24-Hour Time Picker & Inline Calendar**: Completely replaces native `<input type="datetime-local">` with a keyboard/wheel-friendly `HH:MM` dial (type 4 digits like `1430` or scroll wheel), quick day pills (`Today / Tomorrow / Day After / Next Mon`), inline themed monthly calendar, 2×4 time slots, and relative shortcuts (`+30m / +1h / +2h / ±1d`). The edit page keeps it to three words (date, time, repeat): click one to change just that, and it folds away once you have picked.
@@ -109,6 +110,7 @@ Built with **Rust + Tauri v2 + SQLite**, TODOT is designed as a calm, always-on-
 │   │   ├── edge.rs        # macOS: the draggable mark at the screen edge
 │   │   ├── edge_win.rs    # Windows: the same mark, on Win32
 │   │   ├── alert.rs       # Overdue watcher & full-screen ink reminder
+│   │   ├── viewer.rs      # Full-screen picture viewer
 │   │   ├── clipboard.rs   # Native clipboard reader (images + file drops)
 │   │   └── models.rs      # Shared Serde IPC data models
 │   └── ui/                # Zero-framework vanilla HTML / CSS / JS frontend

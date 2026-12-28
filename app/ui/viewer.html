@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ceramic">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TODOT 看图</title>
+  <link rel="stylesheet" href="viewer.css" />
+</head>
+<body>
+  <!-- 没有图的地方是一层透亮的墨，点一下就关 -->
+  <main class="stage is-away" id="stage" role="dialog" aria-modal="true" aria-labelledby="picName">
+    <img class="pic" id="pic" alt="" draggable="false" />
+    <!-- 放大到一格一格的时候换它来画 -->
+    <canvas class="cells" id="cells" aria-hidden="true"></canvas>
+    <p class="note hidden" id="note"></p>
+  </main>
+
+  <header class="slip bar" id="bar">
+    <span class="bar-name" id="picName"></span>
+    <span class="bar-size" id="picSize"></span>
+    <button type="button" class="bar-zoom" id="btnFit" title="回到整张 (0)">100%</button>
+    <button type="button" id="btnOpen" title="用系统默认的软件打开">打开</button>
+    <button type="button" class="is-danger" id="btnRemove" title="删掉这张图 (Delete)">删除</button>
+    <button type="button" class="bar-close" id="btnClose" title="关闭 (Esc)" aria-label="关闭">✕</button>
+  </header>
+
+  <aside class="slip map" id="map" aria-label="小地图，拖那个框换地方看">
+    <canvas id="mapPic"></canvas>
+    <i class="map-frame" id="mapFrame"></i>
+  </aside>
+
+  <script defer src="camera.js"></script>
+  <script defer src="viewer.js"></script>
+</body>
+</html>

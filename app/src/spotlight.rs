@@ -361,6 +361,10 @@ pub fn hide_spotlight_inner(app: &tauri::AppHandle, restore_prev_focus: bool) {
 }
 
 pub fn hide_spotlight_on_blur(app: &tauri::AppHandle) {
+    // 去看附件里的大图了，看完还回来
+    if crate::viewer::is_open(app) {
+        return;
+    }
     let should_hide = app
         .try_state::<ManagedSpotlight>()
         .and_then(|sm| {

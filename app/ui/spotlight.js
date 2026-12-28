@@ -180,7 +180,7 @@
           (a) => `
         <span class="spot-att-chip" title="${escapeHtml(a.name)}">
           ${a.kind === 'image' && a.previewDataUrl
-            ? `<img class="spot-att-thumb" src="${a.previewDataUrl}" alt="" />`
+            ? `<img class="spot-att-thumb" src="${a.previewDataUrl}" data-view-att="${a.id}" title="看大图" alt="" />`
             : `<span class="spot-att-ext">${escapeHtml(getExtLabel(a.name))}</span>`}
           <span class="spot-att-name">${escapeHtml(a.name)}</span>
           <button type="button" class="spot-att-rm" data-rm-att="${a.id}" title="移除">×</button>
@@ -448,17 +448,27 @@
     el.input.focus();
   });
 
-  el.attachList.addEventListener('click', async (e) => {
-    const rm = e.target.closest('[data-rm-att]');
-    if (!rm) return;
+  async function removeAttachment(id) {
     try {
-      const updated = await invoke('remove_quick_draft_attachment', { id: rm.dataset.rmAtt });
+      const updated = await invoke('remove_quick_draft_attachment', { id });
       if (updated) {
         draftAttachments = updated.attachments || [];
         renderDraftUI();
       }
     } catch (_e) {}
     el.input.focus();
+  }
+
+  el.attachList.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-rm-att]');
+    if (rm) {
+      removeAttachment(rm.dataset.rmAtt);
+      return;
+    }
+    const att = draftAttachments.find((a) => a.id === e.target.dataset.viewAtt);
+    if (!att) return;
+    window.__todotViewerRemove = () => removeAttachment(att.id);
+    invoke('open_image_viewer', { image: { name: att.name, mime: att.mime, dataUrl: att.previewDataUrl, removable: true } }).catch(() => {});
   });
 
   // 支持粘贴剪贴板图片、文件或纯文本

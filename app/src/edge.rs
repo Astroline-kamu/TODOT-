@@ -852,7 +852,7 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
                 g.await_entry
             })
             .unwrap_or(false);
-        let busy = ns_window.attachedSheet().is_some() || (is_key && editing);
+        let busy = ns_window.attachedSheet().is_some() || (is_key && editing) || crate::viewer::is_open(app);
         let leave = dock
             .inner
             .lock()

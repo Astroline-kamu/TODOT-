@@ -1473,7 +1473,7 @@ fn tick(app: &tauri::AppHandle, persist: &Persist) {
             g.await_entry
         })
         .unwrap_or(false);
-    let busy = (is_focused && editing) || is_main_modal_busy(&win);
+    let busy = (is_focused && editing) || is_main_modal_busy(&win) || crate::viewer::is_open(app);
 
     let leave = dock
         .inner

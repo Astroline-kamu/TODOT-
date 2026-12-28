@@ -5,6 +5,7 @@ mod dock;
 mod hotkey;
 mod instance;
 mod models;
+mod overlay;
 #[cfg(target_os = "macos")]
 mod edge;
 #[cfg(target_os = "windows")]
@@ -13,6 +14,7 @@ mod edge_win;
 mod screen;
 mod spotlight;
 mod storage;
+mod viewer;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,6 +30,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use crate::alert::{ManagedAlert, ALERT_WINDOW_LABEL};
+use crate::viewer::{ManagedViewer, ViewerImage, VIEWER_WINDOW_LABEL};
 use crate::dock::{DockEdge, ManagedDock};
 use crate::hotkey::{
     HotkeyManager, HotkeySlot, ManagedHotkey, QuickAddSession, SummonSession,
@@ -1217,11 +1220,12 @@ fn remove_image(
 #[tauri::command]
 fn read_image(
     store: State<'_, ManagedStore>,
+    kind: String,
     file_name: String,
     mime: String,
 ) -> Result<String, String> {
     let guard = store.0.lock().map_err(|_| "状态锁异常".to_string())?;
-    guard.read_image_data_url(&file_name, &mime)
+    guard.read_image_data_url(&kind, &file_name, &mime)
 }
 
 #[tauri::command]
@@ -1892,6 +1896,16 @@ fn on_global_hotkey(app: &tauri::AppHandle, slot: HotkeySlot) {
             return;
         }
     }
+    // 正看着大图：先收了它，焦点回到打开它的那扇窗
+    if viewer::is_open(app) {
+        let popup_open = app
+            .get_webview_window(QUICK_ADD_WINDOW_LABEL)
+            .is_some_and(|w| w.is_visible().unwrap_or(false));
+        viewer::close(app, false);
+        if slot == HotkeySlot::Summon || popup_open {
+            return;
+        }
+    }
     match slot {
         HotkeySlot::QuickAdd => trigger_spotlight(app),
         HotkeySlot::Summon => toggle_summon(app),
@@ -2051,6 +2065,23 @@ fn push_state_to_main(app: &tauri::AppHandle, next: &AppStateData) {
         }
     }
     dock::refresh_edge_mark(app);
+}
+
+#[tauri::command]
+async fn open_image_viewer(window: WebviewWindow, image: ViewerImage) {
+    viewer::open(&window, image);
+}
+
+#[tauri::command]
+fn get_viewer_image(viewer: State<'_, ManagedViewer>, store: State<'_, ManagedStore>) -> Option<serde_json::Value> {
+    let image = viewer.image()?;
+    let theme = store.0.lock().map(|g| g.settings().theme.clone()).ok()?;
+    Some(serde_json::json!({ "image": image, "theme": theme }))
+}
+
+#[tauri::command]
+async fn close_image_viewer(app: tauri::AppHandle, remove: bool) {
+    viewer::close(&app, remove);
 }
 
 #[tauri::command]
@@ -2362,6 +2393,7 @@ pub fn run() {
         .manage(ManagedStore(Mutex::new(storage)))
         .manage(anim_state)
         .manage(alert_state)
+        .manage(ManagedViewer::default())
         .manage(dock_state)
         .manage(spotlight_state);
     #[cfg(target_os = "macos")]
@@ -2599,6 +2631,9 @@ pub fn run() {
                     // 隐藏并复用全屏提醒窗，绝不反复销毁重建 WebView2，且确保立刻点击穿透
                     api.prevent_close();
                     alert::close_alert_overlay(window.app_handle(), false);
+                } else if window.label() == VIEWER_WINDOW_LABEL {
+                    api.prevent_close();
+                    viewer::close(window.app_handle(), false);
                 }
             }
             _ => {}
@@ -2637,6 +2672,9 @@ pub fn run() {
             alert_snooze_item,
             alert_open_item,
             preview_overdue_alert,
+            open_image_viewer,
+            get_viewer_image,
+            close_image_viewer,
             start_drag,
             drag_from_maximized,
             start_resize,

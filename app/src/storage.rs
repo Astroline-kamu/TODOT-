@@ -1991,8 +1991,8 @@ impl TodoStorage {
         Ok(self.state.clone())
     }
 
-    pub fn read_image_data_url(&self, file_name: &str, mime: &str) -> Result<String, String> {
-        let path = self.attachment_path("image", file_name)?;
+    pub fn read_image_data_url(&self, kind: &str, file_name: &str, mime: &str) -> Result<String, String> {
+        let path = self.attachment_path(kind, file_name)?;
         let bytes = fs::read(&path).map_err(|e| format!("读取图片失败: {}", e))?;
         let encoded = BASE64.encode(bytes);
         Ok(format!("data:{};base64,{}", mime, encoded))

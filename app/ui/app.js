@@ -41,7 +41,6 @@
   let detailReturnTarget = 'list'; // 'list' | 'history' | 'search'
   let activeDetailId = null;
   let lastRenderedDetailId = null;
-  let activeLightboxImageId = null;
   const qaQuick = new window.TodotQuickParse.QuickParseSession();
   let qaTimePicker = null;
   let detailTimePicker = null;
@@ -204,12 +203,6 @@
     btnDetailNextBar: $('btnDetailNextBar'),
     detailNextTitle: $('detailNextTitle'),
 
-    imageLightbox: $('imageLightbox'),
-    lightboxImg: $('lightboxImg'),
-    lightboxCaption: $('lightboxCaption'),
-    btnLightboxOpen: $('btnLightboxOpen'),
-    btnLightboxClose: $('btnLightboxClose'),
-    btnLightboxDel: $('btnLightboxDel'),
 
     undoBar: $('undoBar'),
     undoText: $('undoText'),
@@ -483,7 +476,7 @@
       .map((att, idx) => `
         <span class="qa-attach-chip" title="${escapeHtml(att.name)}">
           ${att.kind === 'image' && att.dataUrl
-            ? `<img class="qa-attach-thumb" src="${att.dataUrl}" alt="" />`
+            ? `<img class="qa-attach-thumb" src="${att.dataUrl}" data-qa-pic="${idx}" title="看大图" alt="" />`
             : `<span class="qa-attach-ext">${escapeHtml(getExtLabel(att.name))}</span>`}
           <span class="qa-attach-name">${escapeHtml(att.name)}</span>
           <button type="button" class="qa-attach-rm" data-qa-rm="${idx}" title="移除">×</button>
@@ -745,7 +738,6 @@
     if (idx === -1) return;
     const nextIdx = (idx + delta + ordered.length) % ordered.length;
     activeDetailId = ordered[nextIdx].id;
-    closeLightbox();
     render();
     if (el.detailScroll) el.detailScroll.scrollTop = 0;
   }
@@ -1766,7 +1758,6 @@
     activeDetailId = null;
     lastRenderedDetailId = null;
     renamingTagId = null;
-    closeLightbox();
     await refreshTagNotes();
     render();
     requestAnimationFrame(() => el.notesEditor.focus());
@@ -1857,7 +1848,6 @@
     searchOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
-    closeLightbox();
     render();
     await refreshReviewAnalytics(reviewRangeDays);
   }
@@ -1878,7 +1868,6 @@
     searchOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
-    closeLightbox();
     await Promise.all([refreshStorageInfo(), refreshHotkeyInfo(), refreshAutostartInfo()]);
     render();
   }
@@ -1916,7 +1905,6 @@
     notesOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
-    closeLightbox();
     searchOpen = true;
     render();
     requestAnimationFrame(() => {
@@ -1949,7 +1937,6 @@
     lastRenderedDetailId = null;
     historyOpen = detailReturnTarget === 'history';
     searchOpen = detailReturnTarget === 'search';
-    closeLightbox();
     render();
     if (historyOpen) {
       refreshReviewAnalytics(reviewRangeDays);
@@ -1958,24 +1945,16 @@
     }
   }
 
-  async function openLightbox(imageId) {
-    const item = state.items.find((x) => x.id === activeDetailId);
-    const img = item?.images?.find((i) => i.id === imageId);
+  /** 点明细里的图：去看大图的窗口 */
+  function viewItemImage(imageId) {
+    const itemId = activeDetailId;
+    const img = state.items.find((x) => x.id === itemId)?.images?.find((i) => i.id === imageId);
     if (!img) return;
-    activeLightboxImageId = imageId;
-    el.lightboxCaption.textContent = `${img.name} · ${formatCompactDateTime(img.addedAt)}`;
-    el.imageLightbox.classList.remove('hidden');
-    try {
-      el.lightboxImg.src = await store.readImage(img);
-    } catch (_e) {
-      showUndo('读取图片失败', false);
-    }
-  }
-
-  function closeLightbox() {
-    activeLightboxImageId = null;
-    el.imageLightbox.classList.add('hidden');
-    el.lightboxImg.src = '';
+    store.viewImage(img, async () => {
+      state = await store.removeImage(itemId, imageId);
+      render();
+      showUndo('已删除图片');
+    }).catch(() => showUndo('打不开看图窗口', false));
   }
 
   /* ========================================================================
@@ -2088,13 +2067,11 @@
     });
 
     el.btnShade.addEventListener('click', async () => {
-      closeLightbox();
       state = await store.updateSettings({ shaded: !state.settings.shaded });
       render();
     });
 
     el.btnMaximize.addEventListener('click', () => {
-      closeLightbox();
       store.toggleMaximize().catch(() => {});
     });
 
@@ -2701,11 +2678,19 @@
     });
 
     el.qaAttachList.addEventListener('click', (e) => {
+      const drop = (att) => {
+        qaStagedAttachments = qaStagedAttachments.filter((a) => a !== att);
+        renderQaStagedAttachments();
+      };
       const btn = e.target.closest('[data-qa-rm]');
-      if (!btn) return;
-      const idx = Number(btn.dataset.qaRm);
-      qaStagedAttachments.splice(idx, 1);
-      renderQaStagedAttachments();
+      if (btn) {
+        drop(qaStagedAttachments[Number(btn.dataset.qaRm)]);
+        return;
+      }
+      const pic = e.target.closest('[data-qa-pic]');
+      if (!pic) return;
+      const att = qaStagedAttachments[Number(pic.dataset.qaPic)];
+      store.viewImage(att, () => drop(att)).catch(() => showUndo('打不开看图窗口', false));
     });
 
     // 主输入框支持直接拖入图片和文件
@@ -2992,7 +2977,7 @@
         return;
       }
       const card = e.target.closest('[data-open-img]');
-      if (card) openLightbox(card.dataset.openImg);
+      if (card) viewItemImage(card.dataset.openImg);
     });
 
     el.detailFileList.addEventListener('click', async (e) => {
@@ -3014,29 +2999,6 @@
           });
         }
       }
-    });
-
-    el.btnLightboxOpen.addEventListener('click', () => {
-      const item = state.items.find((x) => x.id === activeDetailId);
-      const img = item?.images?.find((i) => i.id === activeLightboxImageId);
-      if (img) {
-        store.openAttachment('image', img.fileName).catch((err) => {
-          showUndo(String(err.message || err || '打开图片失败'), false);
-        });
-      }
-    });
-
-    el.btnLightboxClose.addEventListener('click', closeLightbox);
-    el.imageLightbox.addEventListener('click', (e) => {
-      if (e.target === el.imageLightbox || e.target.classList.contains('lightbox-stage')) closeLightbox();
-    });
-    el.btnLightboxDel.addEventListener('click', async () => {
-      if (!activeDetailId || !activeLightboxImageId) return;
-      const imgId = activeLightboxImageId;
-      closeLightbox();
-      state = await store.removeImage(activeDetailId, imgId);
-      render();
-      showUndo('已删除图片');
     });
 
     async function triggerUndoAction() {
@@ -3091,7 +3053,6 @@
       if (e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
         e.preventDefault();
         if (!e.repeat) {
-          closeLightbox();
           store.toggleMaximize().catch(() => {});
         }
         return;
@@ -3137,9 +3098,7 @@
 
       // 输入法选字时按 Esc 是取消选字，别把整页关了
       if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        if (!el.imageLightbox.classList.contains('hidden')) {
-          closeLightbox();
-        } else if (activeDetailId && detailWhenOpen) {
+        if (activeDetailId && detailWhenOpen) {
           openWhen('');
         } else if (activeDetailId) {
           closeDetail();
@@ -3188,7 +3147,7 @@
         return;
       }
 
-      if (activeDetailId && el.imageLightbox.classList.contains('hidden')) {
+      if (activeDetailId) {
         if ((e.altKey && e.key === 'ArrowRight') || (!editing && e.key === 'ArrowRight')) {
           e.preventDefault();
           stepDetail(1);
@@ -3254,7 +3213,7 @@
 
   // 用快捷键唤出来的：光标直接放到能写字的地方
   window.__todotSummoned = function () {
-    if (!state || !el.imageLightbox.classList.contains('hidden')) return;
+    if (!state) return;
     requestAnimationFrame(() => {
       if (isTypingIn(document.activeElement)) return;
       if (notesOpen) el.notesEditor.focus();
@@ -3278,7 +3237,6 @@
     settingsOpen = false;
     historyOpen = false;
     notesOpen = false;
-    closeLightbox();
     if (itemId && state.items.some((x) => x.id === itemId)) {
       openWhen('');
       activeDetailId = itemId;
@@ -3325,7 +3283,6 @@
     historyOpen = false;
     activeDetailId = null;
     lastRenderedDetailId = null;
-    closeLightbox();
     el.qaTimeBar.classList.add('hidden');
     render();
 

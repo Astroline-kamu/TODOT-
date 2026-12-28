@@ -130,11 +130,22 @@
         return this._imageCache.get(imgMeta.fileName);
       }
       const dataUrl = await invoke('read_image', {
+        kind: imgMeta.kind || 'image',
         fileName: imgMeta.fileName,
         mime: imgMeta.mime || 'image/jpeg'
       });
       this._imageCache.set(imgMeta.fileName, dataUrl);
       return dataUrl;
+    }
+
+    /**
+     * 看大图：全屏的看图窗口，哪儿的图都走这里。
+     * image 给 fileName（存好的）或 dataUrl（还没存的）；给了 onRemove，那边才有“删除”
+     */
+    async viewImage(image, onRemove = null) {
+      const { kind = 'image', fileName = '', name = '', mime = '', dataUrl = '' } = image;
+      global.__todotViewerRemove = onRemove;
+      return invoke('open_image_viewer', { image: { kind, fileName, name, mime, dataUrl, removable: Boolean(onRemove) } });
     }
 
     async undo() {

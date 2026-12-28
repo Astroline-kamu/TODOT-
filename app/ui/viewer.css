@@ -1,0 +1,172 @@
+/* 看图窗口：整块屏蒙一层透亮的墨，图浮在上面。色值与 styles.css 里的宣纸 / 夜墨保持一致 */
+:root {
+  --font-ui: "LXGW WenKai", "霞鹜文楷", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-mono: "LXGW WenKai Mono", "霞鹜文楷等宽", "Cascadia Mono", Consolas, Menlo, "PingFang SC", "Microsoft YaHei UI", monospace;
+  --wash: rgba(17, 19, 22, 0.62);           /* 两种天色都压墨：图的白边在浅底上会糊掉 */
+}
+
+html[data-theme="graphite"] {
+  --surface: rgba(21, 23, 26, 0.94);
+  --border: rgba(226, 228, 224, 0.24);
+  --hover: rgba(226, 228, 224, 0.10);
+  --text: #E4E4DF;
+  --text-muted: #BEC3C5;
+  --signal: #F6A089;
+}
+
+html[data-theme="ceramic"] {
+  --surface: rgba(233, 232, 227, 0.96);
+  --border: rgba(28, 30, 33, 0.26);
+  --hover: rgba(28, 30, 33, 0.08);
+  --text: #1B1D20;
+  --text-muted: #3F4348;
+  --signal: #A93A26;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: transparent !important;
+  font-family: var(--font-ui);
+  color: var(--text);
+}
+
+.hidden { display: none !important; }
+
+.stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--wash);
+  cursor: default;
+  touch-action: none;
+  transition: opacity 0.18s ease;
+}
+
+.stage.on-pic { cursor: grab; }
+.stage.is-held { cursor: grabbing; }
+
+.stage.is-away,
+.stage.is-away ~ .slip {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pic {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  box-shadow: 0 6px 34px rgba(0, 0, 0, 0.34);
+}
+
+.pic.is-blocky { image-rendering: pixelated; box-shadow: none; }
+
+.cells {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.note {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  height: 24px;
+  text-align: center;
+  color: #E4E4DF;
+  pointer-events: none;
+}
+
+.slip {
+  position: absolute;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.30);
+  transition: opacity 0.18s ease;
+}
+
+.bar {
+  top: 18px;
+  right: 18px;
+  max-width: calc(100vw - 36px);
+  height: 38px;
+  padding: 0 5px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bar-name {
+  min-width: 0;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+
+.bar-size {
+  margin: 0 8px 0 10px;
+  font: 12px var(--font-mono);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.bar button {
+  height: 28px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: 13px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bar button:hover { background: var(--hover); }
+.bar button:focus-visible { outline: 1px solid var(--border); }
+.bar .bar-zoom { min-width: 62px; font-family: var(--font-mono); font-size: 12px; }
+.bar .is-danger { color: var(--signal); }
+.bar .bar-close { font-size: 14px; }
+
+.map {
+  right: 18px;
+  bottom: 18px;
+  padding: 6px;
+  line-height: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.map canvas { display: block; border-radius: 2px; }
+
+.map-frame {
+  position: absolute;
+  border: 1.5px solid #C8462E;               /* 朱砂，两种天色都压得住 */
+  border-radius: 1px;
+  background: rgba(200, 70, 46, 0.12);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+/* 整张都在眼前时用不上它，退淡一些 */
+.map.is-whole { opacity: 0.6; }
+.map.is-whole:hover { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stage, .slip { transition: none; }
+}

@@ -346,6 +346,7 @@ button {
 }
 
 .spot-att-thumb {
+  cursor: zoom-in;
   width: 18px;
   height: 18px;
   border-radius: 2px;

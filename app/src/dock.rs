@@ -559,7 +559,11 @@ where
                     g.await_entry
                 })
                 .unwrap_or(false);
-            let keep_open = cursor_inside || (is_focused && editing) || awaiting || in_grace;
+            let keep_open = cursor_inside
+                || (is_focused && editing)
+                || awaiting
+                || in_grace
+                || crate::viewer::is_open(&app);
 
             if keep_open {
                 if let Ok(mut g) = dock.inner.lock() {

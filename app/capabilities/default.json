@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for ClearDo main window",
-  "windows": ["main", "alert-overlay", "quick-add", "edge-mark"],
+  "windows": ["main", "alert-overlay", "quick-add", "edge-mark", "image-viewer"],
   "permissions": [
     "core:default",
     "dialog:default",
