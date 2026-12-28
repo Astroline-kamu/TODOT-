@@ -399,7 +399,7 @@ button {
 
   position: relative;
   margin-top: auto;
-  padding: 8px 12px 9px 16px;
+  padding: 8px 12px 9px 14px;
   background: var(--bank);
   color: var(--text);
   display: flex;
@@ -423,17 +423,18 @@ button {
   pointer-events: none;
 }
 
+/* 一排刚好放满 560px，有草稿时最挤：“12.28 17:30”加上已存、清空也不许折行 */
 .spot-left,
 .spot-right {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .spot-due-readout {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 3px;
   background: var(--accent-soft);
   border: 1px solid transparent;
@@ -453,7 +454,7 @@ button {
 
 .spot-chip {
   height: 26px;
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: 3px;
   border: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -470,7 +471,7 @@ button {
 .spot-imp-btn {
   font-family: var(--font-sans);
   font-size: 13.5px;
-  padding: 0 10px;
+  padding: 0 8px;
   color: var(--text);
 }
 
@@ -494,14 +495,15 @@ button {
 .spot-text-btn {
   font-size: 13px;
   color: var(--text-sub);
-  padding: 3px 7px;
+  padding: 3px 4px;
   border-radius: 3px;
+  white-space: nowrap;
 }
 .spot-text-btn:hover { color: var(--danger); background: var(--surface-subtle); }
 
 .spot-submit-btn {
   height: 27px;
-  padding: 0 12px;
+  padding: 0 10px;
   border-radius: 3px;
   border: 1px solid var(--accent);
   background: var(--accent-soft);
