@@ -1,6 +1,6 @@
 [package]
 name = "todot-desktop"
-version = "0.3.1"
+version = "0.3.2"
 description = "TODOT — A palindrome for closing the loop. Local-first understated sci-fi desktop todo & notepad."
 license = "MIT"
 repository = "https://github.com/Astroline-kamu/TODOT-"
