@@ -1468,8 +1468,22 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
 }
 
 .sub-time.is-scheduled { color: var(--accent); }
+.sub-time.is-initial-due {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  opacity: 0.68;
+}
+.sub-time.is-postponed {
+  color: var(--signal-ink);
+  opacity: 0.92;
+}
 .sub-time.is-overdue { color: var(--signal-ink); font-weight: 600; }
 .sub-time.is-completed { color: var(--done); }
+.sub-time.is-completed.is-late-done {
+  color: var(--done);
+  text-decoration: underline dotted var(--signal-line);
+  text-underline-offset: 2px;
+}
 
 .sub-carry-tag {
   padding: 0 4px;
@@ -2069,6 +2083,140 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   gap: 4px;
 }
 
+.when-edit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+}
+
+.when-edit-label {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.when-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.when-edit-mini {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-sub);
+  font-size: 11px;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+
+.when-edit-mini:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.when-edit-mini.is-primary {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.when-edit-mini.is-primary:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.when-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.when-cell {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--surface-input);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  text-align: left;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.when-cell.is-editable:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.when-cell.is-open {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.when-cell.is-readonly {
+  cursor: default;
+  background: var(--surface-subtle);
+}
+
+.when-cell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.when-cell-lbl {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.when-cell-tag {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.when-cell-tag.is-accent { color: var(--accent); }
+.when-cell-tag.is-warn { color: var(--signal-ink); }
+.when-cell-tag.is-done { color: var(--done); }
+
+.when-cell-val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.when-cell-val.is-struck {
+  text-decoration: line-through;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.when-cell-val.is-overdue { color: var(--signal-ink); }
+.when-cell-val.is-done { color: var(--done); }
+.when-cell-val.is-empty { color: var(--text-muted); font-weight: 400; }
+
 .when-note {
   margin: 0;
   font-size: 12px;
@@ -2087,7 +2235,8 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 .tp-root.is-simple .tp-head { justify-content: center; }
 .tp-root.is-simple .tp-dial { gap: 6px; }
 .tp-root.is-simple .tp-nudge { width: 30px; }
-.tp-root.is-simple .tp-slot-grid { grid-template-columns: repeat(5, 1fr); }
+.tp-root.is-simple .tp-slot-grid,
+.when-picker .tp-slot-grid { grid-template-columns: repeat(5, 1fr); }
 
 /* ==========================================================================
    视图五：Tag 标签页记事本
@@ -2651,6 +2800,20 @@ html[data-theme="ceramic"] {
   font-size: 11px;
   color: var(--text-muted);
 }
+
+.review-postpone-bar {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  padding: 4px 6px;
+  border-radius: 3px;
+  background: var(--surface-input);
+  text-align: center;
+}
+
+.review-postpone-bar:empty { display: none; }
+.review-postpone-bar.has-warn { color: var(--signal-ink); background: var(--signal-soft); }
 
 .history-day-strip {
   display: flex;

@@ -255,6 +255,7 @@ fn create_seed_state() -> AppStateData {
     let d1_done = day_at_str(-1, 16, 40);
     let d2_create = day_at_str(-2, 14, 20);
     let d2_due = day_at_str(-1, 17, 30);
+    let def_due = default_due_str();
 
     let items = vec![
         TodoItem {
@@ -264,6 +265,8 @@ fn create_seed_state() -> AppStateData {
             verify_note: String::new(),
             created_at: d2_create.clone(),
             created_date: date_part(&d2_create),
+            started_at: d2_create.clone(),
+            initial_due_at: d2_due.clone(),
             due_at: d2_due,
             completed_at: String::new(),
             completed_date: String::new(),
@@ -283,7 +286,9 @@ fn create_seed_state() -> AppStateData {
             verify_note: String::new(),
             created_at: now_str.clone(),
             created_date: today.clone(),
-            due_at: default_due_str(),
+            started_at: now_str.clone(),
+            initial_due_at: def_due.clone(),
+            due_at: def_due.clone(),
             completed_at: String::new(),
             completed_date: String::new(),
             deleted_at: String::new(),
@@ -302,7 +307,9 @@ fn create_seed_state() -> AppStateData {
             verify_note: String::new(),
             created_at: now_str.clone(),
             created_date: today.clone(),
-            due_at: default_due_str(),
+            started_at: now_str.clone(),
+            initial_due_at: def_due.clone(),
+            due_at: def_due,
             completed_at: String::new(),
             completed_date: String::new(),
             deleted_at: String::new(),
@@ -321,6 +328,8 @@ fn create_seed_state() -> AppStateData {
             verify_note: "已核对 WAL 模式与历史日志表，重启读写正常。".to_string(),
             created_at: d1_create.clone(),
             created_date: date_part(&d1_create),
+            started_at: d1_create.clone(),
+            initial_due_at: d1_due.clone(),
             due_at: d1_due,
             completed_at: d1_done.clone(),
             completed_date: date_part(&d1_done),
@@ -371,6 +380,8 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
             text                  TEXT NOT NULL,
             notes                 TEXT NOT NULL DEFAULT '',
             verify_note           TEXT NOT NULL DEFAULT '',
+            started_at            TEXT NOT NULL DEFAULT '',
+            initial_due_at        TEXT NOT NULL DEFAULT '',
             due_at                TEXT NOT NULL DEFAULT '',
             created_at            TEXT NOT NULL,
             created_date          TEXT NOT NULL DEFAULT '',
@@ -473,6 +484,14 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
             "verify_note",
             "ALTER TABLE items ADD COLUMN verify_note TEXT NOT NULL DEFAULT ''",
         ),
+        (
+            "started_at",
+            "ALTER TABLE items ADD COLUMN started_at TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "initial_due_at",
+            "ALTER TABLE items ADD COLUMN initial_due_at TEXT NOT NULL DEFAULT ''",
+        ),
     ] {
         if !table_has_column(&conn, "items", col)? {
             conn.execute(ddl, [])
@@ -483,6 +502,28 @@ fn open_and_init_db(db_file: &Path) -> Result<Connection, String> {
     conn.execute_batch(
         "
         UPDATE items SET created_date = substr(created_at, 1, 10) WHERE created_date = '' AND length(created_at) >= 10;
+        UPDATE items SET started_at = created_at WHERE started_at = '' AND created_at != '';
+        UPDATE items
+        SET initial_due_at = (
+            SELECT e.payload
+            FROM item_events e
+            WHERE e.item_id = items.id
+              AND e.event_type IN ('created', 'recurrence_spawned')
+              AND length(e.payload) >= 16
+              AND e.payload LIKE '____-__-__T__:__%'
+            ORDER BY e.id ASC
+            LIMIT 1
+        )
+        WHERE initial_due_at = ''
+          AND EXISTS (
+            SELECT 1
+            FROM item_events e
+            WHERE e.item_id = items.id
+              AND e.event_type IN ('created', 'recurrence_spawned')
+              AND length(e.payload) >= 16
+              AND e.payload LIKE '____-__-__T__:__%'
+          );
+        UPDATE items SET initial_due_at = due_at WHERE initial_due_at = '' AND due_at != '';
         UPDATE items SET completed_at = created_at WHERE done = 1 AND completed_at = '';
         UPDATE items SET completed_date = substr(completed_at, 1, 10) WHERE done = 1 AND completed_date = '' AND length(completed_at) >= 10;
         CREATE INDEX IF NOT EXISTS idx_items_created_date ON items(created_date);
@@ -681,7 +722,7 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
     {
         let mut stmt = conn
             .prepare(
-                "SELECT id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id, verify_note
+                "SELECT id, text, notes, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id, verify_note, started_at, initial_due_at
                  FROM items
                  WHERE deleted_at = ''
                  ORDER BY sort_order ASC",
@@ -690,17 +731,30 @@ fn load_state_from_db(conn: &Connection) -> Result<AppStateData, String> {
         let rows = stmt
             .query_map([], |row| {
                 let id: String = row.get(0)?;
+                let due_at: String = row.get(3)?;
                 let created_at: String = row.get(4)?;
                 let created_date_raw: String = row.get(5)?;
                 let completed_at: String = row.get(6)?;
                 let completed_date_raw: String = row.get(7)?;
                 let rec_raw: String = row.get(12)?;
+                let started_at_raw: String = row.get(15)?;
+                let initial_due_raw: String = row.get(16)?;
                 Ok(TodoItem {
                     id,
                     text: row.get(1)?,
                     notes: row.get(2)?,
                     verify_note: row.get(14)?,
-                    due_at: row.get(3)?,
+                    started_at: if started_at_raw.is_empty() {
+                        created_at.clone()
+                    } else {
+                        started_at_raw
+                    },
+                    initial_due_at: if initial_due_raw.is_empty() {
+                        due_at.clone()
+                    } else {
+                        initial_due_raw
+                    },
+                    due_at,
                     created_date: if created_date_raw.is_empty() {
                         date_part(&created_at)
                     } else {
@@ -855,12 +909,14 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
     {
         let mut item_stmt = tx
             .prepare(
-                "INSERT INTO items (id, text, notes, verify_note, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?11, ?12, ?13, ?14)
+                "INSERT INTO items (id, text, notes, verify_note, started_at, initial_due_at, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, '', ?12, ?13, ?14, ?15, ?16)
                  ON CONFLICT(id) DO UPDATE SET
                    text = excluded.text,
                    notes = excluded.notes,
                    verify_note = excluded.verify_note,
+                   started_at = excluded.started_at,
+                   initial_due_at = excluded.initial_due_at,
                    due_at = excluded.due_at,
                    created_at = excluded.created_at,
                    created_date = excluded.created_date,
@@ -899,6 +955,12 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
             if item.created_date.is_empty() {
                 item.created_date = date_part(&item.created_at);
             }
+            if item.started_at.is_empty() {
+                item.started_at = item.created_at.clone();
+            }
+            if item.initial_due_at.is_empty() && !item.due_at.is_empty() {
+                item.initial_due_at = item.due_at.clone();
+            }
             if item.done && item.completed_at.is_empty() {
                 item.completed_at = now_str.clone();
             }
@@ -915,6 +977,8 @@ fn save_state_to_db(conn: &mut Connection, data: &mut AppStateData) -> Result<()
                     item.text,
                     item.notes,
                     item.verify_note,
+                    item.started_at,
+                    item.initial_due_at,
                     item.due_at,
                     item.created_at,
                     item.created_date,
@@ -1177,6 +1241,12 @@ impl TodoStorage {
             if item.created_date.is_empty() {
                 item.created_date = date_part(&item.created_at);
             }
+            if item.started_at.is_empty() {
+                item.started_at = item.created_at.clone();
+            }
+            if item.initial_due_at.is_empty() && !item.due_at.is_empty() {
+                item.initial_due_at = item.due_at.clone();
+            }
             if item.done && item.completed_at.is_empty() {
                 item.completed_at = now_local_str();
             }
@@ -1193,21 +1263,25 @@ impl TodoStorage {
                        text = ?1,
                        notes = ?2,
                        verify_note = ?3,
-                       due_at = ?4,
-                       created_at = ?5,
-                       created_date = ?6,
-                       completed_at = ?7,
-                       completed_date = ?8,
-                       done = ?9,
-                       important = ?10,
-                       sort_order = ?11,
-                       recurrence = ?12,
-                       recurrence_spawned_id = ?13
-                     WHERE id = ?14 AND deleted_at = ''",
+                       started_at = ?4,
+                       initial_due_at = ?5,
+                       due_at = ?6,
+                       created_at = ?7,
+                       created_date = ?8,
+                       completed_at = ?9,
+                       completed_date = ?10,
+                       done = ?11,
+                       important = ?12,
+                       sort_order = ?13,
+                       recurrence = ?14,
+                       recurrence_spawned_id = ?15
+                     WHERE id = ?16 AND deleted_at = ''",
                     params![
                         item.text,
                         item.notes,
                         item.verify_note,
+                        item.started_at,
+                        item.initial_due_at,
                         item.due_at,
                         item.created_at,
                         item.created_date,
@@ -1671,7 +1745,9 @@ impl TodoStorage {
             notes: clean_notes,
             verify_note: String::new(),
             created_date: date_part(&now_str),
+            started_at: now_str.clone(),
             created_at: now_str,
+            initial_due_at: final_due.clone(),
             due_at: final_due.clone(),
             completed_at: String::new(),
             completed_date: String::new(),
@@ -1772,6 +1848,8 @@ impl TodoStorage {
         if record_undo {
             self.remember_undo();
         }
+        let mut started_changed_to: Option<String> = None;
+        let mut initial_due_changed_to: Option<String> = None;
         let mut due_changed_to: Option<String> = None;
         let mut done_event: Option<&'static str> = None;
         let mut mutated = false;
@@ -1795,10 +1873,35 @@ impl TodoStorage {
                     mutated = true;
                 }
             }
+            if let Some(started_at) = patch.started_at {
+                let clean = started_at.trim().to_string();
+                let next = if clean.is_empty() {
+                    item.created_at.clone()
+                } else {
+                    clean
+                };
+                if item.started_at != next {
+                    started_changed_to = Some(next.clone());
+                    item.started_at = next;
+                    mutated = true;
+                }
+            }
+            if let Some(initial_due_at) = patch.initial_due_at {
+                let clean = initial_due_at.trim().to_string();
+                if !clean.is_empty() && item.initial_due_at != clean {
+                    initial_due_changed_to = Some(clean.clone());
+                    item.initial_due_at = clean;
+                    mutated = true;
+                }
+            }
             if let Some(due_at) = patch.due_at {
-                if item.due_at != due_at {
-                    due_changed_to = Some(due_at.clone());
-                    item.due_at = due_at;
+                let clean = due_at.trim().to_string();
+                if item.due_at != clean {
+                    if item.initial_due_at.is_empty() && !clean.is_empty() {
+                        item.initial_due_at = clean.clone();
+                    }
+                    due_changed_to = Some(clean.clone());
+                    item.due_at = clean;
                     mutated = true;
                 }
             }
@@ -1837,6 +1940,12 @@ impl TodoStorage {
         }
         let need_daily_refresh = due_changed_to.is_some() || done_event.is_some();
         let mut res = self.persist_single_item_by_id(id, need_daily_refresh)?;
+        if let Some(new_start) = started_changed_to {
+            append_event(&self.conn, id, "started_changed", &new_start);
+        }
+        if let Some(new_init_due) = initial_due_changed_to {
+            append_event(&self.conn, id, "initial_due_changed", &new_init_due);
+        }
         if let Some(new_due) = due_changed_to {
             append_event(&self.conn, id, "due_changed", &new_due);
         }
@@ -1885,7 +1994,9 @@ impl TodoStorage {
             notes: src.notes,
             verify_note: String::new(),
             created_date: date_part(&now_str),
+            started_at: now_str.clone(),
             created_at: now_str,
+            initial_due_at: next_due.clone(),
             due_at: next_due.clone(),
             completed_at: String::new(),
             completed_date: String::new(),
@@ -1901,12 +2012,14 @@ impl TodoStorage {
 
         self.conn
             .execute(
-                "INSERT INTO items (id, text, notes, verify_note, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
-                 VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, '', '', '', 0, ?7, ?8, ?9, '')",
+                "INSERT INTO items (id, text, notes, verify_note, started_at, initial_due_at, due_at, created_at, created_date, completed_at, completed_date, deleted_at, done, important, sort_order, recurrence, recurrence_spawned_id)
+                 VALUES (?1, ?2, ?3, '', ?4, ?5, ?6, ?7, ?8, '', '', '', 0, ?9, ?10, ?11, '')",
                 params![
                     next_item.id,
                     next_item.text,
                     next_item.notes,
+                    next_item.started_at,
+                    next_item.initial_due_at,
                     next_item.due_at,
                     next_item.created_at,
                     next_item.created_date,
@@ -2242,6 +2355,9 @@ impl TodoStorage {
 
         self.remember_undo();
         if let Some(item) = self.state.items.iter_mut().find(|x| x.id == id) {
+            if item.initial_due_at.is_empty() && !item.due_at.is_empty() {
+                item.initial_due_at = item.due_at.clone();
+            }
             let parsed_due = chrono::NaiveDateTime::parse_from_str(&item.due_at, "%Y-%m-%dT%H:%M").ok();
             let base = match parsed_due {
                 Some(dt) if dt > now => dt,
@@ -2634,19 +2750,51 @@ impl TodoStorage {
 
         let mut on_time_completed = 0usize;
         let mut late_completed = 0usize;
+        let mut postponed_completed = 0usize;
+        let mut postponed_items = 0usize;
+        let mut postponed_base = 0usize;
         for it in &self.state.items {
-            if !it.deleted_at.is_empty() || !it.done {
+            if !it.deleted_at.is_empty() {
                 continue;
             }
-            let cdate = if it.completed_date.is_empty() {
+            let created_d = if it.created_date.is_empty() {
+                date_part(&it.created_at)
+            } else {
+                it.created_date.clone()
+            };
+            let comp_d = if it.completed_date.is_empty() {
                 date_part(&it.completed_at)
             } else {
                 it.completed_date.clone()
             };
-            if cdate >= start_str && cdate <= today_str {
-                if !it.due_at.is_empty()
+            let due_d = date_part(&it.due_at);
+            let baseline_due = if it.initial_due_at.is_empty() {
+                it.due_at.as_str()
+            } else {
+                it.initial_due_at.as_str()
+            };
+            let is_postponed =
+                !baseline_due.is_empty() && !it.due_at.is_empty() && it.due_at.as_str() > baseline_due;
+
+            let in_window_created = !created_d.is_empty() && created_d >= start_str && created_d <= today_str;
+            let in_window_done = it.done && !comp_d.is_empty() && comp_d >= start_str && comp_d <= today_str;
+            let in_window_active_due =
+                !it.done && !due_d.is_empty() && due_d >= start_str && due_d <= today_str;
+
+            if (in_window_created || in_window_done || in_window_active_due) && !baseline_due.is_empty() {
+                postponed_base += 1;
+                if is_postponed {
+                    postponed_items += 1;
+                }
+            }
+
+            if in_window_done {
+                if is_postponed {
+                    postponed_completed += 1;
+                }
+                if !baseline_due.is_empty()
                     && !it.completed_at.is_empty()
-                    && it.completed_at > it.due_at
+                    && it.completed_at.as_str() > baseline_due
                 {
                     late_completed += 1;
                 } else {
@@ -2687,6 +2835,9 @@ impl TodoStorage {
             total_completed,
             on_time_completed,
             late_completed,
+            postponed_completed,
+            postponed_items,
+            postponed_base,
             total_snoozed,
             total_due_shifted,
             overdue_days,
@@ -2967,18 +3118,38 @@ pub fn format_daily_text_from_items(items: &[TodoItem], target_date: &str, expor
     day_active.sort_by(|a, b| b.important.cmp(&a.important).then_with(|| a.order.cmp(&b.order)));
     day_done.sort_by(|a, b| a.completed_at.cmp(&b.completed_at));
 
+    let postponed_in_export = carryover
+        .iter()
+        .chain(day_active.iter())
+        .chain(day_done.iter())
+        .filter(|it| {
+            let init_due = if it.initial_due_at.is_empty() {
+                it.due_at.as_str()
+            } else {
+                it.initial_due_at.as_str()
+            };
+            !init_due.is_empty() && !it.due_at.is_empty() && it.due_at.as_str() > init_due
+        })
+        .count();
+
     let mut out = String::new();
     out.push_str(&format!("TODOT 每日清单 — {}\n", target_date));
     out.push_str(&format!(
         "导出时间：{}\n",
         exported_at.replace('T', " ")
     ));
+    let postpone_suffix = if postponed_in_export > 0 {
+        format!(" · 含延期 {}", postponed_in_export)
+    } else {
+        String::new()
+    };
     out.push_str(&format!(
-        "统计：当日新建 {} · 当日完成 {} · 历史遗留 {} · 当日未完成 {}\n",
+        "统计：当日新建 {} · 当日完成 {} · 历史遗留 {} · 当日未完成 {}{}\n",
         created_on_day,
         day_done.len(),
         carryover.len(),
-        day_active.len()
+        day_active.len(),
+        postpone_suffix
     ));
     out.push_str("========================================\n");
 
@@ -2992,22 +3163,44 @@ pub fn format_daily_text_from_items(items: &[TodoItem], target_date: &str, expor
             let imp = if it.important { "[重点] " } else { "" };
             buf.push_str(&format!("{}. {} {}{}\n", idx + 1, check, imp, it.text));
 
-            let created_s = format_compact_stamp_for_export(&it.created_at, target_date);
-            let mut time_line = format!("   时间：{}", created_s);
-            if !it.due_at.is_empty() {
-                time_line.push_str(&format!(
-                    " → {}",
-                    format_compact_stamp_for_export(&it.due_at, target_date)
-                ));
-            }
-            if mark_done && !it.completed_at.is_empty() {
-                time_line.push_str(&format!(
-                    " · 完成于 {}",
-                    format_compact_stamp_for_export(&it.completed_at, target_date)
-                ));
-            }
-            buf.push_str(&time_line);
-            buf.push('\n');
+            let start_src = if it.started_at.is_empty() {
+                it.created_at.as_str()
+            } else {
+                it.started_at.as_str()
+            };
+            let init_due_src = if it.initial_due_at.is_empty() {
+                it.due_at.as_str()
+            } else {
+                it.initial_due_at.as_str()
+            };
+            let start_s = format_compact_stamp_for_export(start_src, target_date);
+            let init_due_s = format_compact_stamp_for_export(init_due_src, target_date);
+            let final_due_s = format_compact_stamp_for_export(&it.due_at, target_date);
+            let due_tag = if !init_due_src.is_empty() && !it.due_at.is_empty() {
+                if it.due_at.as_str() > init_due_src {
+                    "（延期）"
+                } else if it.due_at.as_str() < init_due_src {
+                    "（提前）"
+                } else {
+                    ""
+                }
+            } else {
+                ""
+            };
+            let done_s = if mark_done && !it.completed_at.is_empty() {
+                let ts = format_compact_stamp_for_export(&it.completed_at, target_date);
+                if !init_due_src.is_empty() && it.completed_at.as_str() > init_due_src {
+                    format!("{}（超初定）", ts)
+                } else {
+                    ts
+                }
+            } else {
+                "未完成".to_string()
+            };
+            buf.push_str(&format!(
+                "   时间：开始 {} · 初定预计 {} · 最终预计 {}{} · 实际完成 {}\n",
+                start_s, init_due_s, final_due_s, due_tag, done_s
+            ));
 
             let notes = it.notes.trim();
             if !notes.is_empty() {
@@ -3072,6 +3265,8 @@ mod export_tests {
             verify_note: if id == "3" { "线上回归通过\n已同步群里".to_string() } else { String::new() },
             created_at: c_at.to_string(),
             created_date: date_part(c_at),
+            started_at: c_at.to_string(),
+            initial_due_at: due.to_string(),
             due_at: due.to_string(),
             completed_at: comp.to_string(),
             completed_date: date_part(comp),
@@ -3088,19 +3283,23 @@ mod export_tests {
 
     #[test]
     fn formats_daily_export_sections_accurately() {
+        let mut postponed = mk("1", "遗留任务", "2026-12-23T14:00", "2026-12-25T17:30", false, "", true);
+        postponed.initial_due_at = "2026-12-24T17:30".to_string();
         let items = vec![
-            mk("1", "遗留任务", "2026-12-23T14:00", "2026-12-24T17:30", false, "", true),
+            postponed,
             mk("2", "今日待办", "2026-12-25T09:30", "2026-12-25T17:30", false, "", false),
             mk("3", "今日已完成", "2026-12-25T10:00", "2026-12-25T12:00", true, "2026-12-25T11:20", false),
         ];
         let txt = format_daily_text_from_items(&items, "2026-12-25", "2026-12-25T15:00");
         assert!(txt.contains("TODOT 每日清单 — 2026-12-25"));
+        assert!(txt.contains("含延期 1"));
         assert!(txt.contains("【历史遗留未完成】(1)"));
         assert!(txt.contains("[重点] 遗留任务"));
+        assert!(txt.contains("初定预计 12.24 17:30 · 最终预计 17:30（延期） · 实际完成 未完成"));
         assert!(txt.contains("【当日未完成】(1)"));
         assert!(txt.contains("步骤一"));
         assert!(txt.contains("【当日已完成】(1)"));
-        assert!(txt.contains("完成于 11:20"));
+        assert!(txt.contains("开始 10:00 · 初定预计 12:00 · 最终预计 12:00 · 实际完成 11:20"));
         assert!(txt.contains("验证：线上回归通过"));
         assert!(txt.contains("         已同步群里"));
     }
@@ -3176,6 +3375,8 @@ mod export_tests {
                 verify_note: String::new(),
                 created_at: "2026-12-26T09:00".to_string(),
                 created_date: "2026-12-26".to_string(),
+                started_at: "2026-12-26T09:00".to_string(),
+                initial_due_at: "2026-12-26T17:30".to_string(),
                 due_at: "2026-12-26T17:30".to_string(),
                 completed_at: String::new(),
                 completed_date: String::new(),
@@ -3225,11 +3426,8 @@ mod export_tests {
                 UpdateItemPatch {
                     text: Some("增量新标题".to_string()),
                     notes: Some("增量新明细\n第二行".to_string()),
-                    verify_note: None,
-                    due_at: None,
-                    done: None,
                     important: Some(true),
-                    recurrence: None,
+                    ..Default::default()
                 },
                 false,
             )
@@ -3432,13 +3630,9 @@ mod export_tests {
             .update_item(
                 &orig_id,
                 UpdateItemPatch {
-                    text: None,
-                    notes: None,
-                    verify_note: None,
-                    due_at: None,
-                    done: None,
                     important: Some(true),
                     recurrence: Some("daily".to_string()),
+                    ..Default::default()
                 },
                 true,
             )
@@ -3560,6 +3754,8 @@ mod export_tests {
                     verify_note: String::new(),
                     created_at: format!("{}T09:00", today_str),
                     created_date: today_str.clone(),
+                    started_at: format!("{}T09:00", today_str),
+                    initial_due_at: format!("{}T17:30", today_str),
                     due_at: format!("{}T17:30", today_str),
                     completed_at: format!("{}T15:00", today_str),
                     completed_date: today_str.clone(),
@@ -3574,12 +3770,14 @@ mod export_tests {
                 },
                 TodoItem {
                     id: "rv_2".to_string(),
-                    text: "超时完成的任务".to_string(),
+                    text: "延期后完成的任务（超过初定但早于最终预计）".to_string(),
                     notes: String::new(),
                     verify_note: String::new(),
                     created_at: format!("{}T09:00", yest_str),
                     created_date: yest_str.clone(),
-                    due_at: format!("{}T12:00", yest_str),
+                    started_at: format!("{}T09:00", yest_str),
+                    initial_due_at: format!("{}T12:00", yest_str),
+                    due_at: format!("{}T18:00", yest_str),
                     completed_at: format!("{}T16:00", yest_str),
                     completed_date: yest_str.clone(),
                     deleted_at: String::new(),
@@ -3620,11 +3818,159 @@ mod export_tests {
         assert_eq!(rev.total_completed, 2);
         assert_eq!(rev.on_time_completed, 1);
         assert_eq!(rev.late_completed, 1);
+        assert_eq!(rev.postponed_completed, 1);
+        assert_eq!(rev.postponed_items, 1);
+        assert_eq!(rev.postponed_base, 2);
         assert_eq!(rev.total_snoozed, 1);
         assert_eq!(rev.total_due_shifted, 1);
         assert_eq!(rev.current_streak, 2);
 
         drop(storage);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn four_timestamps_preserve_initial_due_and_allow_manual_start_and_calibration() {
+        let tmp = std::env::temp_dir().join(format!("todot_4ts_{}.db", new_id("db")));
+        let conn = open_and_init_db(&tmp).unwrap();
+        let mut storage = TodoStorage {
+            bootstrap_file: tmp.clone(),
+            data_dir: tmp.parent().unwrap().to_path_buf(),
+            db_file: tmp.clone(),
+            images_dir: tmp.parent().unwrap().to_path_buf(),
+            files_dir: tmp.parent().unwrap().to_path_buf(),
+            drafts_dir: tmp.parent().unwrap().to_path_buf(),
+            conn,
+            state: AppStateData {
+                items: Vec::new(),
+                daily_logs: Vec::new(),
+                settings: AppSettings::default(),
+            },
+            undo_stack: VecDeque::new(),
+            last_backup_dir: None,
+        };
+
+        let init_due = day_at_str(2, 17, 30);
+        let postponed_due = day_at_str(4, 17, 30);
+        let expected_snoozed = day_at_str(4, 18, 30);
+        let st = storage
+            .add_item_with_attachments(
+                "四时间点追踪测试".to_string(),
+                String::new(),
+                init_due.clone(),
+                Vec::new(),
+                false,
+                "",
+            )
+            .unwrap();
+        let item_id = st.items[0].id.clone();
+        assert_eq!(st.items[0].started_at, st.items[0].created_at);
+        assert_eq!(st.items[0].initial_due_at, init_due);
+        assert_eq!(st.items[0].due_at, init_due);
+
+        // 修改最终预计完成时间（延期）-> 初定预计必须保持不变
+        let after_postpone = storage
+            .update_item(
+                &item_id,
+                UpdateItemPatch {
+                    due_at: Some(postponed_due.clone()),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert_eq!(after_postpone.items[0].initial_due_at, init_due);
+        assert_eq!(after_postpone.items[0].due_at, postponed_due);
+
+        // 提醒延后（snooze）同样不得覆盖初定预计
+        let after_snooze = storage.snooze_item(&item_id, 60).unwrap();
+        assert_eq!(after_snooze.items[0].initial_due_at, init_due);
+        assert_eq!(after_snooze.items[0].due_at, expected_snoozed);
+
+        // 手动调整开始时间 -> created_at 保持不变，started_at 落盘
+        let orig_created = after_snooze.items[0].created_at.clone();
+        storage
+            .update_item(
+                &item_id,
+                UpdateItemPatch {
+                    started_at: Some("2026-12-26T08:30".to_string()),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+
+        let reloaded = load_state_from_db(&storage.conn).unwrap();
+        assert_eq!(reloaded.items[0].created_at, orig_created);
+        assert_eq!(reloaded.items[0].started_at, "2026-12-26T08:30");
+        assert_eq!(reloaded.items[0].initial_due_at, init_due);
+        assert_eq!(reloaded.items[0].due_at, expected_snoozed);
+
+        drop(storage);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn migration_backfills_started_at_and_initial_due_at_from_events() {
+        let tmp = std::env::temp_dir().join(format!("todot_mig_4ts_{}.db", new_id("db")));
+        // 模拟旧版本数据库（不含 started_at 和 initial_due_at 列）
+        {
+            let raw = Connection::open(&tmp).unwrap();
+            raw.execute_batch(
+                "
+                CREATE TABLE items (
+                    id TEXT PRIMARY KEY,
+                    text TEXT NOT NULL,
+                    notes TEXT NOT NULL DEFAULT '',
+                    verify_note TEXT NOT NULL DEFAULT '',
+                    due_at TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    created_date TEXT NOT NULL DEFAULT '',
+                    completed_at TEXT NOT NULL DEFAULT '',
+                    completed_date TEXT NOT NULL DEFAULT '',
+                    deleted_at TEXT NOT NULL DEFAULT '',
+                    done INTEGER NOT NULL DEFAULT 0,
+                    important INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    recurrence TEXT NOT NULL DEFAULT '',
+                    recurrence_spawned_id TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE item_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    item_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    event_date TEXT NOT NULL,
+                    event_at TEXT NOT NULL,
+                    payload TEXT NOT NULL DEFAULT ''
+                );
+                INSERT INTO items (id, text, due_at, created_at, created_date, sort_order)
+                VALUES
+                    ('t_ev', '有事件记录的延期旧任务', '2026-12-28T17:30', '2026-12-25T14:00', '2026-12-25', 0),
+                    ('t_no_ev', '无事件记录的旧任务', '2026-12-26T17:30', '2026-12-26T09:00', '2026-12-26', 1);
+                INSERT INTO item_events (item_id, event_type, event_date, event_at, payload)
+                VALUES
+                    ('t_ev', 'created', '2026-12-25', '2026-12-25T14:00', '2026-12-25T17:30'),
+                    ('t_ev', 'due_changed', '2026-12-27', '2026-12-27T10:00', '2026-12-28T17:30');
+                ",
+            )
+            .unwrap();
+        }
+
+        let conn = open_and_init_db(&tmp).unwrap();
+        let loaded = load_state_from_db(&conn).unwrap();
+        assert_eq!(loaded.items.len(), 2);
+
+        let ev_item = loaded.items.iter().find(|x| x.id == "t_ev").unwrap();
+        assert_eq!(ev_item.started_at, "2026-12-25T14:00");
+        assert_eq!(ev_item.initial_due_at, "2026-12-25T17:30");
+        assert_eq!(ev_item.due_at, "2026-12-28T17:30");
+
+        let no_ev = loaded.items.iter().find(|x| x.id == "t_no_ev").unwrap();
+        assert_eq!(no_ev.started_at, "2026-12-26T09:00");
+        assert_eq!(no_ev.initial_due_at, "2026-12-26T17:30");
+        assert_eq!(no_ev.due_at, "2026-12-26T17:30");
+
+        drop(conn);
         let _ = fs::remove_file(&tmp);
     }
 

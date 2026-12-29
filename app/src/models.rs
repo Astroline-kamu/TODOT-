@@ -39,6 +39,10 @@ pub struct TodoItem {
     #[serde(default)]
     pub created_date: String,
     #[serde(default)]
+    pub started_at: String,
+    #[serde(default)]
+    pub initial_due_at: String,
+    #[serde(default)]
     pub due_at: String,
     #[serde(default)]
     pub completed_at: String,
@@ -96,6 +100,9 @@ pub struct ReviewAnalytics {
     pub total_completed: usize,
     pub on_time_completed: usize,
     pub late_completed: usize,
+    pub postponed_completed: usize,
+    pub postponed_items: usize,
+    pub postponed_base: usize,
     pub total_snoozed: usize,
     pub total_due_shifted: usize,
     pub overdue_days: usize,
@@ -305,12 +312,14 @@ pub struct PendingAttachmentInput {
     pub data_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateItemPatch {
     pub text: Option<String>,
     pub notes: Option<String>,
     pub verify_note: Option<String>,
+    pub started_at: Option<String>,
+    pub initial_due_at: Option<String>,
     pub due_at: Option<String>,
     pub done: Option<bool>,
     pub important: Option<bool>,

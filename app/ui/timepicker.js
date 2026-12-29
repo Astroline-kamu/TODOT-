@@ -81,6 +81,7 @@
       this.onPick = typeof options.onPick === 'function' ? options.onPick : () => {};
       this.compact = Boolean(options.compact);
       this.simple = Boolean(options.simple);
+      this.noOverdueWarn = Boolean(options.noOverdueWarn);
       this.slots = options.slots || TIME_SLOTS;
       this.value = toLocalValue(parseLocalValue(options.value));
       this.calendarOpen = false;
@@ -177,13 +178,15 @@
       this.render();
       this.onChange(this.value);
       this.onLayout();
-      if (closeCalendar) this.onPick();
+      if (closeCalendar && this.el.root.classList.contains('is-simple')) this.onPick();
     }
 
-    /** simple 模式下露出哪一样：'date' / 'time' / ''（都收起） */
-    showSection(name) {
+    /** simple 模式下露出哪一样：'date' / 'time' / 'full' / ''（都收起） */
+    showSection(name, opts = {}) {
       if (this.container.contains(document.activeElement)) document.activeElement.blur(); // 先把打到一半的存下
       this.el.root.dataset.section = name;
+      this.el.root.classList.toggle('is-simple', this.simple && name !== 'full');
+      this.noOverdueWarn = Boolean(opts.noOverdueWarn);
       this.calendarOpen = name === 'date';
       if (this.calendarOpen) {
         const dt = parseLocalValue(this.value);
@@ -292,7 +295,7 @@
         if (target.dataset.tpSlot) {
           const [hh, mm] = target.dataset.tpSlot.split(':').map(Number);
           this._applyHourMin(hh, mm);
-          this.onPick();
+          if (this.el.root.classList.contains('is-simple')) this.onPick();
           return;
         }
 
@@ -423,7 +426,7 @@
       const nextMon = nextMondayDate(now);
 
       this.el.dateText.textContent = formatReadableDate(dt, now);
-      this.el.dateReadout.classList.toggle('is-overdue', dt.getTime() < now.getTime());
+      this.el.dateReadout.classList.toggle('is-overdue', !this.noOverdueWarn && dt.getTime() < now.getTime());
       this.el.dateReadout.classList.toggle('cal-open', this.calendarOpen);
       this.el.calCaret.textContent = this.calendarOpen ? '▴' : '▾';
 
