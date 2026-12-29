@@ -392,12 +392,29 @@
     return Boolean(initDue && item && item.dueAt && item.dueAt < initDue);
   }
 
+  /** 超期标签：满 1 天显示「超期N天」，不足 1 天用小时/分钟 */
+  function formatOverdueTag(overdueMs) {
+    if (!overdueMs || overdueMs <= 0) return '';
+    const totalMins = Math.max(1, Math.floor(overdueMs / 60000));
+    if (totalMins >= 1440) {
+      return `超期${Math.floor(totalMins / 1440)}天`;
+    }
+    if (totalMins >= 60) {
+      const hours = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      return mins > 0 ? `超期${hours}小时${mins}分` : `超期${hours}小时`;
+    }
+    return `超期${totalMins}分钟`;
+  }
+
   function getItemTimeInfo(item) {
     const now = new Date();
     const startedAt = getEffectiveStartedAt(item);
     const initialDueAt = getEffectiveInitialDueAt(item);
     const dueDt = parseLocalDateTime(item.dueAt);
-    const overdue = Boolean(dueDt && !item.done && dueDt.getTime() < now.getTime());
+    const overdueMs = dueDt && !item.done ? Math.max(0, now.getTime() - dueDt.getTime()) : 0;
+    const overdue = overdueMs > 0;
+    const overdueTag = overdue ? formatOverdueTag(overdueMs) : '';
     const postponed = isPostponedItem(item);
     const completedLateInitial = Boolean(
       item.done && item.completedAt && initialDueAt && item.completedAt > initialDueAt
@@ -414,6 +431,8 @@
       completedFull: formatFullStamp(item.completedAt),
       postponed,
       overdue,
+      overdueMs,
+      overdueTag,
       completedLateInitial,
       text: item.dueAt ? formatCompactDateTime(item.dueAt) : formatCompactDateTime(startedAt)
     };
@@ -710,7 +729,6 @@
     const today = todayDateStr();
     const carry = !item.done && isCarryoverItem(item, today);
     const cDate = item.createdDate || extractDate(item.createdAt);
-    const carryDays = carry && cDate ? Math.max(1, daysBetweenDates(cDate, today)) : 0;
     const numStr = !item.done && options.showIndex !== false ? `<span class="item-index">${pad2(idx + 1)}</span>` : '';
     const ti = getItemTimeInfo(item);
     const hasNotes = Boolean(item.notes && item.notes.trim());
@@ -750,7 +768,7 @@
           ${verifyPreviewHtml}
           <div class="todo-subline">
             ${dateBadge}
-            ${carry ? `<span class="sub-carry-tag">遗留${carryDays}天</span>` : ''}
+            ${ti.overdueTag ? `<span class="sub-carry-tag" title="已超期 ${escapeHtml(spanText(ti.overdueMs))}（截止 ${escapeHtml(ti.dueFull)}）">${escapeHtml(ti.overdueTag)}</span>` : ''}
             ${recurLbl ? `<span class="sub-recur-tag" title="周期重复：${recurLbl}（完成后自动生成下一期）">↻ ${recurLbl}</span>` : ''}
             <span class="sub-time" title="开始时间 ${escapeHtml(ti.startedFull)}">${escapeHtml(ti.startedShort)}</span>
             ${duePartHtml}
@@ -946,11 +964,14 @@
   }
 
   function spanText(ms) {
-    const min = Math.max(1, Math.round(ms / 60000));
+    const min = Math.max(1, Math.floor(ms / 60000));
     if (min < 60) return `${min} 分钟`;
     const hours = Math.floor(min / 60);
-    if (hours < 24) return `${hours} 小时`;
-    return hours % 24 ? `${Math.floor(hours / 24)} 天 ${hours % 24} 小时` : `${hours / 24} 天`;
+    const remMin = min % 60;
+    if (hours < 24) return remMin ? `${hours} 小时 ${remMin} 分钟` : `${hours} 小时`;
+    const days = Math.floor(hours / 24);
+    const remHour = hours % 24;
+    return remHour ? `${days} 天 ${remHour} 小时` : `${days} 天`;
   }
 
   function shortDeltaText(ms) {
@@ -1025,25 +1046,25 @@
         el.detailCellCompleted.title = `实际完成 ${formatFullStamp(completedAt)}（在初定预计前完成）`;
       }
     } else {
+      const overdueMs = isOverdue ? Math.max(0, now - dueDt.getTime()) : 0;
       el.detailValCompleted.textContent = '未完成';
       el.detailValCompleted.className = 'when-cell-val is-empty';
-      el.detailTagCompleted.textContent = isOverdue ? '已逾期' : '';
+      el.detailTagCompleted.textContent = isOverdue ? formatOverdueTag(overdueMs) : '';
       el.detailTagCompleted.className = `when-cell-tag ${isOverdue ? 'is-warn' : ''}`;
-      el.detailCellCompleted.title = '任务尚未完成';
+      el.detailCellCompleted.title = isOverdue
+        ? `任务尚未完成，已超期 ${spanText(overdueMs)}`
+        : '任务尚未完成';
     }
   }
 
-  /** 一句话交代来龙去脉：几时开始、拖了几天、是否延期、还剩多久或耗时多久 */
+  /** 一句话交代来龙去脉：几时开始、是否延期、超期或剩余时间 / 完成耗时 */
   function renderWhenNote(item) {
-    const today = todayDateStr();
-    const cDate = item.createdDate || extractDate(item.createdAt);
     const startDt = parseLocalDateTime(getEffectiveStartedAt(item));
     const initDue = parseLocalDateTime(getEffectiveInitialDueAt(item));
     const due = parseLocalDateTime(item.dueAt);
     const left = due ? due.getTime() - Date.now() : 0;
     const late = !item.done && due && left < 0;
     const parts = [`${formatShortStamp(getEffectiveStartedAt(item))} 开始`];
-    if (isCarryoverItem(item, today) && cDate) parts.push(`遗留 ${Math.max(1, daysBetweenDates(cDate, today))} 天`);
     if (isPostponedItem(item) && due && initDue && due.getTime() > initDue.getTime()) {
       parts.push(`较初定延期 ${spanText(due.getTime() - initDue.getTime())}`);
     }
@@ -1054,7 +1075,7 @@
       }
       parts.push(item.completedAt ? `${formatShortStamp(item.completedAt)} 做完` : '已做完');
     } else if (due) {
-      parts.push(late ? `已经过了 ${spanText(-left)}` : `还剩 ${spanText(left)}`);
+      parts.push(late ? `超期 ${spanText(-left)}` : `还剩 ${spanText(left)}`);
     }
     el.detailWhenNote.textContent = parts.join(' · ');
     el.detailWhenNote.classList.toggle('is-overdue', Boolean(late));
