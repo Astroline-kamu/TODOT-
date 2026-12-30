@@ -469,12 +469,16 @@ fn primary_mouse_vk() -> i32 {
     }
 }
 
+/// 主键这会儿是不是按着
+pub fn primary_down() -> bool {
+    unsafe { (GetAsyncKeyState(primary_mouse_vk()) as u16 & 0x8000) != 0 }
+}
+
 fn cursor_and_lbutton() -> Option<(i32, i32, bool)> {
     unsafe {
         let mut pt = POINT::default();
         if GetCursorPos(&mut pt) != 0 {
-            let down = (GetAsyncKeyState(primary_mouse_vk()) as u16 & 0x8000) != 0;
-            return Some((pt.x, pt.y, down));
+            return Some((pt.x, pt.y, primary_down()));
         }
     }
     None

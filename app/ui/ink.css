@@ -289,7 +289,7 @@ html[data-theme="graphite"] .ink-struck { --wash-wet: rgba(210, 214, 212, 0.30);
    落几滴、落哪儿、什么墨形由 ink.js 现编，关键帧 inkFlow 也在那边生成。
    过场前后纸先变实（.ink-solid），挡住底下系统玻璃换深浅的那一跳 */
 .todo-widget.is-translucent { transition: background-color 0.6s ease; }
-.ink-solid .todo-widget.is-translucent { background-color: var(--surface); transition-duration: 0.12s; }
+:is(.ink-solid, .is-held) .todo-widget.is-translucent { background-color: var(--surface); transition-duration: 0.12s; }
 html[data-ink-switch] .todo-widget.is-translucent { transition: none; }
 html[data-ink-switch]::view-transition { pointer-events: none; }
 html[data-ink-switch]::view-transition-group(root) { animation: none; }

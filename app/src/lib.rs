@@ -60,6 +60,9 @@ struct WindowAnimState {
     gen: Arc<AtomicU64>,
     animating: Arc<AtomicBool>,
     applying_vibrancy: Arc<AtomicBool>,
+    /// 手正拖着窗口边，毛玻璃暂时换成了实底
+    #[cfg(target_os = "windows")]
+    holding_glass: Arc<AtomicBool>,
     plain: Mutex<Option<PlainFrame>>,
     current_height: Arc<Mutex<f64>>,
     /// 没收成一条时的高
@@ -73,6 +76,8 @@ impl WindowAnimState {
             gen: Arc::new(AtomicU64::new(0)),
             animating: Arc::new(AtomicBool::new(false)),
             applying_vibrancy: Arc::new(AtomicBool::new(false)),
+            #[cfg(target_os = "windows")]
+            holding_glass: Arc::new(AtomicBool::new(false)),
             plain: Mutex::new(None),
             current_height: Arc::new(Mutex::new(if settings.shaded {
                 WIN_HEIGHT_SHADED
@@ -353,6 +358,12 @@ mod win_acrylic {
         let _ = func(hwnd, &mut data);
     }
 
+    /// 拖边改大小时垫在底下的实色，与界面的 --surface 同色（ACCENT_ENABLE_GRADIENT = 1）
+    pub fn set_solid_ground(hwnd: isize, is_dark: bool) {
+        let ground = if is_dark { (21, 23, 26, 255) } else { (233, 232, 227, 255) };
+        unsafe { set_composition(hwnd, 1, 2, ground) }
+    }
+
     /// 在 Windows 10/11 上真正启用跨窗口实时毛玻璃（ACCENT_ENABLE_ACRYLICBLURBEHIND = 4），
     /// 即使窗口失焦悬浮在其它软件上方，背后内容依然保持实时高斯毛玻璃模糊。
     pub fn set_frosted_glass(hwnd: isize, enabled: bool, is_dark: bool) {
@@ -565,6 +576,80 @@ fn apply_vibrancy_effect(window: &WebviewWindow, translucent: bool, theme: &str)
         // 视图操作只能在主线程；收起/展开动画会从后台线程走到这里
         let win = window.clone();
         let _ = window.run_on_main_thread(move || mac_glass::sync(&win, translucent, is_dark));
+    }
+}
+
+/// 记下窗口现在的大小，下次打开照旧。铺满是一时的，不记
+fn keep_window_size(window: &WebviewWindow, width: f64, height: f64) {
+    if window.state::<ManagedDock>().is_maximized() || width < 295.0 || height < 260.0 {
+        return;
+    }
+    if let Ok(mut guard) = window.state::<ManagedStore>().0.lock() {
+        guard.save_window_size(width, height);
+    }
+}
+
+/// 手正拖着窗口边时，毛玻璃先换成同色的实底，松手再装回来。返回 false 是没人在拖
+/// （快捷键、贴边、铺满这些一下子就改完的），由调用的地方当场重装。
+///
+/// 亚克力要按新尺寸重建，拖一步就得拆了重装一次：窗口一明一暗地闪，后面的画也被拖慢。
+///
+/// 客栈要把一扇窗凿大。老板娘不肯凿一寸糊一回纸，先挂了床旧被面挡着，
+/// 等匠人收了锤子，才照最后的窗洞糊了张新的。被面一撤，屋里那位客人翻了个身，问怎么才天亮。
+#[cfg(target_os = "windows")]
+fn hold_glass(window: &WebviewWindow, translucent: bool, theme: &str) -> bool {
+    if !edge_win::primary_down() {
+        return false;
+    }
+    let holding = Arc::clone(&window.state::<WindowAnimState>().holding_glass);
+    if holding.swap(true, Ordering::SeqCst) {
+        return true; // 已经蒙上了，拖多少步都只蒙这一次
+    }
+    if translucent {
+        let _ = window.eval("document.documentElement.classList.add('is-held');");
+        if let Ok(hwnd) = window.hwnd() {
+            win_acrylic::set_solid_ground(hwnd.0 as isize, theme != "ceramic");
+        }
+    }
+    let win = window.clone();
+    thread::spawn(move || {
+        while edge_win::primary_down() {
+            thread::sleep(Duration::from_millis(30));
+        }
+        // 松手时系统可能还要再改一次大小（贴到屏幕边上自动铺半边），等它落定
+        thread::sleep(Duration::from_millis(60));
+        let main = win.clone();
+        let asked = win.run_on_main_thread(move || {
+            main.state::<WindowAnimState>().holding_glass.store(false, Ordering::SeqCst);
+            release_glass(&main);
+        });
+        if asked.is_err() {
+            holding.store(false, Ordering::SeqCst);
+        }
+    });
+    true
+}
+
+/// 松手了：照最后的尺寸装一次玻璃，记下大小，再让界面透回去
+#[cfg(target_os = "windows")]
+fn release_glass(window: &WebviewWindow) {
+    let Ok(settings) = window.state::<ManagedStore>().0.lock().map(|g| g.settings().clone()) else {
+        return;
+    };
+    if settings.translucent {
+        let applying = Arc::clone(&window.state::<WindowAnimState>().applying_vibrancy);
+        if !applying.swap(true, Ordering::SeqCst) {
+            apply_vibrancy_effect(window, true, &settings.theme);
+            applying.store(false, Ordering::SeqCst);
+        }
+    }
+    let _ = window.eval("document.documentElement.classList.remove('is-held');");
+    if settings.shaded {
+        return;
+    }
+    if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
+        let size = size.to_logical::<f64>(scale);
+        keep_window_size(window, size.width.round(), size.height.round());
     }
 }
 
@@ -2639,11 +2724,16 @@ pub fn run() {
                     if settings.shaded {
                         return;
                     }
-                    if settings.translucent {
-                        if !anim.applying_vibrancy.swap(true, Ordering::SeqCst) {
-                            apply_vibrancy_effect(&win, true, &settings.theme);
-                            anim.applying_vibrancy.store(false, Ordering::SeqCst);
-                        }
+                    #[cfg(target_os = "windows")]
+                    let held = hold_glass(&win, settings.translucent, &settings.theme);
+                    #[cfg(not(target_os = "windows"))]
+                    let held = false;
+                    if settings.translucent
+                        && !held
+                        && !anim.applying_vibrancy.swap(true, Ordering::SeqCst)
+                    {
+                        apply_vibrancy_effect(&win, true, &settings.theme);
+                        anim.applying_vibrancy.store(false, Ordering::SeqCst);
                     }
                     let scale = window.scale_factor().unwrap_or(1.0);
                     let lw = (size.width as f64 / scale).round();
@@ -2656,8 +2746,9 @@ pub fn run() {
                     if let Ok(mut g) = anim.current_height.lock() {
                         *g = lh;
                     }
-                    if let Ok(mut guard) = store.0.lock() {
-                        guard.save_window_size(lw, lh);
+                    // 拖着的时候不步步写库，松手一起记
+                    if !held {
+                        keep_window_size(&win, lw, lh);
                     }
                     let _ = win.eval(&format!(
                         "window.__todotWinSize && window.__todotWinSize({}, {});",
