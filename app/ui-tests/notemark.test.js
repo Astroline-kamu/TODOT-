@@ -132,36 +132,6 @@ check('页名', M.clean('---\n## **周会**纪要'), '\n周会纪要');
 check('列表和代码', M.clean('- [ ] 买`牛奶`\n```js\nlet a\n```'), '买牛奶\n\nlet a\n');
 check('转待办带地址', M.clean('看[文档](https://a.com)再说', true), '看文档 https://a.com再说');
 
-// ---- 没打记号的小标题：写成认出来的那几行 ----
-function titled(text, ...want) {
-  const lines = text.split('\n');
-  check(`titles ${JSON.stringify(text)}`, M.titles(lines, M.blocks(lines)).map((i) => lines[i]), want);
-}
-titled('2026 年度总结\n\n今年主要在收拾屋顶。\n\n主要成果\n1. 架子\n\n不足\n1. 太慢', '2026 年度总结', '主要成果', '不足');
-titled('待补充\n【用了多少水】', '待补充');
-titled('计划\n\n第一步\n先量屋顶，再买木头。', '计划', '第一步');
-// 底下只有一两个字，还看不出是正文
-titled('asdf\nasdf\n\n正文\na\n\ninter\n[asdf ]（阿斯蒂芬）\nxxcc');
-titled('正文\na，b');
-titled('正文\nasdfasdfasdfasdfasdf');
-// 底下有一行成句的、一条列表或一句引用，就算
-titled('正文\na\n今天把接口那块重新理了一遍，明天接着弄。', '正文');
-titled('正文\n今天把接口那块重新理了一遍又接着弄', '正文');
-titled('Notes\nThe pump failed twice before noon', 'Notes');
-titled('买菜\n- 葱', '买菜');
-titled('他说\n> 改天请你吃饭', '他说');
-titled('买牛奶\n\n买鸡蛋\n\n买咖啡豆\n\n买面包');
-titled('买牛奶\n\n买鸡蛋\n\n买咖啡豆\n\n回来记得把门锁上。');
-titled('就这一行');
-titled('正文写完了。\n接着写的短行\n再来一行。');
-titled('这句话有句号。\n\n这一行就是正文，比较长，长到不会有人拿它当标题看。');
-titled('总目标：\n先种活');
-titled('明年要把屋顶那一整块地全都收拾出来再说\n然后呢。');
-titled('- 列表\n\n# 真标题\n正文。');
-titled('\u3000\u3000缩进的一行\n正文。');
-titled('```\n代码里的短行\n\n还是代码。\n```');
-titled('');
-
 // ---- 值得看一眼的：写成 “类型:字” ----
 const tint = (text, ...want) => check(`tints ${text}`, M.tints(text).map((t) => `${t.type}:${text.slice(t.from, t.to)}`), want);
 tint('【全年用了多少水、省了多少】', 'open:【全年用了多少水、省了多少】');

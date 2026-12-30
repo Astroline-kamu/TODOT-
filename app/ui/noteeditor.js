@@ -28,12 +28,7 @@
     create: () => ({ focus: false, hold: null }),
     update: (value, tr) => tr.effects.reduce((v, e) => (e.is(setUi) ? { ...v, ...e.value } : v), value)
   });
-  const split = (state) => {
-    const text = state.doc.toString().split('\n');
-    const all = M.blocks(text);
-    for (const i of M.titles(text, all)) all[i].title = true;
-    return all;
-  };
+  const split = (state) => M.blocks(state.doc.toString().split('\n'));
   const blockField = StateField.define({
     create: split,
     update: (value, tr) => (tr.docChanged ? split(tr.state) : value)
@@ -301,10 +296,9 @@
       const text = line.text.slice(b.lead);
       const spans = M.inline(text, body);
 
-      // 上色：没打 # 的小标题、还没定的地方、领头的词。勾掉的不用再提醒，代码和链接里的不算
-      if (b.title) out.push(lineStyle('nm-title').range(start));
+      // 上色：还没定的地方、领头的词。勾掉的不用再提醒，代码和链接里的不算
       if (!(b.it && b.it.box === 'x')) {
-        for (const t of M.tints(text, body, !b.title && b.kind !== 'h')) {
+        for (const t of M.tints(text, body, b.kind !== 'h')) {
           if (!spans.some((s) => (s.type === 'link' || s.type === 'code') && s.from < t.to && s.to > t.from)) range(style(`nm-${t.type}`), t.from, t.to);
         }
       }
