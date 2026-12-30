@@ -45,23 +45,29 @@ html[data-theme="graphite"] {
   --text-sub: #D2D5D4;
   --text-muted: #BEC3C5;
 
-  --accent: #B0C8D4;                       /* 花青 */
-  --accent-soft: rgba(157, 183, 196, 0.14);
+  --accent: #7DBBE6;                       /* 石青：日子、能点的 */
+  --accent-soft: rgba(93, 164, 214, 0.17);
   --on-accent: #15171A;
-  --signal: #D9694F;                       /* 朱砂 */
-  --signal-ink: #F6A089;                    /* 写成字的朱砂，比色块亮一档 */
-  --signal-soft: rgba(217, 105, 79, 0.13);
-  --signal-line: rgba(217, 105, 79, 0.42);
-  --done: #86AC9A;                         /* 石绿 */
-  --done-soft: rgba(134, 172, 154, 0.16);
-  --danger: #D9694F;
-  --danger-soft: rgba(217, 105, 79, 0.14);
+  --signal: #E8664A;                       /* 朱砂：现在就要管 */
+  --signal-ink: #FF9F87;                    /* 写成字的朱砂，比色块亮一档 */
+  --signal-soft: rgba(232, 102, 74, 0.17);
+  --signal-line: rgba(232, 102, 74, 0.50);
+  --gold: #E0A83C;                         /* 藤黄：快到点、还没定 */
+  --gold-ink: #F2C668;
+  --gold-soft: rgba(224, 168, 60, 0.17);
+  --done: #62BE97;                         /* 石绿：成了 */
+  --done-ink: #74CBA6;
+  --done-soft: rgba(98, 190, 151, 0.18);
+  --danger: #E8664A;
+  --danger-soft: rgba(232, 102, 74, 0.17);
 
   --ink: #C9CDCC;
   --ink-hills: 0.30;
   --ink-glint: 0.34;                      /* 水面上的细波 */
   --on-bank: #E4E4DF;                      /* 压在近岸墨色上的字 */
   --on-bank-dim: rgba(228, 228, 223, 0.80);
+  --on-bank-late: #FF9F87;                 /* 近岸两种天色都是深墨，这两样共用 */
+  --on-bank-done: #7FD3AE;
   --wash-qing: rgba(20, 22, 26, 0.10);
   --wash-dan: rgba(210, 214, 212, 0.045);
   --wash-zhong: rgba(210, 214, 212, 0.085);
@@ -91,17 +97,21 @@ html[data-theme="ceramic"] {
   --text-sub: #2F3338;
   --text-muted: #3F4348;
 
-  --accent: #2B485B;
-  --accent-soft: rgba(53, 85, 106, 0.12);
+  --accent: #14507F;
+  --accent-soft: rgba(28, 98, 150, 0.13);
   --on-accent: #F3F2EE;
-  --signal: #A93A26;
-  --signal-ink: #7F2415;                    /* 写成字的朱砂，比色块深一档 */
-  --signal-soft: rgba(169, 58, 38, 0.10);
-  --signal-line: rgba(169, 58, 38, 0.38);
-  --done: #4F7466;
-  --done-soft: rgba(79, 116, 102, 0.14);
-  --danger: #A93A26;
-  --danger-soft: rgba(169, 58, 38, 0.12);
+  --signal: #BC3520;
+  --signal-ink: #8E2210;                    /* 写成字的朱砂，比色块深一档 */
+  --signal-soft: rgba(188, 53, 32, 0.12);
+  --signal-line: rgba(188, 53, 32, 0.42);
+  --gold: #C8871A;
+  --gold-ink: #643F00;
+  --gold-soft: rgba(214, 150, 30, 0.24);
+  --done: #2C7A5B;
+  --done-ink: #195A40;
+  --done-soft: rgba(44, 122, 91, 0.16);
+  --danger: #BC3520;
+  --danger-soft: rgba(188, 53, 32, 0.13);
 
   --ink: #1D2024;
   --ink-hills: 0.86;
@@ -374,7 +384,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .hdr-btn:hover { background: var(--surface-hover); color: var(--text); }
 .hdr-btn.active { background: var(--accent-soft); color: var(--accent); }
 .hdr-btn.signal-on { color: var(--signal-ink); background: var(--signal-soft); border-color: var(--signal-line); }
-.hdr-btn.done-on { color: var(--done); background: var(--done-soft); border-color: transparent; }
+.hdr-btn.done-on { color: var(--done-ink); background: var(--done-soft); border-color: transparent; }
 .hdr-btn-danger:hover { color: var(--danger); background: var(--danger-soft); }
 
 .shade-chevron {
@@ -665,13 +675,13 @@ html[data-platform="mac"][data-theme="ceramic"] {
   --text: var(--on-nong);
   --text-sub: var(--on-nong-dim);
   --text-muted: var(--on-nong-dim);
-  --accent: #A9C3D0;
-  --accent-soft: rgba(169, 195, 208, 0.16);
+  --accent: #8CC6EC;
+  --accent-soft: rgba(93, 164, 214, 0.22);
   --on-accent: #15171A;
-  --signal: #E58A72;
+  --signal: #FF8E73;
   --signal-soft: rgba(229, 138, 114, 0.16);
   --signal-line: rgba(229, 138, 114, 0.45);
-  --danger: #E58A72;
+  --danger: #FF8E73;
 
   position: relative;
   width: min(var(--column), 100% - 24px);
@@ -1262,8 +1272,10 @@ html[data-platform="mac"][data-theme="ceramic"] {
   gap: 5px;
 }
 
-/* 淡：普通待办 */
+/* 淡：普通待办。--hue 是这条的颜色，离到点越近越暖（app.js 的 dueHeat） */
 .todo-item {
+  --hue: var(--ink);
+  --hue-ink: var(--text-muted);
   position: relative;
   display: flex;
   align-items: flex-start;
@@ -1289,18 +1301,22 @@ html[data-platform="mac"][data-theme="ceramic"] {
   pointer-events: none;
 }
 
+.todo-item[data-heat="today"] { --hue: var(--accent); --hue-ink: var(--accent); }
+.todo-item[data-heat="near"] { --hue: var(--gold); --hue-ink: var(--gold-ink); }
+.todo-item[data-heat="late"] { --hue: var(--signal); --hue-ink: var(--signal-ink); }
+.todo-item.is-done { --hue: var(--done); }
+
 /* 整行画满一笔，再裁到船尾（--to）：卡片多宽，这一笔就多长 */
 .card-time-fill {
   height: 100%;
   opacity: 0.55;
-  background: var(--ink);
+  background: var(--hue);
   -webkit-mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
   mask: url("ink/ink-stroke.png") 0 0 / 100% 100% no-repeat;
   clip-path: inset(0 calc(100% - var(--to, 0%)) 0 0);
 }
 
-.todo-item.is-important .card-time-fill { background: var(--signal); opacity: 0.8; }
-.todo-item.is-done .card-time-fill { opacity: 0.35; }
+.todo-item:is([data-heat="today"], [data-heat="near"], [data-heat="late"]) .card-time-fill { opacity: 0.85; }
 
 /* 一舟一人，划到哪儿就是时间过到哪儿；到点还没做完就靠在右岸。船夫的动作在 ink-live.js */
 .ferry {
@@ -1318,9 +1334,9 @@ html[data-platform="mac"][data-theme="ceramic"] {
 .ferry-lantern { fill: none; stroke: currentColor; stroke-width: 0.8; }
 .ferry-ripple { opacity: 0.5; }
 .ferry.is-moored .ferry-ripple { display: none; }
-/* 重点和到点的，船头点灯 */
-.todo-item.is-important .ferry-lantern,
-.ferry.is-moored .ferry-lantern { fill: var(--signal); stroke: none; }
+/* 今天要靠岸的，船头点灯；重点再远也点着，点红的 */
+.todo-item.is-important .ferry-lantern { fill: var(--signal); stroke: none; }
+.todo-item:is([data-heat="today"], [data-heat="near"], [data-heat="late"]) .ferry-lantern { fill: var(--hue); stroke: none; }
 .todo-item:not(.is-done):has(.ferry) { padding-bottom: 15px; }
 
 .sub-sep {
@@ -1344,7 +1360,7 @@ html[data-platform="mac"][data-theme="ceramic"] {
 }
 
 .todo-item.is-important { border-left: 2.5px solid var(--signal); }
-.todo-item.is-carryover:not(.is-important) { border-left: 2.5px solid var(--ink); }
+.todo-item.is-carryover:not(.is-important) { border-left: 2.5px solid var(--hue); }
 
 .todo-item.dragging { opacity: 0.35; }
 .todo-item.drag-over { border-top: 1.5px solid var(--accent); }
@@ -1434,7 +1450,7 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--ink);
+  background: var(--accent);
 }
 
 .carryover-section {
@@ -1467,20 +1483,17 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   flex-wrap: wrap;
 }
 
-.sub-time.is-scheduled { color: var(--accent); }
+.sub-time:is(.is-scheduled, .is-postponed, .is-overdue) { color: var(--hue-ink); }
+.todo-item[data-heat="near"] .sub-time:is(.is-scheduled, .is-postponed) { font-weight: 600; }
 .sub-time.is-initial-due {
   color: var(--text-muted);
   text-decoration: line-through;
   opacity: 0.68;
 }
-.sub-time.is-postponed {
-  color: var(--signal-ink);
-  opacity: 0.92;
-}
-.sub-time.is-overdue { color: var(--signal-ink); font-weight: 600; }
-.sub-time.is-completed { color: var(--done); }
+.sub-time.is-overdue { font-weight: 600; }
+.sub-time.is-completed { color: var(--done-ink); }
 .sub-time.is-completed.is-late-done {
-  color: var(--done);
+  color: var(--done-ink);
   text-decoration: underline dotted var(--signal-line);
   text-underline-offset: 2px;
 }
@@ -1635,6 +1648,10 @@ html[data-theme="graphite"] .ink-line { background-image: url("ink/ink-strike-li
   font-size: 11.5px;
   color: var(--on-bank-dim);
 }
+
+.footer-count b { font-weight: 600; }
+.footer-count .is-late { color: var(--on-bank-late); }
+.footer-count .is-done { color: var(--on-bank-done); }
 
 html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bottom, transparent, rgba(6, 7, 9, 0.55) 40%); }
 
@@ -2137,7 +2154,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 }
 
 .when-stamp-val.is-overdue { color: var(--signal-ink); }
-.when-stamp-val.is-done { color: var(--done); }
+.when-stamp-val.is-done { color: var(--done-ink); }
 .when-stamp-val.is-empty { color: var(--text-muted); }
 
 .when-stamp-tag {
@@ -2149,7 +2166,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 .when-stamp-tag:empty { display: none; }
 .when-stamp-tag.is-accent { color: var(--accent); }
 .when-stamp-tag.is-warn { color: var(--signal-ink); }
-.when-stamp-tag.is-done { color: var(--done); }
+.when-stamp-tag.is-done { color: var(--done-ink); }
 
 /* 选择器一次只露一样 */
 .tp-root.is-simple .tp-date-readout,
@@ -2371,7 +2388,7 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 :root, html[data-theme="graphite"] {
   --note-pick: rgba(157, 183, 196, 0.26);
   --note-wash: rgba(226, 228, 224, 0.07);     /* 代码、表头底下那层淡墨 */
-  --note-hl: rgba(217, 160, 79, 0.30);        /* ==标亮==，藤黄 */
+  --note-hl: rgba(224, 168, 60, 0.32);        /* ==标亮==，藤黄 */
 }
 html[data-theme="ceramic"] {
   --note-pick: rgba(53, 85, 106, 0.20);
@@ -2718,7 +2735,7 @@ html[data-theme="ceramic"] {
   color: var(--text);
 }
 
-.rv-kpi-val.is-done { color: var(--done); }
+.rv-kpi-val.is-done { color: var(--done-ink); }
 .rv-kpi-val.is-accent { color: var(--accent); }
 .rv-kpi-val.is-signal { color: var(--signal-ink); }
 
@@ -2826,7 +2843,7 @@ html[data-theme="ceramic"] {
   color: var(--accent);
 }
 
-.h-stat-num.is-done { color: var(--done); }
+.h-stat-num.is-done { color: var(--done-ink); }
 .h-stat-num.is-signal { color: var(--signal-ink); }
 
 .h-stat-lbl {
@@ -2947,7 +2964,7 @@ html[data-theme="ceramic"] {
 .backup-receipt-text {
   font-family: var(--font-mono);
   font-size: 11.5px;
-  color: var(--done);
+  color: var(--done-ink);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3064,7 +3081,7 @@ html[data-theme="ceramic"] {
   color: var(--signal-ink);
 }
 
-.block-meta.is-ok { color: var(--done); }
+.block-meta.is-ok { color: var(--done-ink); }
 .block-meta.is-warn { color: var(--signal-ink); }
 
 .preview-alert-btn {
@@ -3187,7 +3204,7 @@ html[data-theme="ceramic"] {
   border-radius: 2px;
   font-size: 10.5px;
   line-height: 15px;
-  color: var(--done);
+  color: var(--done-ink);
   background: rgba(111, 158, 128, 0.14);
   border: 1px solid rgba(111, 158, 128, 0.28);
 }
@@ -3210,7 +3227,7 @@ html[data-theme="ceramic"] {
   padding: 0 4px;
   border-radius: 2px;
   font-size: 10.5px;
-  color: var(--done);
+  color: var(--done-ink);
   background: rgba(111, 158, 128, 0.14);
   border: 1px solid rgba(111, 158, 128, 0.25);
   vertical-align: 1px;

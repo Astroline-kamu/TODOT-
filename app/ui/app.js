@@ -401,6 +401,24 @@
     return `超期${totalMins}分钟`;
   }
 
+  /**
+   * 离到点还有多远，界面按它上色：
+   *   late 过了点 / near 两小时内 / today 今天晚些时候 / far 再往后
+   * 做完的、没定时间的返回空串，不上色。界面每半分钟重画一次，颜色跟着往前走。
+   *
+   * 渡口有个看灯的老头，眼神不好，船上装的什么他看不清，只看离岸多远。
+   * 明天才到的，灯先不点；今天到的，点青的；再有两个钟头就靠岸的，换黄的；
+   * 该到没到的，挂红灯，一直挂到船来。
+   */
+  function dueHeat(item, now = new Date()) {
+    const due = item.done ? null : parseLocalDateTime(item.dueAt);
+    if (!due) return '';
+    const left = due - now;
+    if (left <= 0) return 'late';
+    if (left <= 2 * 60 * 60 * 1000) return 'near'; // 半夜跨了天也算，比“是不是今天”先看
+    return sameDay(due, now) ? 'today' : 'far';
+  }
+
   function getItemTimeInfo(item) {
     const now = new Date();
     const startedAt = getEffectiveStartedAt(item);
@@ -748,7 +766,7 @@
       : '';
 
     return `
-      <li class="todo-item ${item.done ? 'is-done' : ''} ${item.important && !item.done ? 'is-important' : ''} ${carry ? 'is-carryover' : ''}" data-id="${item.id}" draggable="${!item.done && options.draggable !== false}">
+      <li class="todo-item ${item.done ? 'is-done' : ''} ${item.important && !item.done ? 'is-important' : ''} ${carry ? 'is-carryover' : ''}" data-id="${item.id}" data-heat="${dueHeat(item)}" draggable="${!item.done && options.draggable !== false}">
         ${numStr}
         <button type="button" class="check-btn ${item.done ? 'checked' : ''}" data-act="toggle" aria-label="完成">
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1380,10 +1398,11 @@
     }
 
     el.emptyTip.classList.toggle('hidden', allActive.length > 0 || todayDone.length > 0);
-    el.footerCount.textContent =
+    // 拼进去的只有数字，不会带进用户写的字
+    el.footerCount.innerHTML =
       allActive.length > 0
-        ? (hasCarry ? `遗留 ${pad2(carryover.length)} · 待办 ${pad2(allActive.length)}` : `${pad2(allActive.length)} 待办 · ${pct}%`)
-        : '今日完成 · 100%';
+        ? (hasCarry ? `<b class="is-late">遗留 ${pad2(carryover.length)}</b> · 待办 ${pad2(allActive.length)}` : `${pad2(allActive.length)} 待办 · ${pct}%`)
+        : '<b class="is-done">今日完成 · 100%</b>';
   }
 
   function formatBytes(bytes) {

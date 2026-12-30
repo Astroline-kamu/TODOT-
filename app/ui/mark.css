@@ -4,14 +4,14 @@ html[data-theme="graphite"] {
   --paper: rgba(21, 23, 26, 0.90);
   --edge: rgba(226, 228, 224, 0.24);
   --ink: #C9CDCC;
-  --signal: #D9694F;
+  --signal: #E8664A;
 }
 
 html[data-theme="ceramic"] {
   --paper: rgba(233, 232, 227, 0.92);
   --edge: rgba(28, 30, 33, 0.26);
   --ink: #1D2024;
-  --signal: #A93A26;
+  --signal: #BC3520;
 }
 
 html,

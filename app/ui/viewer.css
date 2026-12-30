@@ -11,7 +11,7 @@ html[data-theme="graphite"] {
   --hover: rgba(226, 228, 224, 0.10);
   --text: #E4E4DF;
   --text-muted: #BEC3C5;
-  --signal: #F6A089;
+  --signal: #FF9F87;
 }
 
 html[data-theme="ceramic"] {
@@ -20,7 +20,7 @@ html[data-theme="ceramic"] {
   --hover: rgba(28, 30, 33, 0.08);
   --text: #1B1D20;
   --text-muted: #3F4348;
-  --signal: #A93A26;
+  --signal: #BC3520;
 }
 
 * {
