@@ -6,7 +6,9 @@
    --load 是未完成的多少（0 空 1 满），待办越多山越浓越近；--sy 是列表滚动；
    --dx 是坐船往右走、山一直往左退，越近退得越快（ink-live.js 推着走）。
    每层是一幅首尾相接的长卷，长短（--w）各不相同，远近凑出来的画面很久才重一次。
-   --w、--h 是图在宽 480 时的大小 */
+   --w、--h 是图在宽 480 时的大小。
+   山按窗口宽度放大：--wide 是眼下这几层是照多宽画的，拖窗口边时先不重画，只用 --k 整张拉伸，
+   停手才照新宽度画清楚（都由 ink-live.js 的 fit 管）；--stage 是雾和水铺多宽，一次放够，免得步步重铺 */
 .ink-scene {
   position: absolute;
   inset: 0;
@@ -18,26 +20,31 @@
 }
 
 .ink-scene > i {
-  --unit: calc(max(480px, 100vw) / 480);
+  --unit: calc(var(--wide, max(480px, 100vw)) / 480);
   --tile: calc(var(--unit) * var(--w));
   position: absolute;
   left: 0;
   bottom: 0;
-  width: calc(100vw + var(--tile));
+  width: calc(var(--wide, max(480px, 100vw)) + var(--tile));
   height: calc(var(--unit) * var(--h));
   background: var(--ink);
   -webkit-mask: var(--m) 0 0 / var(--tile) 100% repeat-x;
   mask: var(--m) 0 0 / var(--tile) 100% repeat-x;
-  will-change: transform, translate;
+  will-change: transform, translate, scale;
+  transform-origin: 0 100%;
+  scale: var(--k, 1);
   transition: transform 1.5s cubic-bezier(0.22, 0.8, 0.24, 1), opacity 1.5s ease;
 }
+
+/* 拖边的时候山的沉浮跟着窗口当场变，不慢慢挪 */
+.ink-scene.is-sizing > i { transition: none; }
 
 .ink-far {
   --m: url("ink/ink-far.png");
   --w: 1200;
   --h: 380;
   opacity: calc(0.45 + 0.55 * var(--load));
-  transform: translateY(calc((1 - var(--load)) * 26px));
+  transform: translateY(calc((1 - var(--load)) * 26px / var(--k, 1)));
   translate: var(--dx, 0) calc(var(--sy) * 0.10px);
 }
 
@@ -46,7 +53,7 @@
   --w: 1080;
   --h: 315;
   opacity: calc(0.12 + 0.88 * var(--load));
-  transform: translateY(calc((1 - var(--load)) * 62px));
+  transform: translateY(calc((1 - var(--load)) * 62px / var(--k, 1)));
   translate: var(--dx, 0) calc(var(--sy) * 0.22px);
 }
 
@@ -55,7 +62,7 @@
   --w: 960;
   --h: 245;
   opacity: calc(0.05 + 0.95 * var(--load));
-  transform: translateY(calc((1 - var(--load)) * 96px));
+  transform: translateY(calc((1 - var(--load)) * 96px / var(--k, 1)));
   translate: var(--dx, 0) calc(var(--sy) * 0.40px);
 }
 
@@ -84,7 +91,7 @@
   position: absolute;
   left: 0;
   top: -2px;
-  width: calc(100% + 480px);
+  width: calc(var(--stage, 100vw) + 480px);
   height: 40px;
   background: var(--on-bank);
   -webkit-mask: url("ink/ink-ripple.png") 0 0 / 480px 40px repeat-x;
@@ -96,18 +103,21 @@
 
 /* ---------- 雾：留白本身在走，山被它一段段藏起来（由 ink-live.js 推着走） ---------- */
 .ink-mist {
-  --span: max(480px, 100vw);
+  --span: var(--wide, max(480px, 100vw));
   position: absolute;
   left: 0;
-  width: calc(100% + 720px);
+  width: calc(var(--stage, 100vw) + 720px);
   background: var(--surface);
   -webkit-mask: url("ink/ink-mist.png") 0 0 / 720px 100% repeat-x;
   mask: url("ink/ink-mist.png") 0 0 / 720px 100% repeat-x;
-  will-change: transform;
+  will-change: transform, scale;
+  transform-origin: 0 100%;
+  scale: 1 var(--k, 1);
+  translate: 0 calc(var(--span) * var(--up) * (1 - var(--k, 1)));
 }
 
-.ink-mist.is-high { bottom: calc(var(--span) * 0.17); height: calc(var(--span) * 0.31); }
-.ink-mist.is-low { bottom: calc(var(--span) * 0.06); height: calc(var(--span) * 0.22); }
+.ink-mist.is-high { --up: 0.17; bottom: calc(var(--span) * var(--up)); height: calc(var(--span) * 0.31); }
+.ink-mist.is-low { --up: 0.06; bottom: calc(var(--span) * var(--up)); height: calc(var(--span) * 0.22); }
 
 /* 偶尔过一行雁 */
 .ink-geese {
@@ -124,7 +134,7 @@
 }
 
 /* 打开没有底栏的页面时，近岸沉到窗口外，别压着字 */
-.todo-widget:has(> #listView.hidden) .ink-shore { transform: translateY(40px); }
+.todo-widget:has(> #listView.hidden) .ink-shore { transform: translateY(calc(40px / var(--k, 1))); }
 .todo-widget:has(> #listView.hidden) .ink-water { visibility: hidden; }
 .todo-widget.is-shaded :is(.ink-scene, .ink-water) { display: none; }
 

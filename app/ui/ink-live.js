@@ -12,6 +12,8 @@
   const widget = $('todoWidget');
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+  const scene = $('inkScene');
+  const water = $('inkWater');
   const boat = $('inkBoat');
   const mists = [
     { el: $('mistHigh'), speed: 1.6, x: 260 },
@@ -23,7 +25,7 @@
   // 近处两层边缘利落，停在半个像素上会一虚一实地闪，所以只走整像素；速度能整除每秒的格数，步子才匀
   const hills = [['ink-far', 1200, 0.4], ['ink-mid', 1080, 1], ['ink-near', 960, 2, true], ['ink-shore', 1020, 4, true]]
     .map(([name, tile, speed, crisp]) => ({ el: widget.querySelector(`.${name}`), tile, speed, crisp, x: 0 }));
-  const waves = [...$('inkWater').children].map((el, i) => ({ el, speed: i ? 6 : 3.5, x: i ? 210 : 0, lift: i * 2 }));
+  const waves = [...water.children].map((el, i) => ({ el, speed: i ? 6 : 3.5, x: i ? 210 : 0, lift: i * 2 }));
   const WAVE_TILE = 480; // 与 ink.css 里水纹的图宽一致
   let drift = 0;
 
@@ -102,9 +104,9 @@
       svg.append(p);
       return { p, x: toLeft ? x : 70 - x, y: y * 0.8, beat: Math.random() };
     });
-    $('inkScene').after(svg);
+    scene.after(svg);
     geeseUp = true;
-    const [w, h] = [widget.clientWidth, widget.clientHeight];
+    const [w, h] = [window.innerWidth, widget.clientHeight];
     geese = { svg, wings, w, x: toLeft ? w + 10 : -90, dir: toLeft ? -1 : 1, y: h * (0.42 + Math.random() * 0.12) };
   }
 
@@ -135,6 +137,66 @@
     }
   }
 
+  // ---- 窗口的宽窄：山照着窗口宽度放大缩小，最窄按 480 算
+  let wide = 0;  // 山眼下是照多宽画的
+  let span = 0;  // 该有多宽
+  let stage = 0; // 雾和水铺了多宽
+  let settling = 0;
+
+  /**
+   * 山摆在哪儿。大小和位置必须在同一帧里一起改：
+   * 大小当场变、位置等下一格才跟上的话，拖一下山就往旁边蹦一下，再蹦回来。
+   */
+  function lay() {
+    const scale = span / 480;
+    for (const h of hills) {
+      const at = h.x * scale;
+      h.el.style.setProperty('--dx', `${-(h.crisp ? whole(at) : at).toFixed(2)}px`);
+    }
+  }
+
+  /**
+   * 窗口在变宽变窄。照新宽度重画四幅长卷太慢，拖一步画一遍，手已经走远了；
+   * 所以先把画好的整张拉伸，停了手再重画清楚。拉伸和重画落在同样的地方，换的时候看不出来。
+   */
+  function fit() {
+    const w = window.innerWidth;
+    if (geese) geese.w = w; // 过境的雁飞到新的边上才算走
+    if (w > stage) spread(w);
+    if (Math.max(480, w) === span) return;
+    span = Math.max(480, w);
+    clearTimeout(settling);
+    const k = span / wide;
+    if (!(k > 0.5 && k < 2)) { // 刚打开，或者一下子铺满：差得太远，拉出来是糊的
+      settle();
+      return;
+    }
+    scene.classList.add('is-sizing');
+    scene.style.setProperty('--k', k.toFixed(5));
+    lay();
+    settling = setTimeout(settle, 160);
+  }
+
+  /** 雾和水按 480 一段一段地铺：窗口在同一段里怎么拖都够长，不用重铺 */
+  function spread(w) {
+    const want = Math.ceil(w / 480) * 480;
+    if (want === stage) return;
+    stage = want;
+    for (const el of [scene, water]) el.style.setProperty('--stage', `${stage}px`);
+  }
+
+  function settle() {
+    wide = span;
+    spread(window.innerWidth);
+    scene.classList.add('is-sizing');
+    scene.style.setProperty('--wide', `${wide}px`);
+    scene.style.setProperty('--k', '1');
+    lay();
+    void scene.offsetHeight; // 先让它落定，再放开过渡，不然山会自己慢慢挪一段
+    scene.classList.remove('is-sizing');
+  }
+  window.addEventListener('resize', fit);
+
   let sway = 0;
   let clock = 0; // 画到哪一刻了
   function tick() {
@@ -151,12 +213,8 @@
       boat.style.rotate = `${(Math.sin(sway * 1.4) * 1.6).toFixed(2)}deg`;
     }
     drift += dt;
-    const scale = Math.max(480, widget.clientWidth) / 480;
-    for (const h of hills) {
-      h.x = (h.x + h.speed * dt) % h.tile;
-      const at = h.x * scale;
-      h.el.style.setProperty('--dx', `${-(h.crisp ? whole(at) : at).toFixed(2)}px`);
-    }
+    for (const h of hills) h.x = (h.x + h.speed * dt) % h.tile;
+    lay();
     for (const m of mists) {
       m.x = (m.x + m.speed * dt) % MIST_TILE;
       m.el.style.transform = `translate3d(${-m.x.toFixed(2)}px, 0, 0)`;
@@ -196,5 +254,6 @@
   const lists = new MutationObserver(muster);
   for (const id of ['carryoverList', 'activeList']) lists.observe($(id), { childList: true });
   muster();
+  fit();
   sync();
 })();
