@@ -366,7 +366,67 @@
       .join('\n');
   }
 
-  const api = { blocks, inline, cells, wrap, link, clean };
+  // ---- 没打记号也看得出来的：小标题、还没定的地方、领头的词。只影响颜色，不改字 ----
+
+  const TITLE_MAX = 18;
+  const TITLE_END = /[。，；！？…、：,.;:!?】）)]$/;
+  const OPEN = /【[^【】\n]*】|[（(](?:估|预估|估计|估算|暂定|未定|待[^（）()\n]{0,6})[）)]|\b(?:TODO|TBD)\b|待(?:定|确认|补充?)(?![\u4e00-\u9fa5])/g;
+  const NOT_OPEN = /[等招期接对看]/; // “等待确认”“招待”里的待，不是还没定
+  const LABEL = /^([^\s：:，。,.【】（）()“”"'`*]+(?: [^\s：:，。,.【】（）()“”"'`*]+)?)(?:：|:(?= ))/;
+  const LABEL_MAX = 9;
+
+  /**
+   * 没打 # 的小标题，返回行号。要同时满足：上面空一行（或就是第一行）、自己一短行、
+   * 末尾没标点、底下还有正文。大标题下面紧跟一个小标题，两个都算；
+   * 连着三条以上的短行多半是随手记的清单，不算。
+   *
+   * 看灯的老头也不识字。船上递下来的信，他只看模样：上头空着一截、自己占一行、
+   * 末了没点句号的，准是个开头，拿青笔描一道。底下要是没话，那就是句闲话，不描。
+   * 描错过几回。信还是那封信，一个字没动。
+   */
+  function titles(lines, bs) {
+    const like = (i) => {
+      const line = lines[i];
+      const t = line.trim();
+      return bs[i].kind === 'p' && t.length > 0 && t.length <= TITLE_MAX && !/^[\s\u3000【]/.test(line) && !TITLE_END.test(t) && (i === 0 || !lines[i - 1].trim());
+    };
+    const out = [];
+    let run = []; // 一路攒着挨在一起的短行，碰到正文再结账
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i].trim()) continue;
+      if (like(i)) {
+        run.push(i);
+        continue;
+      }
+      if (run.length <= 2) out.push(...run);
+      run = [];
+    }
+    return out;
+  }
+
+  /**
+   * 一行正文里值得看一眼的几段：[{ type, from, to }]，按位置排好，互不重叠。
+   * open 还没定的（【空着的】、（估）、待确认），label 冒号前领头的词。
+   * 标题行 head 传 false：不认领头的词，光秃秃的“待补充”是标题自己的名字，也不算，只认带括号的。
+   *
+   * 有些信里留着空框。老头用黄笔圈上，等写信的人回来补。
+   * 圈得最早的那封一直压在灯座底下，后来有人念给他听，是他年轻时候托人代写的。
+   * 空着的那个框，是收信人的名字。
+   */
+  function tints(text, base = 0, head = true) {
+    const out = [];
+    const put = (type, from, to) => out.push({ type, from: from + base, to: to + base });
+    const l = head && LABEL.exec(text);
+    if (l && l[1].length <= LABEL_MAX && !/^[\d ]+$/.test(l[1])) put('label', 0, l[1].length); // “12：30”是钟点
+    for (const m of text.matchAll(OPEN)) {
+      const bare = !/[【（(]/.test(m[0][0]);
+      if (bare && (!head || NOT_OPEN.test(text[m.index - 1] || ''))) continue;
+      put('open', m.index, m.index + m[0].length);
+    }
+    return out.filter((t, i) => !i || t.from >= out[i - 1].to);
+  }
+
+  const api = { blocks, inline, cells, wrap, link, clean, titles, tints };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TodotNoteMark = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

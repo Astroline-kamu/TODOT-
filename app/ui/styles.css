@@ -2400,6 +2400,7 @@ html[data-theme="ceramic"] {
 .nm-raw, .nm-raw * { color: var(--text-muted) !important; font-weight: 400; font-style: normal; -webkit-text-stroke: 0; }
 
 .notes-editor .nm-h {
+  color: var(--accent);
   font-family: var(--font-brush);
   -webkit-text-stroke: var(--brush-bold);
   font-weight: 700;
@@ -2412,7 +2413,12 @@ html[data-theme="ceramic"] {
 .nm-h.is-h2 { font-size: 20px; }
 .nm-h.is-h3 { font-size: 17.5px; }
 .nm-h.is-h4, .nm-h.is-h5, .nm-h.is-h6 { font-size: 15.5px; }
-.nm-h.is-h5, .nm-h.is-h6 { color: var(--text-sub); }
+
+/* 没打 # 的小标题。行高写死成跟正文一样，打着打着变成标题时底下的字不跳 */
+.notes-editor .nm-title { color: var(--accent); font-size: 16.5px; line-height: 25.2px; font-weight: 700; }
+.nm-label { font-weight: 700; }
+/* 还没定的：垫一层藤黄，补上了就没了 */
+.nm-open { color: var(--gold-ink); background: var(--gold-soft); border-radius: 3px; padding: 1px 0; }
 
 .nm-strong { font-weight: 700; -webkit-text-stroke: var(--brush-bold); }
 .nm-em { font-style: italic; }
@@ -2444,7 +2450,7 @@ html[data-theme="ceramic"] {
   text-align: right;
   white-space: pre;
 }
-.nm-num { color: var(--text-sub); font-family: var(--font-mono); font-size: 0.94em; }
+.nm-num { color: var(--accent); font-family: var(--font-mono); font-size: 0.94em; }
 .nm-num + .nm-box { margin-left: 0.4em; }
 .nm-dot {
   display: inline-block;
@@ -2453,9 +2459,9 @@ html[data-theme="ceramic"] {
   margin-right: 0.18em;
   vertical-align: 0.2em;
   border-radius: 58% 42% 52% 48% / 46% 56% 44% 54%;  /* 点的一滴墨，不正圆 */
-  background: var(--text);
+  background: var(--accent);
 }
-.nm-dot.is-1 { background: transparent; border: 1.3px solid var(--text); }
+.nm-dot.is-1 { background: transparent; border: 1.3px solid var(--accent); }
 .nm-dot.is-2 { width: 7px; height: 2px; vertical-align: 0.32em; border-radius: 1px; }
 
 .nm-box {
