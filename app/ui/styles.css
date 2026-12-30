@@ -2389,11 +2389,26 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   --note-pick: rgba(157, 183, 196, 0.26);
   --note-wash: rgba(226, 228, 224, 0.07);     /* 代码、表头底下那层淡墨 */
   --note-hl: rgba(224, 168, 60, 0.32);        /* ==标亮==，藤黄 */
+  /* 代码里的颜色。朱砂留给要紧的事，这儿只有 diff 删掉的行用 */
+  --code-kw: #7DBBE6;                         /* 石青：关键字 */
+  --code-prop: #A6D3E4;                       /* 天青：键名、属性 */
+  --code-str: #7FCFA9;                        /* 石绿：字符串 */
+  --code-num: #F2C668;                        /* 藤黄：数字 */
+  --code-fn: #EBAA85;                         /* 赭石：函数名、命令 */
+  --code-type: #C5B1EA;                       /* 青莲：类型、变量 */
+  --code-com: #9AA3A8;                        /* 淡墨：注释 */
 }
 html[data-theme="ceramic"] {
   --note-pick: rgba(53, 85, 106, 0.20);
   --note-wash: rgba(28, 30, 33, 0.07);
   --note-hl: rgba(214, 158, 46, 0.34);
+  --code-kw: #14507F;
+  --code-prop: #174D5B;
+  --code-str: #195A40;
+  --code-num: #643F00;
+  --code-fn: #86360F;
+  --code-type: #56348A;
+  --code-com: #474D53;
 }
 
 /* 露出来的记号 */
@@ -2425,6 +2440,7 @@ html[data-theme="ceramic"] {
 .nm-strike { text-decoration: line-through; color: var(--text-muted); }
 .nm-hl { background: var(--note-hl); border-radius: 3px; padding: 1px 0; }
 .nm-code {
+  color: var(--code-fn);
   font-family: var(--font-mono);
   font-size: 0.92em;
   background: var(--note-wash);
@@ -2520,7 +2536,18 @@ html[data-theme="ceramic"] {
 .nm-pre.is-top { border-radius: 5px 5px 0 0; }
 .nm-pre.is-end { border-radius: 0 0 5px 5px; }
 .nm-pre.is-top.is-end { border-radius: 5px; }
-.nm-lang { color: var(--text-muted); font-size: 12px; }
+.nm-lang { color: var(--code-kw); font-size: 12px; }
+
+/* 代码块里的一截截（codetint.js 认的） */
+.nc-kw { color: var(--code-kw); }
+.nc-prop { color: var(--code-prop); }
+.nc-str { color: var(--code-str); }
+.nc-num { color: var(--code-num); }
+.nc-fn { color: var(--code-fn); }
+.nc-type { color: var(--code-type); }
+.nc-com { color: var(--code-com); font-style: italic; }
+.nc-add { color: var(--code-str); background: var(--done-soft); }
+.nc-del { color: var(--signal-ink); background: var(--signal-soft); }
 .nm-mono { font-family: var(--font-mono); font-size: 13.5px; }
 
 .nm-table { padding: 5px 15px 7px; overflow-x: auto; }

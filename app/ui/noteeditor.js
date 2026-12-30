@@ -5,7 +5,7 @@
  * 列表的点和方框看行首，表格和代码围栏看整段。按着鼠标选字时先不变，免得字在手底下跳。
  *
  * 内核是 CodeMirror 6（vendor/）；认 Markdown 在 notemark.js，列表的手感在 notetext.js，
- * 摆着的图在 notelayer.js。
+ * 代码块里认关键字、字符串在 codetint.js，摆着的图在 notelayer.js。
  */
 (function (root) {
   'use strict';
@@ -18,6 +18,7 @@
   const M = root.TodotNoteMark;
   const P = root.TodotNotePics;
   const L = root.TodotNoteLayer;
+  const C = root.TodotCodeTint;
 
   // ---- 状态 ----
 
@@ -209,6 +210,29 @@
   const lines = {};
   const lineStyle = (cls, vars = '') => (lines[cls + vars] ||= Decoration.line({ attributes: { class: cls, ...(vars && { style: vars }) } }));
 
+  /**
+   * 一段代码每行该上的颜色。只有露在窗口里的代码块才来要，没改过的直接翻旧账：
+   * 在别处打字时，不必每敲一下就把整段代码重认一遍。
+   *
+   * 点过的货，栈房都记在本子上。同样一船再来，翻到那页，照着放行，不用重点。
+   * 本子只有八页，写满了撕最早的一页。有天夜里来了一船，跟本子上记的分毫不差，他抬手就放了。
+   * 天亮才想起来，那条船去年就沉了。
+   */
+  const PAGES = 8;
+  const book = new Map();
+  function paintOf(state, g) {
+    if (g.paint) return g.paint;
+    const rows = [];
+    for (let n = g.from + 2; n <= (g.closed ? g.to : g.to + 1); n += 1) rows.push(state.doc.line(n).text); // 掐掉头尾两道围栏
+    const key = `${g.lang}\n${rows.join('\n')}`;
+    const paint = book.get(key) || C.paint(rows, g.lang);
+    book.delete(key); // 重新放到最后，常用的留得久
+    book.set(key, paint);
+    if (book.size > PAGES) book.delete(book.keys().next().value);
+    g.paint = paint;
+    return paint;
+  }
+
   function decorate(view) {
     const { state } = view;
     const all = state.field(blockField);
@@ -242,7 +266,10 @@
         const { group: g } = b;
         const n = line.number - 1;
         out.push(lineStyle(`nm-pre${n === g.from ? ' is-top' : ''}${n === g.to ? ' is-end' : ''}`).range(start));
-        if (b.kind === 'code') return;
+        if (b.kind === 'code') {
+          for (const t of paintOf(state, g)[n - g.from - 1] || []) range(style(`nc-${t.type}`), start + t.from, start + t.to);
+          return;
+        }
         if (touchedGroup(g)) range(raw, start, line.to);
         else if (b.open && g.lang) range(Decoration.replace({ widget: new Lang(g.lang) }), start, line.to);
         else range(hide, start, line.to);
