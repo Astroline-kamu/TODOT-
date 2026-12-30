@@ -210,16 +210,10 @@
     detailWhenDate: $('detailWhenDate'),
     detailWhenTime: $('detailWhenTime'),
     detailWhenRepeat: $('detailWhenRepeat'),
-    detailWhenEditHead: $('detailWhenEditHead'),
-    detailWhenEditLabel: $('detailWhenEditLabel'),
-    btnDetailWhenReset: $('btnDetailWhenReset'),
-    btnDetailWhenDone: $('btnDetailWhenDone'),
     detailTimeGrid: $('detailTimeGrid'),
     detailCellStart: $('detailCellStart'),
-    detailTagStart: $('detailTagStart'),
     detailValStart: $('detailValStart'),
     detailCellInitialDue: $('detailCellInitialDue'),
-    detailTagInitialDue: $('detailTagInitialDue'),
     detailValInitialDue: $('detailValInitialDue'),
     detailCellFinalDue: $('detailCellFinalDue'),
     detailTagFinalDue: $('detailTagFinalDue'),
@@ -904,63 +898,15 @@
     });
   }
 
-  function syncWhenEditHead(item) {
-    const fullMode = detailWhenOpen === 'start' || detailWhenOpen === 'initialDue' || detailWhenOpen === 'due';
-    el.detailWhenEditHead.classList.toggle('hidden', !fullMode);
-    if (!fullMode || !item) return;
-
-    if (detailWhenOpen === 'start') {
-      el.detailWhenEditLabel.textContent = '调整开始时间';
-      const changed = Boolean(item.startedAt && item.createdAt && item.startedAt !== item.createdAt);
-      el.btnDetailWhenReset.textContent = '还原创建时间';
-      el.btnDetailWhenReset.classList.toggle('hidden', !changed);
-    } else if (detailWhenOpen === 'initialDue') {
-      el.detailWhenEditLabel.textContent = '校准初定预计完成时间';
-      el.btnDetailWhenReset.classList.add('hidden');
-    } else if (detailWhenOpen === 'due') {
-      el.detailWhenEditLabel.textContent = '调整最终预计完成时间';
-      const initDue = getEffectiveInitialDueAt(item);
-      const changed = Boolean(initDue && item.dueAt && item.dueAt !== initDue);
-      el.btnDetailWhenReset.textContent = '恢复初定';
-      el.btnDetailWhenReset.classList.toggle('hidden', !changed);
-    }
-  }
-
-  /** 明细页的时间块：'date' / 'time' / 'repeat' / 'start' / 'initialDue' / 'due' 展开一样，'' 全收起 */
+  /** 明细页的时间块：'date' / 'time' / 'repeat' 展开一样，'' 全收起 */
   function openWhen(name) {
     detailWhenOpen = name;
     el.detailWhen.querySelectorAll('[data-when]').forEach((btn) => {
       btn.classList.toggle('is-open', btn.dataset.when === name);
     });
-    const showPicker = ['date', 'time', 'start', 'initialDue', 'due'].includes(name);
-    el.detailTimePickerMount.classList.toggle('hidden', !showPicker);
+    el.detailTimePickerMount.classList.toggle('hidden', name !== 'date' && name !== 'time');
     el.detailRecurrenceSeg.classList.toggle('hidden', name !== 'repeat');
-
-    const item = activeDetailId && state ? state.items.find((x) => x.id === activeDetailId) : null;
-    syncWhenEditHead(item);
-
-    if (showPicker) {
-      let targetVal = (item && item.dueAt) || defaultDueValue();
-      let section = name;
-      let noOverdueWarn = false;
-      if (name === 'start') {
-        targetVal = getEffectiveStartedAt(item) || defaultDueValue();
-        section = 'full';
-        noOverdueWarn = true;
-      } else if (name === 'initialDue') {
-        targetVal = getEffectiveInitialDueAt(item) || defaultDueValue();
-        section = 'full';
-        noOverdueWarn = true;
-      } else if (name === 'due') {
-        targetVal = (item && item.dueAt) || defaultDueValue();
-        section = 'full';
-        noOverdueWarn = false;
-      }
-      detailTimePicker?.setValue(targetVal, { resetCalendar: section === 'full' });
-      detailTimePicker?.showSection(section, { noOverdueWarn });
-    } else {
-      detailTimePicker?.showSection('');
-    }
+    detailTimePicker?.showSection(name === 'repeat' ? '' : name);
   }
 
   function spanText(ms) {
@@ -982,7 +928,7 @@
     return `${Math.round(hours / 24)}天`;
   }
 
-  /** 渲染明细页四个时间点（开始 / 初定预计 / 最终预计 / 实际完成） */
+  /** 只读紧凑展示明细页四个时间点（开始 / 初定预计 / 最终预计 / 实际完成） */
   function renderDetailTimeGrid(item) {
     const startedAt = getEffectiveStartedAt(item);
     const initialDueAt = getEffectiveInitialDueAt(item);
@@ -990,94 +936,82 @@
     const completedAt = item.done ? (item.completedAt || '') : '';
     const postponed = isPostponedItem(item);
     const pulledEarlier = isDueAdjustedEarlier(item);
-
-    // 1. 开始时间
-    const startAdjusted = Boolean(item.startedAt && item.createdAt && item.startedAt !== item.createdAt);
-    el.detailValStart.textContent = formatDetailStamp(startedAt);
-    el.detailTagStart.textContent = startAdjusted ? '已调' : '可调';
-    el.detailTagStart.className = `when-cell-tag ${startAdjusted ? 'is-accent' : ''}`;
-    el.detailCellStart.title = startAdjusted
-      ? `开始时间 ${formatFullStamp(startedAt)}（创建于 ${formatFullStamp(item.createdAt)}）· 点击调整`
-      : `开始时间 ${formatFullStamp(startedAt)} · 点击手动调整`;
-
-    // 2. 初定预计完成时间
-    el.detailValInitialDue.textContent = initialDueAt ? formatDetailStamp(initialDueAt) : '未设定';
-    el.detailValInitialDue.classList.toggle('is-struck', postponed);
-    el.detailTagInitialDue.textContent = postponed ? '原定' : (pulledEarlier ? '原定' : '');
-    el.detailTagInitialDue.className = 'when-cell-tag';
-    el.detailCellInitialDue.title = `初定预计完成时间 ${formatFullStamp(initialDueAt)} · 点击可校准`;
-
-    // 3. 最终预计完成时间
     const now = Date.now();
     const dueDt = parseLocalDateTime(finalDueAt);
     const initDueDt = parseLocalDateTime(initialDueAt);
     const isOverdue = Boolean(!item.done && dueDt && dueDt.getTime() < now);
+
+    // 1. 开始时间
+    el.detailValStart.textContent = formatDetailStamp(startedAt);
+    el.detailCellStart.title = `开始时间：${formatFullStamp(startedAt)}`;
+
+    // 2. 初定预计完成时间
+    el.detailValInitialDue.textContent = initialDueAt ? formatDetailStamp(initialDueAt) : '未设定';
+    el.detailValInitialDue.classList.toggle('is-struck', postponed);
+    el.detailCellInitialDue.title = `初定预计完成时间：${formatFullStamp(initialDueAt)}`;
+
+    // 3. 最终预计完成时间
     el.detailValFinalDue.textContent = finalDueAt ? formatDetailStamp(finalDueAt) : '未设定';
     el.detailValFinalDue.classList.toggle('is-overdue', isOverdue);
     if (postponed) {
       const diffMs = dueDt && initDueDt ? dueDt.getTime() - initDueDt.getTime() : 0;
-      el.detailTagFinalDue.textContent = diffMs > 0 ? `延期 +${shortDeltaText(diffMs)}` : '已延期';
-      el.detailTagFinalDue.className = 'when-cell-tag is-warn';
+      el.detailTagFinalDue.textContent = diffMs > 0 ? `延期+${shortDeltaText(diffMs)}` : '延期';
+      el.detailTagFinalDue.className = 'when-stamp-tag is-warn';
+      el.detailCellFinalDue.title = `最终预计完成时间：${formatFullStamp(finalDueAt)}（较初定延期）`;
     } else if (pulledEarlier) {
-      el.detailTagFinalDue.textContent = '已提前';
-      el.detailTagFinalDue.className = 'when-cell-tag is-accent';
+      el.detailTagFinalDue.textContent = '提前';
+      el.detailTagFinalDue.className = 'when-stamp-tag is-accent';
+      el.detailCellFinalDue.title = `最终预计完成时间：${formatFullStamp(finalDueAt)}（较初定提前）`;
     } else {
-      el.detailTagFinalDue.textContent = '未延期';
-      el.detailTagFinalDue.className = 'when-cell-tag';
+      el.detailTagFinalDue.textContent = '';
+      el.detailTagFinalDue.className = 'when-stamp-tag';
+      el.detailCellFinalDue.title = `最终预计完成时间：${formatFullStamp(finalDueAt)}`;
     }
-    el.detailCellFinalDue.title = postponed
-      ? `最终预计完成时间 ${formatFullStamp(finalDueAt)}（较初定延期）· 点击修改`
-      : `最终预计完成时间 ${formatFullStamp(finalDueAt)} · 点击修改`;
 
     // 4. 实际完成时间（按初定预计判定准时与否）
     if (completedAt) {
       const compDt = parseLocalDateTime(completedAt);
       const lateVsInitial = Boolean(initialDueAt && completedAt > initialDueAt);
       el.detailValCompleted.textContent = formatDetailStamp(completedAt);
-      el.detailValCompleted.className = `when-cell-val ${lateVsInitial ? 'is-overdue' : 'is-done'}`;
+      el.detailValCompleted.className = `when-stamp-val ${lateVsInitial ? 'is-overdue' : 'is-done'}`;
       if (lateVsInitial) {
         const diffMs = compDt && initDueDt ? compDt.getTime() - initDueDt.getTime() : 0;
-        el.detailTagCompleted.textContent = diffMs > 0 ? `超初定 +${shortDeltaText(diffMs)}` : '超初定';
-        el.detailTagCompleted.className = 'when-cell-tag is-warn';
-        el.detailCellCompleted.title = `实际完成 ${formatFullStamp(completedAt)}（超过初定预计 ${formatFullStamp(initialDueAt)}）`;
+        el.detailTagCompleted.textContent = diffMs > 0 ? `超初定+${shortDeltaText(diffMs)}` : '超初定';
+        el.detailTagCompleted.className = 'when-stamp-tag is-warn';
+        el.detailCellCompleted.title = `实际完成时间：${formatFullStamp(completedAt)}（超过初定预计 ${formatFullStamp(initialDueAt)}）`;
       } else {
         el.detailTagCompleted.textContent = '准时';
-        el.detailTagCompleted.className = 'when-cell-tag is-done';
-        el.detailCellCompleted.title = `实际完成 ${formatFullStamp(completedAt)}（在初定预计前完成）`;
+        el.detailTagCompleted.className = 'when-stamp-tag is-done';
+        el.detailCellCompleted.title = `实际完成时间：${formatFullStamp(completedAt)}（准时完成）`;
       }
     } else {
       const overdueMs = isOverdue ? Math.max(0, now - dueDt.getTime()) : 0;
       el.detailValCompleted.textContent = '未完成';
-      el.detailValCompleted.className = 'when-cell-val is-empty';
+      el.detailValCompleted.className = 'when-stamp-val is-empty';
       el.detailTagCompleted.textContent = isOverdue ? formatOverdueTag(overdueMs) : '';
-      el.detailTagCompleted.className = `when-cell-tag ${isOverdue ? 'is-warn' : ''}`;
+      el.detailTagCompleted.className = `when-stamp-tag ${isOverdue ? 'is-warn' : ''}`;
       el.detailCellCompleted.title = isOverdue
-        ? `任务尚未完成，已超期 ${spanText(overdueMs)}`
-        : '任务尚未完成';
+        ? `实际完成时间：未完成（已超期 ${spanText(overdueMs)}）`
+        : '实际完成时间：未完成';
     }
   }
 
-  /** 一句话交代来龙去脉：几时开始、是否延期、超期或剩余时间 / 完成耗时 */
+  /** 顶行右侧状态简述：还剩多久 / 超期多久 / 耗时多久 */
   function renderWhenNote(item) {
     const startDt = parseLocalDateTime(getEffectiveStartedAt(item));
-    const initDue = parseLocalDateTime(getEffectiveInitialDueAt(item));
     const due = parseLocalDateTime(item.dueAt);
     const left = due ? due.getTime() - Date.now() : 0;
     const late = !item.done && due && left < 0;
-    const parts = [`${formatShortStamp(getEffectiveStartedAt(item))} 开始`];
-    if (isPostponedItem(item) && due && initDue && due.getTime() > initDue.getTime()) {
-      parts.push(`较初定延期 ${spanText(due.getTime() - initDue.getTime())}`);
-    }
+    let status = '';
     if (item.done) {
       const compDt = parseLocalDateTime(item.completedAt);
-      if (compDt && startDt && compDt.getTime() > startDt.getTime()) {
-        parts.push(`耗时 ${spanText(compDt.getTime() - startDt.getTime())}`);
-      }
-      parts.push(item.completedAt ? `${formatShortStamp(item.completedAt)} 做完` : '已做完');
+      status = compDt && startDt && compDt.getTime() > startDt.getTime()
+        ? `耗时 ${spanText(compDt.getTime() - startDt.getTime())}`
+        : '已完成';
     } else if (due) {
-      parts.push(late ? `超期 ${spanText(-left)}` : `还剩 ${spanText(left)}`);
+      status = late ? `超期 ${spanText(-left)}` : `还剩 ${spanText(left)}`;
     }
-    el.detailWhenNote.textContent = parts.join(' · ');
+    el.detailWhenNote.textContent = status;
     el.detailWhenNote.classList.toggle('is-overdue', Boolean(late));
     el.detailWhenDate.classList.toggle('is-overdue', Boolean(late));
     el.detailWhenTime.classList.toggle('is-overdue', Boolean(late));
@@ -1130,14 +1064,8 @@
     }
 
     if (switchedItem) openWhen('');
-    const pickerTargetVal =
-      detailWhenOpen === 'start'
-        ? (getEffectiveStartedAt(item) || defaultDueValue())
-        : detailWhenOpen === 'initialDue'
-          ? (getEffectiveInitialDueAt(item) || defaultDueValue())
-          : (item.dueAt || defaultDueValue());
-    detailTimePicker?.setValue(pickerTargetVal);
-    syncWhenEditHead(item);
+    const effectiveDue = item.dueAt || defaultDueValue();
+    detailTimePicker?.setValue(effectiveDue);
     el.detailWhenDate.textContent = item.dueAt ? window.TodotTimePicker.readableDate(item.dueAt) : '没定日子';
     el.detailWhenTime.textContent = item.dueAt ? item.dueAt.slice(11, 16) : '--:--';
     const curRec = item.recurrence || '';
@@ -3379,13 +3307,7 @@
       onPick: () => openWhen(''),
       onChange: async (nextVal) => {
         if (!activeDetailId) return;
-        let patch = { dueAt: nextVal };
-        if (detailWhenOpen === 'start') {
-          patch = { startedAt: nextVal };
-        } else if (detailWhenOpen === 'initialDue') {
-          patch = { initialDueAt: nextVal };
-        }
-        state = await store.update(activeDetailId, patch, true);
+        state = await store.update(activeDetailId, { dueAt: nextVal }, true);
         render();
       }
     });
@@ -3543,24 +3465,6 @@
     el.detailWhen.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-when]');
       if (btn) openWhen(detailWhenOpen === btn.dataset.when ? '' : btn.dataset.when);
-    });
-    el.btnDetailWhenDone.addEventListener('click', () => openWhen(''));
-    el.btnDetailWhenReset.addEventListener('click', async () => {
-      if (!activeDetailId || !state) return;
-      const item = state.items.find((x) => x.id === activeDetailId);
-      if (!item) return;
-      if (detailWhenOpen === 'start' && item.createdAt) {
-        state = await store.update(activeDetailId, { startedAt: item.createdAt }, true);
-        render();
-        showUndo('已还原开始时间为创建时间', false);
-      } else if (detailWhenOpen === 'due') {
-        const initDue = getEffectiveInitialDueAt(item);
-        if (initDue) {
-          state = await store.update(activeDetailId, { dueAt: initDue }, true);
-          render();
-          showUndo('已恢复最终预计为初定时间', false);
-        }
-      }
     });
     // 点到时间块外面，展开的那样就收起
     el.detailView.addEventListener('mousedown', (e) => {

@@ -2049,12 +2049,13 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
   flex-shrink: 0;
 }
 
-/* 时间块：三个词，点哪个改哪个 */
-.when-block { gap: 8px; }
+/* 时间块：顶行快改，底行只读紧凑展示四个时间点 */
+.when-block { gap: 6px; }
 
 .when-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 2px 4px;
   margin: 0 -6px;
 }
@@ -2077,153 +2078,78 @@ html[data-theme="graphite"] .widget-footer { background: linear-gradient(to bott
 .when-token.is-empty { color: var(--text-muted); }
 .when-token.is-overdue:not(.is-open) { color: var(--signal-ink); }
 
+.when-note {
+  margin: 0 0 0 auto;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.when-note:empty { display: none; }
+.when-note.is-overdue { color: var(--signal-ink); }
+
 .when-repeat {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
 }
 
-.when-edit-head {
+.when-stamps {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 4px 7px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--surface-input);
-}
-
-.when-edit-label {
+  gap: 3px 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: 11.5px;
-  color: var(--accent);
-}
-
-.when-edit-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.when-edit-mini {
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  color: var(--text-sub);
-  font-size: 11px;
-  transition: border-color 0.12s, color 0.12s, background 0.12s;
-}
-
-.when-edit-mini:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.when-edit-mini.is-primary {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.when-edit-mini.is-primary:hover {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.when-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-}
-
-.when-cell {
-  width: 100%;
-  padding: 6px 8px;
-  border-radius: 3px;
-  border: 1px solid var(--border);
-  background: var(--surface-input);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 2px;
-  text-align: left;
-  transition: border-color 0.12s, background 0.12s;
-}
-
-.when-cell.is-editable:hover {
-  border-color: var(--accent);
-  background: var(--surface-hover);
-}
-
-.when-cell.is-open {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.when-cell.is-readonly {
+  line-height: 1.45;
   cursor: default;
-  background: var(--surface-subtle);
+  user-select: text;
 }
 
-.when-cell-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.when-stamp {
+  display: inline-flex;
+  align-items: baseline;
   gap: 4px;
-  min-width: 0;
-}
-
-.when-cell-lbl {
-  font-size: 11px;
-  color: var(--text-muted);
   white-space: nowrap;
 }
 
-.when-cell-tag {
-  font-family: var(--font-mono);
+.when-stamp-lbl {
+  font-style: normal;
   font-size: 11px;
   color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.when-cell-tag.is-accent { color: var(--accent); }
-.when-cell-tag.is-warn { color: var(--signal-ink); }
-.when-cell-tag.is-done { color: var(--done); }
-
-.when-cell-val {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
+.when-stamp-val {
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--text-sub);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.when-cell-val.is-struck {
+.when-stamp-val.is-struck {
   text-decoration: line-through;
   color: var(--text-muted);
-  font-weight: 400;
+  opacity: 0.72;
 }
 
-.when-cell-val.is-overdue { color: var(--signal-ink); }
-.when-cell-val.is-done { color: var(--done); }
-.when-cell-val.is-empty { color: var(--text-muted); font-weight: 400; }
+.when-stamp-val.is-overdue { color: var(--signal-ink); }
+.when-stamp-val.is-done { color: var(--done); }
+.when-stamp-val.is-empty { color: var(--text-muted); }
 
-.when-note {
-  margin: 0;
-  font-size: 12px;
+.when-stamp-tag {
+  font-weight: 400;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
-.when-note.is-overdue { color: var(--signal-ink); }
+.when-stamp-tag:empty { display: none; }
+.when-stamp-tag.is-accent { color: var(--accent); }
+.when-stamp-tag.is-warn { color: var(--signal-ink); }
+.when-stamp-tag.is-done { color: var(--done); }
 
 /* 选择器一次只露一样 */
 .tp-root.is-simple .tp-date-readout,

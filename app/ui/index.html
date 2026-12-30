@@ -277,19 +277,13 @@
       <div class="detail-scroll" id="detailScroll">
         <textarea id="detailTitle" class="detail-title" rows="1" placeholder="任务标题..."></textarea>
 
-        <!-- 时间：顶行快改最终预计与重复；下方四格完整记录 4 个时间点 -->
+        <!-- 时间：顶行快改截止与重复，底行只读紧凑展示四个时间点 -->
         <div class="detail-block when-block" id="detailWhen">
           <div class="when-row">
             <button type="button" class="when-token" data-when="date" id="detailWhenDate" title="改最终预计日期"></button>
             <button type="button" class="when-token" data-when="time" id="detailWhenTime" title="改最终预计时刻"></button>
             <button type="button" class="when-token" data-when="repeat" id="detailWhenRepeat" title="改重复规则，做完后自动生成下一期"></button>
-          </div>
-          <div class="when-edit-head hidden" id="detailWhenEditHead">
-            <span class="when-edit-label" id="detailWhenEditLabel"></span>
-            <div class="when-edit-actions">
-              <button type="button" class="when-edit-mini hidden" id="btnDetailWhenReset">还原</button>
-              <button type="button" class="when-edit-mini is-primary" id="btnDetailWhenDone">完成</button>
-            </div>
+            <span class="when-note" id="detailWhenNote"></span>
           </div>
           <div class="when-picker hidden" id="detailTimePickerMount"></div>
           <div class="when-repeat hidden" id="detailRecurrenceSeg">
@@ -298,37 +292,12 @@
             <button type="button" class="tp-pill" data-recur="weekdays">工作日</button>
             <button type="button" class="tp-pill" data-recur="weekly">每周</button>
           </div>
-          <div class="when-grid" id="detailTimeGrid">
-            <button type="button" class="when-cell is-editable" data-when="start" id="detailCellStart" title="开始时间 · 点击手动调整">
-              <span class="when-cell-head">
-                <span class="when-cell-lbl">开始时间</span>
-                <span class="when-cell-tag" id="detailTagStart">可调</span>
-              </span>
-              <span class="when-cell-val" id="detailValStart">--</span>
-            </button>
-            <button type="button" class="when-cell is-editable" data-when="initialDue" id="detailCellInitialDue" title="初定预计完成时间 · 点击可校准">
-              <span class="when-cell-head">
-                <span class="when-cell-lbl">初定预计</span>
-                <span class="when-cell-tag" id="detailTagInitialDue"></span>
-              </span>
-              <span class="when-cell-val" id="detailValInitialDue">--</span>
-            </button>
-            <button type="button" class="when-cell is-editable" data-when="due" id="detailCellFinalDue" title="最终预计完成时间（延期后更新此项）· 点击修改">
-              <span class="when-cell-head">
-                <span class="when-cell-lbl">最终预计</span>
-                <span class="when-cell-tag" id="detailTagFinalDue"></span>
-              </span>
-              <span class="when-cell-val" id="detailValFinalDue">--</span>
-            </button>
-            <div class="when-cell is-readonly" id="detailCellCompleted" title="实际完成时间">
-              <span class="when-cell-head">
-                <span class="when-cell-lbl">实际完成</span>
-                <span class="when-cell-tag" id="detailTagCompleted"></span>
-              </span>
-              <span class="when-cell-val" id="detailValCompleted">未完成</span>
-            </div>
+          <div class="when-stamps" id="detailTimeGrid">
+            <span class="when-stamp" id="detailCellStart"><i class="when-stamp-lbl">开始</i><em class="when-stamp-val" id="detailValStart">--</em></span>
+            <span class="when-stamp" id="detailCellInitialDue"><i class="when-stamp-lbl">初定</i><em class="when-stamp-val" id="detailValInitialDue">--</em></span>
+            <span class="when-stamp" id="detailCellFinalDue"><i class="when-stamp-lbl">最终</i><em class="when-stamp-val" id="detailValFinalDue">--</em><b class="when-stamp-tag" id="detailTagFinalDue"></b></span>
+            <span class="when-stamp" id="detailCellCompleted"><i class="when-stamp-lbl">完成</i><em class="when-stamp-val" id="detailValCompleted">未完成</em><b class="when-stamp-tag" id="detailTagCompleted"></b></span>
           </div>
-          <p class="when-note" id="detailWhenNote"></p>
         </div>
 
         <div class="detail-block">
