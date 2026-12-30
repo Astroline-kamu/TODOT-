@@ -140,6 +140,16 @@ function titled(text, ...want) {
 titled('2026 年度总结\n\n今年主要在收拾屋顶。\n\n主要成果\n1. 架子\n\n不足\n1. 太慢', '2026 年度总结', '主要成果', '不足');
 titled('待补充\n【用了多少水】', '待补充');
 titled('计划\n\n第一步\n先量屋顶，再买木头。', '计划', '第一步');
+// 底下只有一两个字，还看不出是正文
+titled('asdf\nasdf\n\n正文\na\n\ninter\n[asdf ]（阿斯蒂芬）\nxxcc');
+titled('正文\na，b');
+titled('正文\nasdfasdfasdfasdfasdf');
+// 底下有一行成句的、一条列表或一句引用，就算
+titled('正文\na\n今天把接口那块重新理了一遍，明天接着弄。', '正文');
+titled('正文\n今天把接口那块重新理了一遍又接着弄', '正文');
+titled('Notes\nThe pump failed twice before noon', 'Notes');
+titled('买菜\n- 葱', '买菜');
+titled('他说\n> 改天请你吃饭', '他说');
 titled('买牛奶\n\n买鸡蛋\n\n买咖啡豆\n\n买面包');
 titled('买牛奶\n\n买鸡蛋\n\n买咖啡豆\n\n回来记得把门锁上。');
 titled('就这一行');
