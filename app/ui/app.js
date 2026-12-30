@@ -248,6 +248,7 @@
     verifyTaskTitle: $('verifyTaskTitle'),
     verifyNoteInput: $('verifyNoteInput'),
     verifyDropzone: $('verifyDropzone'),
+    verifyAttachLabel: $('verifyAttachLabel'),
     btnVerifyPaste: $('btnVerifyPaste'),
     btnVerifyPickFile: $('btnVerifyPickFile'),
     verifyAttachList: $('verifyAttachList'),
@@ -621,13 +622,74 @@
       .join('');
   }
 
+  function renderVerifyAttachments(pulse = false) {
+    const count = verifyStagedAttachments.length;
+    const has = count > 0;
+    el.verifyAttachList.classList.toggle('hidden', !has);
+    el.verifyDropHint.classList.toggle('hidden', has);
+    el.verifyDropzone.classList.toggle('has-files', has);
+    if (el.verifyAttachLabel) {
+      el.verifyAttachLabel.textContent = has ? `凭证附件 · 已添加 ${count} 项` : '凭证附件';
+      el.verifyAttachLabel.classList.toggle('has-items', has);
+    }
+    if (!has) {
+      el.verifyAttachList.innerHTML = '';
+      return;
+    }
+    el.verifyAttachList.innerHTML = verifyStagedAttachments
+      .map(
+        (att, idx) => `
+        <div class="verify-attach-row" title="${escapeHtml(att.name)}">
+          ${att.kind === 'image' && att.dataUrl
+            ? `<img class="qa-attach-thumb" src="${att.dataUrl}" data-verify-pic="${idx}" title="看大图" alt="" />`
+            : `<span class="qa-attach-ext">${escapeHtml(getExtLabel(att.name))}</span>`}
+          <span class="verify-attach-name">${escapeHtml(att.name)}</span>
+          ${att.sizeBytes ? `<span class="verify-attach-size">${formatBytes(att.sizeBytes)}</span>` : ''}
+          <button type="button" class="qa-attach-rm" data-verify-rm="${idx}" title="移除">×</button>
+        </div>
+      `
+      )
+      .join('');
+    if (pulse) {
+      el.verifyDropzone.classList.remove('is-pulse');
+      void el.verifyDropzone.offsetWidth;
+      el.verifyDropzone.classList.add('is-pulse');
+    }
+  }
+
+  function isSameStagedAttachment(a, b) {
+    if (!a || !b) return false;
+    if (a.sourcePath && b.sourcePath) return a.sourcePath === b.sourcePath;
+    if (a.name && b.name && a.name === b.name && a.sizeBytes > 0 && b.sizeBytes === a.sizeBytes) {
+      return true;
+    }
+    return false;
+  }
+
   async function ingestPreparedAttachments(list, targetMode = 'auto') {
     if (!list || !list.length) return;
     if (targetMode === 'verify' || (targetMode === 'auto' && Boolean(verifyModalItemId))) {
-      verifyStagedAttachments.push(...list);
-      renderVerifyAttachments();
+      const fresh = [];
+      let dupCount = 0;
+      for (const item of list) {
+        if (verifyStagedAttachments.some((cur) => isSameStagedAttachment(cur, item))) {
+          dupCount += 1;
+        } else {
+          fresh.push(item);
+        }
+      }
+      if (fresh.length) {
+        verifyStagedAttachments.push(...fresh);
+      }
+      renderVerifyAttachments(fresh.length > 0);
       el.verifyErrorHint.classList.add('hidden');
-      showUndo(`已添加 ${list.length} 个验证凭证`, false);
+      if (fresh.length && dupCount) {
+        showUndo(`已添加 ${fresh.length} 个验证凭证（跳过 ${dupCount} 个重复文件）`, false);
+      } else if (fresh.length) {
+        showUndo(`已添加 ${fresh.length} 个验证凭证`, false);
+      } else if (dupCount) {
+        showUndo('该附件已在待提交列表中，无需重复添加', false);
+      }
       return;
     }
     const isDetailTarget = targetMode === 'detail' || (targetMode === 'auto' && Boolean(activeDetailId));
@@ -3075,29 +3137,6 @@
       return true;
     }
 
-    function renderVerifyAttachments() {
-      const has = verifyStagedAttachments.length > 0;
-      el.verifyAttachList.classList.toggle('hidden', !has);
-      el.verifyDropHint.classList.toggle('hidden', has);
-      if (!has) {
-        el.verifyAttachList.innerHTML = '';
-        return;
-      }
-      el.verifyAttachList.innerHTML = verifyStagedAttachments
-        .map(
-          (att, idx) => `
-          <span class="qa-attach-chip" title="${escapeHtml(att.name)}">
-            ${att.kind === 'image' && att.dataUrl
-              ? `<img class="qa-attach-thumb" src="${att.dataUrl}" data-verify-pic="${idx}" title="看大图" alt="" />`
-              : `<span class="qa-attach-ext">${escapeHtml(getExtLabel(att.name))}</span>`}
-            <span class="qa-attach-name">${escapeHtml(att.name)}</span>
-            <button type="button" class="qa-attach-rm" data-verify-rm="${idx}" title="移除">×</button>
-          </span>
-        `
-        )
-        .join('');
-    }
-
     async function openVerifyModal(id, defaultToast = '') {
       const item = state && state.items.find((x) => x.id === id);
       if (!item) return;
@@ -3209,21 +3248,41 @@
 
     el.btnVerifyPickFile.addEventListener('click', () => el.verifyFileInput.click());
     el.verifyFileInput.addEventListener('change', async (e) => {
-      await handleBrowserFiles(e.target.files, 'verify');
+      const files = Array.from(e.target.files || []);
       el.verifyFileInput.value = '';
+      if (!files.length) return;
+      const origText = el.btnVerifyPickFile.textContent;
+      el.btnVerifyPickFile.disabled = true;
+      el.btnVerifyPickFile.textContent = '读取中…';
+      try {
+        await handleBrowserFiles(files, 'verify');
+      } finally {
+        el.btnVerifyPickFile.disabled = false;
+        el.btnVerifyPickFile.textContent = origText;
+      }
     });
     el.btnVerifyPaste.addEventListener('click', async () => {
-      const ok = await pasteFromNativeClipboard('verify');
-      if (!ok) showUndo('剪贴板中没有可粘贴的图片或文件', false);
+      const origText = el.btnVerifyPaste.textContent;
+      el.btnVerifyPaste.disabled = true;
+      el.btnVerifyPaste.textContent = '读取中…';
+      try {
+        const ok = await pasteFromNativeClipboard('verify');
+        if (!ok) showUndo('剪贴板中没有可粘贴的图片或文件', false);
+      } finally {
+        el.btnVerifyPaste.disabled = false;
+        el.btnVerifyPaste.textContent = origText;
+      }
     });
-    el.verifyDropzone.addEventListener('dragover', (e) => {
+    el.verifyCard.addEventListener('dragover', (e) => {
       e.preventDefault();
       el.verifyDropzone.classList.add('drag-hover');
     });
-    el.verifyDropzone.addEventListener('dragleave', () => {
-      el.verifyDropzone.classList.remove('drag-hover');
+    el.verifyCard.addEventListener('dragleave', (e) => {
+      if (!el.verifyCard.contains(e.relatedTarget)) {
+        el.verifyDropzone.classList.remove('drag-hover');
+      }
     });
-    el.verifyDropzone.addEventListener('drop', async (e) => {
+    el.verifyCard.addEventListener('drop', async (e) => {
       e.preventDefault();
       el.verifyDropzone.classList.remove('drag-hover');
       await handleBrowserFiles(e.dataTransfer?.files, 'verify');
