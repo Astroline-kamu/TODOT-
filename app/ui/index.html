@@ -388,6 +388,11 @@
 
       <footer class="notes-footer">
         <span class="notes-status" id="notesStatusText">0 字 · 1 行</span>
+        <div class="note-hues" id="noteHues" role="group" aria-label="给字上色">
+          <button type="button" class="note-hue is-red" data-hue="red" aria-label="红" title="把选中的字染红，再点一下褪掉"></button>
+          <button type="button" class="note-hue is-green" data-hue="green" aria-label="绿" title="把选中的字染绿，再点一下褪掉"></button>
+          <button type="button" class="note-hue is-blue" data-hue="blue" aria-label="蓝" title="把选中的字染蓝，再点一下褪掉"></button>
+        </div>
         <button type="button" class="footer-btn" id="btnNotePic" title="放一张图进来。直接粘贴、把图拖进来也行">插图</button>
         <input type="file" id="notePicInput" accept="image/*" multiple class="hidden" />
         <button type="button" class="footer-btn" id="btnNoteToTodo" title="把选中的字（或光标所在行）转成一条待办">转待办</button>

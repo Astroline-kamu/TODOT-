@@ -129,22 +129,35 @@
   const ANGLE_URL = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/y;
   const TYPES = { '*': ['em', 'strong'], _: ['em', 'strong'], '~': ['', 'strike'], '=': ['', 'mark'] };
 
-  /** [字](地址) 或 ![字](地址)；从 i 开始认，认不出返回 null */
-  function linkAt(text, i) {
-    const open = text[i] === '!' ? i + 1 : i;
+  // 自己上的颜色写成 [字]{红}，跟链接 [字](网址) 一个路数，手打也行
+  const HUES = { 红: 'red', 绿: 'green', 蓝: 'blue' };
+  const HUE_NAMES = { red: '红', green: '绿', blue: '蓝' };
+  const HUE_TAIL = /\{(红|绿|蓝)\}/y;
+
+  /** open 处的 [ 配的是哪个 ]，没有返回 -1 */
+  function closeAt(text, open) {
     let depth = 0;
-    let mid = -1;
     for (let k = open; k < text.length; k += 1) {
       if (text[k] === '\\') k += 1;
       else if (text[k] === '[') depth += 1;
-      else if (text[k] === ']' && (depth -= 1) === 0) {
-        mid = k;
-        break;
-      }
+      else if (text[k] === ']' && (depth -= 1) === 0) return k;
     }
-    if (mid < 0 || text[mid + 1] !== '(') return null;
+    return -1;
+  }
+
+  /** [字]{红}、[字](地址) 或 ![字](地址)；从 i 开始认，认不出返回 null */
+  function linkAt(text, i) {
+    const open = text[i] === '!' ? i + 1 : i;
+    const mid = closeAt(text, open);
+    if (mid < 0) return null;
+    if (open === i && text[mid + 1] === '{') {
+      HUE_TAIL.lastIndex = mid + 1;
+      const m = HUE_TAIL.exec(text);
+      return m && { from: i, to: mid + 1 + m[0].length, label: [open + 1, mid], hue: HUES[m[1]] };
+    }
+    if (text[mid + 1] !== '(') return null;
     let end = -1;
-    depth = 0;
+    let depth = 0;
     for (let k = mid + 1; k < text.length; k += 1) {
       if (text[k] === '\\') k += 1;
       else if (text[k] === '(') depth += 1;
@@ -159,8 +172,8 @@
   }
 
   /**
-   * 一行正文里的格式：[{ type, from, to, marks, url }]，marks 是平时藏起来的记号。
-   * type：strong / em / strike / mark / code / link / escape
+   * 一行正文里的格式：[{ type, from, to, marks, url, hue }]，marks 是平时藏起来的记号。
+   * type：strong / em / strike / mark / code / link / hue / escape；hue 是 red / green / blue
    */
   function inline(text, base = 0) {
     const out = [];
@@ -201,8 +214,9 @@
       if (c === '[' || (c === '!' && text[i + 1] === '[')) {
         const l = linkAt(text, i);
         if (l && l.label[1] > l.label[0]) {
-          add('link', l.from, l.to, [[l.from, l.label[0]], [l.label[1], l.to]], l.url);
-          out.push(...inline(text.slice(...l.label), base + l.label[0]).filter((s) => s.type !== 'link'));
+          add(l.hue ? 'hue' : 'link', l.from, l.to, [[l.from, l.label[0]], [l.label[1], l.to]], l.url);
+          if (l.hue) out[out.length - 1].hue = l.hue;
+          out.push(...inline(text.slice(...l.label), base + l.label[0]).filter((s) => l.hue || s.type !== 'link'));
           i = l.to;
           continue;
         }
@@ -346,6 +360,202 @@
     return { text: s.text.slice(0, s.start) + put + s.text.slice(s.end), start: at, end: at };
   }
 
+  /** 一段正文里的颜色记号换成别的：swap(颜色) 给出前后两截 */
+  function swapHues(body, swap) {
+    const cuts = inline(body).filter((s) => s.type === 'hue').flatMap((s) => s.marks.map(([x, y], k) => [x, y, swap(s.hue)[k]]));
+    let out = '';
+    let at = 0;
+    for (const [x, y, put] of cuts.sort((p, q) => p[0] - q[0])) {
+      out += body.slice(at, x) + put;
+      at = y;
+    }
+    return out + body.slice(at);
+  }
+
+  /** 没配上对的方括号都在哪儿；染进去会把 [字]{红} 自己的括号搅乱 */
+  function looseBrackets(text) {
+    const open = [];
+    const out = [];
+    for (let k = 0; k < text.length; k += 1) {
+      if (text[k] === '\\') k += 1;
+      else if (text[k] === '[') open.push(k);
+      else if (text[k] === ']' && open.pop() === undefined) out.push(k);
+    }
+    return out.concat(open);
+  }
+
+  /**
+   * 给一小段正文 body 里的 [start, end) 换颜色，先不落笔，只算好：
+   * 褪掉颜色记号剩下的字 plain，每个字原来什么颜色 dye，选中的是 [a, z)，off 说明这一段本来就全是 hue。
+   * start 等于 end 是光标停在那儿：落在哪段颜色里就算选中哪段；没落在颜色里返回 null。
+   */
+  function soak(body, start, end, hue) {
+    const marks = new Set();
+    const dyeAt = new Array(body.length).fill('');
+    let here = null;
+    for (const s of inline(body)) {
+      if (s.type !== 'hue') continue;
+      for (const [x, y] of s.marks) for (let k = x; k < y; k += 1) marks.add(k);
+      dyeAt.fill(s.hue, s.marks[0][1], s.marks[1][0]); // 外层在前，里层盖上去
+      if (s.from <= start && s.to >= start) here = s;
+    }
+    let plain = '';
+    const dye = [];
+    const caret = { a: 0, z: 0, at: 0 };
+    const span = start < end ? [start, end] : here && [here.marks[0][1], here.marks[1][0]];
+    if (!span) return null;
+    for (let k = 0; k < body.length; k += 1) {
+      if (marks.has(k)) continue;
+      if (k < span[0]) caret.a += 1;
+      if (k < span[1]) caret.z += 1;
+      if (k < start) caret.at += 1;
+      plain += body[k];
+      dye.push(dyeAt[k]);
+    }
+    let { a, z } = caret;
+    while (a < z && /\s/.test(plain[a])) a += 1;
+    while (z > a && /\s/.test(plain[z - 1])) z -= 1;
+    if (a === z) return null;
+
+    const spans = inline(plain);
+    // 代码和光秃秃的网址拆不开，沾上一点就算整个
+    for (const s of spans) {
+      const whole = s.type === 'code' || (s.type === 'link' && (!s.marks.length || plain[s.from] === '<'));
+      if (whole && s.from < z && s.to > a) [a, z] = [Math.min(a, s.from), Math.max(z, s.to)];
+    }
+    const quiet = new Set(); // 粗体、链接这些自己的记号
+    for (const s of spans) for (const [x, y] of s.marks) for (let k = x; k < y; k += 1) quiet.add(k);
+    let off = true;
+    for (let k = a; k < z; k += 1) if (dye[k] !== hue && !quiet.has(k) && !/\s/.test(plain[k])) off = false;
+    return { body, plain, dye, a, z, at: caret.at, spans, quiet, off };
+  }
+
+  /** 照 soak 算好的重新落笔；返回新的一段，和每个字现在在哪儿。落完对不上原来的字就返回 null */
+  function redye({ plain, dye, a, z, spans, quiet }, hue) {
+    const now = dye.map((old, k) => (k >= a && k < z ? hue : old));
+    // 记号跟着它管的字走：里面全是一个颜色才一起染，不然颜色在记号两边断开，**粗[体]{红}** 这样
+    for (const s of spans) {
+      const seen = new Set();
+      for (let k = s.from; k < s.to; k += 1) if (!quiet.has(k)) seen.add(now[k]);
+      const one = seen.size === 1 ? [...seen][0] : '';
+      for (const [x, y] of s.marks) now.fill(one, x, y);
+    }
+    // C:\用户 这种反斜杠跟着后一个字染，不然它会把紧挨着的方括号吃掉
+    const lone = [];
+    for (let k = 0; k < plain.length; k += 1) {
+      if (plain[k] !== '\\') continue;
+      if (ESCAPABLE.test(plain[k + 1] || '')) k += 1;
+      else lone.push(k);
+    }
+    for (const k of lone.reverse()) now[k] = now[k + 1] || '';
+    const pos = [];
+    let out = '';
+    const lay = (from, to) => {
+      for (let k = from; k < to; k += 1) {
+        pos[k] = out.length;
+        out += plain[k];
+      }
+    };
+    for (let k = 0; k < plain.length;) {
+      let end = k + 1;
+      while (end < plain.length && now[end] === now[k]) end += 1;
+      const tail = now[k] ? `]{${HUE_NAMES[now[k]]}}` : '';
+      const loose = tail ? looseBrackets(plain.slice(k, end)).map((x) => x + k).sort((x, y) => x - y) : [];
+      let from = k;
+      for (const stop of [...loose, end]) {
+        let [x, y] = [from, stop];
+        while (tail && x < y && /\s/.test(plain[x])) x += 1;
+        while (tail && y > x && /\s/.test(plain[y - 1])) y -= 1;
+        lay(from, x);
+        if (tail && x < y) out += '[';
+        lay(x, y);
+        if (tail && x < y) out += tail;
+        lay(y, Math.min(stop + (stop < end ? 1 : 0), end));
+        from = stop + 1;
+      }
+      k = end;
+    }
+    return swapHues(out, () => ['', '']) === plain ? { out, pos } : null;
+  }
+
+  /**
+   * 选中的字染成 hue（red / green / blue）；本来就全是这个颜色，就褪掉。
+   * 没选字：光标落在哪段颜色里就改哪段，不在颜色里就先放一对空的，接着打的字带颜色。
+   * 代码块、分隔线不染，表格一格一格地染。染不了返回 null。
+   *
+   * 泠镜河上游有家染坊，补色从来不往旧色上叠：整条布先洗白，哪一寸原来是什么色都记着，再一寸一寸染回去。
+   * 收工前拿客人送来的底样对一遍字，差一个就不收钱，原样退回。
+   * 有一条退了三次。客人急了，说字都对，哪儿差了？师傅把布翻过来给他看：旧色洗掉以后，底下还有一行。
+   */
+  function tint(s, hue) {
+    const { text } = s;
+    const lines = text.split('\n');
+    const all = blocks(lines);
+    const bare = s.start === s.end;
+    const parts = [];
+    let room = false; // 光标在能染的地方
+    let at = 0;
+    lines.forEach((line, i) => {
+      const { kind, lead, group } = all[i];
+      const no = kind === 'code' || kind === 'fence' || kind === 'hr' || (kind === 'table' && i === group.from + 1);
+      for (const c of no ? [] : kind === 'table' ? cells(line) : [{ from: lead, to: line.length }]) {
+        const from = at + c.from;
+        const to = at + c.to;
+        const [x, y] = [Math.max(s.start, from), Math.min(s.end, to)];
+        if (x > y) continue;
+        room = true;
+        const part = soak(text.slice(from, to), x - from, y - from, hue);
+        if (part && (bare || x < y)) parts.push({ from, to, part });
+      }
+      at += line.length + 1;
+    });
+
+    if (!parts.length) {
+      if (!bare || !room) return null;
+      const tail = `]{${HUE_NAMES[hue]}}`;
+      const empty = text[s.start - 1] === '[' && /^\]\{(红|绿|蓝)\}/.exec(text.slice(s.start, s.start + 4));
+      const [from, to] = empty ? [s.start - 1, s.start + empty[0].length] : [s.start, s.start];
+      const put = empty && HUES[empty[1]] === hue ? '' : `[${tail}`; // 放了一对又没打字，再点就收走
+      const caret = from + (put ? 1 : 0);
+      return { text: text.slice(0, from) + put + text.slice(to), start: caret, end: caret };
+    }
+
+    const off = parts.every((p) => p.part.off);
+    let next = '';
+    let done = 0;
+    let [start, end] = [-1, -1];
+    for (const { from, to, part } of parts) {
+      const made = redye(part, off ? '' : hue);
+      if (!made) return null;
+      next += text.slice(done, from);
+      const { pos } = made;
+      if (bare) start = end = next.length + (part.at > part.a ? pos[part.at - 1] + 1 : pos[part.at]);
+      else {
+        if (start < 0) start = next.length + pos[part.a];
+        end = next.length + pos[part.z - 1] + 1;
+      }
+      next += made.out;
+      done = to;
+    }
+    return { text: next + text.slice(done), start, end };
+  }
+
+  /** 整页的颜色记号换成别的，代码块里的不动 */
+  function recolor(text, swap) {
+    if (!text.includes(']{')) return text;
+    const lines = text.split('\n');
+    return blocks(lines)
+      .map(({ kind, lead }, i) => (kind === 'code' || kind === 'fence' ? lines[i] : lines[i].slice(0, lead) + swapHues(lines[i].slice(lead), swap)))
+      .join('\n');
+  }
+
+  /** 导出用：[字]{红} 别的软件不认，换成它们多半认得的 <font> */
+  const toHtml = (text) => recolor(text, (hue) => [`<font color="${hue}">`, '</font>']);
+  /** 导出去的又贴回来，换回自己的写法 */
+  const fromHtml = (text) => text.replace(/<font color="?(red|green|blue)"?>((?:(?!<\/?font\b)[^\n])+)<\/font>/g, (_, hue, words) => `[${words}]{${HUE_NAMES[hue]}}`);
+  /** 褪掉颜色，别的记号留着 */
+  const bleach = (text) => recolor(text, () => ['', '']);
+
   /** 去掉所有记号只留字，给页名和转待办用；urls 为真时链接后面带上地址 */
   function clean(text, urls = false) {
     const lines = text.split('\n');
@@ -366,36 +576,7 @@
       .join('\n');
   }
 
-  // ---- 没打记号也看得出来的：还没定的地方、领头的词。只影响颜色，不改字。小标题不猜，要就自己打 # ----
-
-  const OPEN = /【[^【】\n]*】|[（(](?:估|预估|估计|估算|暂定|未定|待[^（）()\n]{0,6})[）)]|\b(?:TODO|TBD)\b|待(?:定|确认|补充?)(?![\u4e00-\u9fa5])/g;
-  const NOT_OPEN = /[等招期接对看]/; // “等待确认”“招待”里的待，不是还没定
-  const LABEL = /^([^\s：:，。,.【】（）()“”"'`*]+(?: [^\s：:，。,.【】（）()“”"'`*]+)?)(?:：|:(?= ))/;
-  const LABEL_MAX = 9;
-
-  /**
-   * 一行正文里值得看一眼的几段：[{ type, from, to }]，按位置排好，互不重叠。
-   * open 还没定的（【空着的】、（估）、待确认），label 冒号前领头的词。
-   * 标题行 head 传 false：不认领头的词，光秃秃的“待补充”是标题自己的名字，也不算，只认带括号的。
-   *
-   * 看灯的老头也不识字。船上递下来的信，他只看得出哪儿留着空框，拿黄笔圈上，等写信的人回来补。
-   * 圈得最早的那封一直压在灯座底下，后来有人念给他听，是他年轻时候托人代写的。
-   * 空着的那个框，是收信人的名字。
-   */
-  function tints(text, base = 0, head = true) {
-    const out = [];
-    const put = (type, from, to) => out.push({ type, from: from + base, to: to + base });
-    const l = head && LABEL.exec(text);
-    if (l && l[1].length <= LABEL_MAX && !/^[\d ]+$/.test(l[1])) put('label', 0, l[1].length); // “12：30”是钟点
-    for (const m of text.matchAll(OPEN)) {
-      const bare = !/[【（(]/.test(m[0][0]);
-      if (bare && (!head || NOT_OPEN.test(text[m.index - 1] || ''))) continue;
-      put('open', m.index, m.index + m[0].length);
-    }
-    return out.filter((t, i) => !i || t.from >= out[i - 1].to);
-  }
-
-  const api = { blocks, inline, cells, wrap, link, clean, tints };
+  const api = { blocks, inline, cells, wrap, link, clean, tint, toHtml, fromHtml, bleach };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TodotNoteMark = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

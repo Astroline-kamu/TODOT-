@@ -132,29 +132,83 @@ check('页名', M.clean('---\n## **周会**纪要'), '\n周会纪要');
 check('列表和代码', M.clean('- [ ] 买`牛奶`\n```js\nlet a\n```'), '买牛奶\n\nlet a\n');
 check('转待办带地址', M.clean('看[文档](https://a.com)再说', true), '看文档 https://a.com再说');
 
-// ---- 值得看一眼的：写成 “类型:字” ----
-const tint = (text, ...want) => check(`tints ${text}`, M.tints(text).map((t) => `${t.type}:${text.slice(t.from, t.to)}`), want);
-tint('【全年用了多少水、省了多少】', 'open:【全年用了多少水、省了多少】');
-tint('收件人：【】', 'label:收件人', 'open:【】');
-tint('全年 6 顿（估），到年底 4 家(待确认)。', 'open:（估）', 'open:(待确认)');
-tint('时间待定', 'open:待定');
-tint('地点待确认，人数待补充。', 'open:待确认', 'open:待补充');
-tint('TODO 换水管', 'open:TODO');
-tint('等待确认');
-tint('付了待定金');
-tint('招待客人，接待补充人员');
-tint('这个项目（老周主做）和堆肥箱（表妹主做）');
-tint('架子和棚：木头、铁丝都行', 'label:架子和棚');
-tint('AI 管家和客服：能查知识库', 'label:AI 管家和客服');
-tint('Notes: buy milk', 'label:Notes');
-tint('今年我主要做屋顶那块地：3 月搭架子');
-tint('12：30 开会');
-tint('10:30 开会');
-tint('看这里，重点：先浇水');
-tint('https://a.com');
-check('tints 从哪儿数起', M.tints('（估）', 10), [{ type: 'open', from: 10, to: 13 }]);
-check('tints 标题里只认带括号的', M.tints('预算：（待定）', 0, false).map((x) => x.type), ['open']);
-check('tints 标题就叫待补充', M.tints('待补充', 0, false), []);
+// ---- 自己上的颜色 ----
+const tint = (from, hue, want) => {
+  const next = M.tint(state(from), hue);
+  check(`tint ${hue} ${from}`, next && show(next), want);
+};
+const hues = (text) => M.inline(text).filter((s) => s.type === 'hue').map((s) => `${s.hue}:${text.slice(s.marks[0][1], s.marks[1][0])}`);
+check('认颜色', hues('先[浇水]{蓝}再[施**肥**]{绿}'), ['blue:浇水', 'green:施**肥**']);
+check('颜色里能有链接', M.inline('[[字](https://a.com)]{红}').map((s) => s.type), ['hue', 'link']);
+check('不认别的颜色', hues('[字]{紫} [字]{} [字] {红} []{红}'), []);
+check('代码里不认', hues('`[字]{红}`'), []);
+check('没人写的不猜', M.inline('正文：【空着】（估）待确认').length, 0);
+tint('先|浇水|再说', 'red', '先[|浇水|]{红}再说');
+tint('先[|浇水|]{红}再说', 'red', '先|浇水|再说');
+tint('先|[浇水]{红}|再说', 'red', '先|浇水|再说');
+tint('先[|浇水|]{红}再说', 'blue', '先[|浇水|]{蓝}再说');
+tint('先[浇|水]{红}再|说', 'blue', '先[浇]{红}[|水再|]{蓝}说');
+tint('|先[浇水]{红}再说|', 'green', '[|先浇水再说|]{绿}');
+tint('[浇|两|遍水]{红}', 'red', '[浇]{红}|两|[遍水]{红}');
+tint('[浇|两|遍水]{红}', 'blue', '[浇]{红}[|两|]{蓝}[遍水]{红}');
+tint('先[浇|水]{红}再说', 'red', '先浇|水再说');
+tint('先[浇|水]{红}再说', 'green', '先[浇|水]{绿}再说');
+tint('先|再说', 'red', '先[|]{红}再说');
+tint('先[|]{红}再说', 'red', '先|再说');
+tint('先[|]{红}再说', 'green', '先[|]{绿}再说');
+tint('|', 'blue', '[|]{蓝}');
+tint('一| 二 |三', 'red', '一 [|二|]{红} 三');
+tint('| |', 'red', null);
+// 跟粗体、链接、代码搭着用
+tint('**|重点|**', 'red', '[**|重点|**]{红}');
+tint('[**|重点|**]{红}', 'red', '**|重点|**');
+tint('**重|点**后|面', 'red', '**重[|点]{红}**[后|]{红}面');
+tint('看[|文档|](https://a.com)', 'blue', '看[[|文档|](https://a.com)]{蓝}');
+tint('看[文|档|](https://a.com)', 'blue', '看[文[|档|]{蓝}](https://a.com)');
+tint('敲 `git |pull|` 就行', 'green', '敲 [|`git pull`|]{绿} 就行');
+tint('见 https://a.c|om| 吧', 'red', '见 [|https://a.com|]{红} 吧');
+tint('|甲]乙|', 'red', '[|甲]{红}][乙|]{红}');
+tint('|甲[乙]丙|', 'red', '[|甲[乙]丙|]{红}');
+tint('C:\\|用户|\\文档', 'red', 'C:[\\|用户|]{红}\\文档');
+tint('|C:\\用户\\|文档', 'red', '[|C:\\用户]{红}\\|文档');
+// 一行一行来，行首的记号留在外面
+tint('|- [ ] 甲\n\n1. 乙|', 'red', '- [ ] [|甲]{红}\n\n1. [乙|]{红}');
+tint('- [ ] [|甲]{红}\n1. [乙|]{红}', 'red', '- [ ] |甲\n1. 乙|');
+tint('- [ ] [|甲]{红}\n1. 乙|', 'red', '- [ ] [|甲]{红}\n1. [乙|]{红}');
+tint('- |x|', 'red', '- [|x|]{红}');
+check('染了的 x 不是方框', M.blocks(['- [x]{红}'])[0].it.box || '', '');
+tint('## |标题|', 'green', '## [|标题|]{绿}');
+check('表格一格一格地染', M.tint({ text: '| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |', start: 0, end: 35 }, 'red').text, '| [甲]{红} | [乙]{红} |\n| --- | --- |\n| [丙]{红} | [丁]{红} |');
+tint('```\n|let a|\n```', 'red', null);
+tint('```\nlet| a\n```', 'red', null);
+tint('|---|', 'red', null);
+check('页名褪掉颜色', M.clean('# [周会]{红}纪要'), '周会纪要');
+check('褪颜色留别的', M.bleach('[**周会**]{红}纪要\n```\n[字]{红}\n```'), '**周会**纪要\n```\n[字]{红}\n```');
+check('导出', M.toHtml('- [周[**会**]{蓝}]{红}'), '- <font color="red">周<font color="blue">**会**</font></font>');
+check('贴回来', M.fromHtml('- <font color="red">周会</font>和<font color=blue>别的</font>'), '- [周会]{红}和[别的]{蓝}');
+check('不是颜色的不动', M.fromHtml('<font size="3">周会</font> <font color="red">没关上'), '<font size="3">周会</font> <font color="red">没关上');
+
+// 乱选乱点一万次：字一个不少，选中的还是那几个字，点两下回到没颜色
+{
+  let seed = 7;
+  const rand = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const bits = ['水', '树', ' ', '**', '*', '~~', '==', '`', '[', ']', '\\', '{红}', '(u)', 'https://a.co', '1', '_'];
+  const names = ['red', 'green', 'blue'];
+  let bad = '';
+  for (let n = 0; n < 10000 && !bad; n += 1) {
+    let text = Array.from({ length: 2 + rand(12) }, () => bits[rand(bits.length)]).join('');
+    const plain = M.bleach(text);
+    for (let k = 0; k < 3 && !bad; k += 1) {
+      const a = rand(text.length + 1);
+      const z = a + rand(text.length + 1 - a);
+      const next = a === z ? null : M.tint({ text, start: a, end: z }, names[rand(3)]);
+      if (!next) continue;
+      if (M.bleach(next.text) !== plain) bad = `${text} [${a},${z}) → ${next.text}`;
+      text = next.text;
+    }
+  }
+  check('乱点一万次，字不变', bad, '');
+}
 
 log(`${passed} 通过，${failed} 失败`);
 if (failed) {

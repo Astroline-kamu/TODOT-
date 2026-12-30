@@ -49,6 +49,7 @@
   // ---- 画出来的小件 ----
 
   const CLASS = { strong: 'nm-strong', em: 'nm-em', strike: 'nm-strike', mark: 'nm-hl', code: 'nm-code', link: 'nm-link', escape: '' };
+  const classOf = (s) => (s.type === 'hue' ? `nm-hue is-${s.hue}` : CLASS[s.type]);
 
   /** 把一段行内 Markdown 画成普通节点，记号去掉；表格的格子里用 */
   function paint(host, text) {
@@ -60,7 +61,7 @@
       if (hidden.some(([x, y]) => x <= a && y >= b)) continue;
       const over = spans.filter((s) => s.from <= a && s.to >= b);
       const node = host.appendChild(document.createElement('span'));
-      node.className = over.map((s) => CLASS[s.type]).join(' ');
+      node.className = over.map(classOf).join(' ');
       node.textContent = text.slice(a, b);
       const link = over.find((s) => s.type === 'link');
       if (link) node.dataset.url = link.url;
@@ -293,20 +294,12 @@
       }
 
       const oneLine = at.from >= start && at.to <= line.to; // 选了好几行时都不露
-      const text = line.text.slice(b.lead);
-      const spans = M.inline(text, body);
-
-      // 上色：还没定的地方、领头的词。勾掉的不用再提醒，代码和链接里的不算
-      if (!(b.it && b.it.box === 'x')) {
-        for (const t of M.tints(text, body, b.kind !== 'h')) {
-          if (!spans.some((s) => (s.type === 'link' || s.type === 'code') && s.from < t.to && s.to > t.from)) range(style(`nm-${t.type}`), t.from, t.to);
-        }
-      }
+      const spans = M.inline(line.text.slice(b.lead), body);
       for (const s of spans) {
         const show = oneLine && touches(at, s.from, s.to);
         if (s.type === 'link') {
           range(Decoration.mark({ class: `nm-link${show ? ' is-open' : ''}`, attributes: { 'data-url': s.url, title: `${show ? 'Ctrl / ⌘ 点击' : '点一下'}打开 ${s.url}` } }), s.from, s.to);
-        } else if (CLASS[s.type]) range(style(CLASS[s.type]), s.from, s.to);
+        } else if (classOf(s)) range(style(classOf(s)), s.from, s.to);
         for (const [a, z] of s.marks) range(show ? raw : hide, a, z);
       }
     }
@@ -599,11 +592,14 @@
       const data = e.clipboardData;
       if (!data) return false;
       const text = data.getData('text/plain');
-      const parts = inCode(view.state.selection.main.from) ? null : P.pull(text);
+      const code = inCode(view.state.selection.main.from);
+      const own = code ? text : M.fromHtml(text); // 导出过的颜色认回来
+      const parts = code ? null : P.pull(own);
       if (parts) {
         pasteParts(parts, api.page);
         return true;
       }
+      if (own !== text) return insert(own.replace(/\r\n?/g, '\n'));
       const files = [...data.files];
       if (text.trim() || !(files.length || data.types.includes('Files') || !data.types.length)) return false;
       pics.onFiles(files, null, true);
@@ -898,10 +894,12 @@
       get images() {
         return toLines(layer.list);
       },
-      /** 整页的 Markdown，图按位置写成链接 */
+      /** 整页的 Markdown，图按位置写成链接，颜色换成别的软件也认的写法 */
       get markdown() {
-        return P.compose(read().text, layer.items());
+        return M.toHtml(P.compose(read().text, layer.items()));
       },
+      /** 选中的字染成 red / green / blue，再来一次褪掉；这儿染不了返回 false */
+      tint: (hue) => change(M.tint(read(), hue)),
       /** 正显示的是不是这些 */
       holds: (content, images) => view.state.doc.toString() === content.replace(/\r\n?/g, '\n') && alike(toLines(layer.list), images),
       addPics,

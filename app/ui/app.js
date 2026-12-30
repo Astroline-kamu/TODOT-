@@ -122,6 +122,7 @@
     notesView: $('notesView'),
     btnNotesBack: $('btnNotesBack'),
     btnNoteExport: $('btnNoteExport'),
+    noteHues: $('noteHues'),
     btnNotePic: $('btnNotePic'),
     notePicInput: $('notePicInput'),
     picMenu: $('picMenu'),
@@ -2100,7 +2101,7 @@
       '直接写，自动保存',
       '',
       '写法照 Markdown，写完就变样：',
-      '# 标题　**重点**　==标亮==',
+      '# 标题　**重点**　==标亮==　[上色]{红}',
       '- 列表　1. 编号　- [ ] 打勾',
       '> 引用　[字](网址)　``` 代码',
       '图片直接粘贴、拖进来，想放哪儿放哪儿',
@@ -2781,6 +2782,14 @@
         copy: copyFromNote
       }
     });
+    // 点颜色的时候别让正文丢了选中的字
+    el.noteHues.addEventListener('mousedown', (e) => e.preventDefault());
+    el.noteHues.addEventListener('click', (e) => {
+      const dot = e.target.closest('[data-hue]');
+      if (!dot) return;
+      if (!el.notesEditor.tint(dot.dataset.hue)) showUndo('这儿上不了色，代码块和分隔线除外的字都行', false);
+      el.notesEditor.focus();
+    });
     el.btnNotePic.addEventListener('click', () => el.notePicInput.click());
     el.notePicInput.addEventListener('change', async () => {
       const files = [...el.notePicInput.files];
@@ -2821,7 +2830,7 @@
       }
       const lines = snippet.replace(/\r\n/g, '\n').split('\n');
       const title = window.TodotNoteMark.clean(lines[0] || '', true).trim();
-      const notes = lines.slice(1).join('\n').trim();
+      const notes = window.TodotNoteMark.bleach(lines.slice(1).join('\n')).trim(); // 待办里没有这三种颜色
       try {
         state = await store.add({
           text: title,
