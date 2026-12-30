@@ -1,4 +1,4 @@
-这版给水墨点了颜色：该看哪儿，一眼就能看到。记事本里的代码有了高亮，拖窗口边也不闪了。
+记事本不再自己猜着上色了。想让哪几个字带颜色，自己选、自己点。
 
 ### 下载
 
@@ -11,24 +11,20 @@
 
 ### 新的
 
-- **待办按远近上色**：过了点的是红，两小时内到点的是黄，今天晚些时候的是青，再往后的还是墨色。做完的是绿。
-- **记事本里的重点**：单独一短行会当成小标题，不用打 `#`。`【还空着的】`、`（估）`、`待确认` 这类没定的地方垫一层黄，补上就没了。只改样子，存的和导出的还是你写的原文。
-- **代码高亮**：代码块按语言上色，在围栏后面写上 `java`、`sql`、`js` 这样的名字就行，不写也会照样子猜。想留白就写 `text`。
-- **改期看得见**：每条待办记着开始、初定、最终、完成四个时间，改过截止也留着最初定的那个，延了多久写在旁边。“复盘趋势”里的准时，按最初定的时间算。
-- **超期多久**：过了点的待办直接标出超了几分钟、几小时还是几天。
+- **自己上颜色**：在记事本里选中几个字，点底栏的红、绿、蓝就染上，点别的颜色直接换，再点同一个就褪掉。没选字也能点，接着打的字会带颜色。标题、列表、链接、表格里都能用，代码块除外。
+- **存成文字**：颜色在正文里写作 `[字]{红}`、`{绿}`、`{蓝}`，手打也行，光标碰到才露出来。导出时换成 `<font>`，认这个写法的软件里也有颜色，贴回来还能认。
 
-### 修好的
+### 拿掉的
 
-- **拖窗口边时闪烁**：背后的山不再左右蹦。Windows 上拖的时候毛玻璃会先换成实底，松手再透回来。
+- **猜出来的颜色**：0.3.4 会把单独的短行当成小标题染蓝，给 `【……】`、`（估）` 垫黄，把冒号前的词加粗，这些都没了。你自己打的 `#` 标题、列表和代码高亮照旧。以前写的内容一个字没动。
 
 ---
 
-Colour comes to the ink: a glance now tells you where to look. The interface is in Chinese.
+The notepad no longer guesses what to colour. You pick the words and the colour yourself. The interface is in Chinese.
 
-- **Tasks by urgency**: red when overdue, yellow within two hours, blue for later today, ink for anything further away, green when done.
-- **Notepad**: a short line on its own reads as a heading, unsettled bits such as `【…】` or `（估）` sit on yellow, and code blocks are syntax-highlighted. The saved text and exports are unchanged.
-- **Postponements**: each task keeps its start, first due, current due and finish times, and the review counts "on time" against the first due time. Overdue tasks show by how much.
-- **Fixed**: the scenery no longer jumps while you resize the window. On Windows the glass turns solid during the drag and comes back when you let go.
+- **Colour by hand**: select some words and click red, green or blue in the bottom bar. Another colour replaces it, the same one again clears it. It works in headings, lists, links and tables, but not in code blocks.
+- **Stored as text**: colour is saved as `[words]{红}` (`{绿}` green, `{蓝}` blue), which you can also type. Exports use `<font>`, and pasting that back restores the colour.
+- **Removed**: 0.3.4 turned short lines into blue headings, put yellow behind bits such as `【…】` or `（估）`, and made words before a colon bold. All of that is gone. `#` headings, lists and code highlighting stay, and nothing you wrote has changed.
 
 Installing:
 
